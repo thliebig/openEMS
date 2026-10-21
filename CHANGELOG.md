@@ -40,6 +40,16 @@ to what a user notices, in a few lines; the details belong in the commit.
   `DUMP_FD` in the simulation folder (removed once they are written), or call
   `RequestFDDump()` in Python from another thread. They are written again at
   the end.
+- Python: ports and NF2FF boxes can be recreated after `ReadFromXML()`, for
+  post-processing without rerunning the setup script. `Write2XML()` writes
+  how they were created into a JSON file next to the XML (also
+  `WriteSetup()`); `ReadSetup()` creates them again from it, using the probes
+  and excitations of the loaded structure and adding nothing to it (calling
+  `Add*Port` again failed on the duplicate probe check, openEMS#234).
+  `GetPorts()`, `GetPort()` and `GetNF2FFBoxes()` return them. Ports and
+  boxes created directly from their classes are added with `AddPort()` and
+  `AddNF2FFBox()`; without an openEMS object, `openEMS.setup_file.Setup`
+  writes and reads the file.
 - **Field results in the CSXCAD viewer** (`openEMS.Viewer`): `FieldSlices`
   (cutting planes through field and SAR dumps, with warp, contour lines and
   arrows; each plane a tree row to show or hide), `FieldIsoSurface` and `FarField` (a 3D pattern from `CalcNF2FF` on
