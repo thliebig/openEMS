@@ -85,7 +85,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   (`--set isolate=type:Metal`), to check how the mesh snaps them. The dump
   now records each edge's direction (cell array `direction`, colour with
   `color_by`) and its length unit (field data `LengthUnit`); ParaView reads
-  it as before.
+  it as before. `Horn_Antenna.py` shows it with `SHOW_PEC=1`: the staircase
+  the mesh makes of the sloped horn wall.
 
 ### Changed
 
