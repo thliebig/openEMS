@@ -122,6 +122,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   current through a lumped resistor, instead of the material around them.
 - The progress line shows timesteps per second (`TS/s`) instead of seconds
   per timestep.
+- The Python tutorials and examples show their structure with the CSXCAD
+  viewer (`CSXCAD.Viewer.Show`), straight from memory instead of writing XML
+  for AppCSXCAD, each with a baked-in view. Switch it on with the
+  `show_structure` flag at the top of the script, or `SHOW_STRUCTURE=1`.
 
 ### Fixed
 
