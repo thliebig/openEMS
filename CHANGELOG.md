@@ -40,6 +40,14 @@ to what a user notices, in a few lines; the details belong in the commit.
   `DUMP_FD` in the simulation folder (removed once they are written), or call
   `RequestFDDump()` in Python from another thread. They are written again at
   the end.
+- **Field results in the CSXCAD viewer** (`openEMS.Viewer`): `FieldSlices`
+  (cutting planes through field and SAR dumps, with warp, contour lines and
+  arrows; each plane a tree row to show or hide), `FieldIsoSurface` and `FarField` (a 3D pattern from `CalcNF2FF` on
+  a full theta/phi grid) as viewer items, in linear or dB scale, optionally
+  normalised (e.g. to the incident port voltage), animated over the phase,
+  the time steps or the frequencies, with the value under the
+  mouse. Their settings are part of the view state, so *Copy view as Python*
+  records them.
 
 ### Changed
 
