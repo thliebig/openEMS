@@ -27,12 +27,17 @@ Ctrl-C kills it. Unlike a run in the script's process, a killed run or a crash
 of the engine leaves the script, or the Jupyter kernel, alive.
 
 The environment variable ``OPENEMS_RUN_CONTROL`` (``window``, ``process`` or
-``none``) does the same for scripts that do not pass ``control``, e.g. the
-tutorials:
+``none``) does the same for scripts that do not pass ``control``. The
+tutorials pass the switch ``run_control`` from the top of the script, by
+default ``'window'``, which the variable overrides:
 
 .. code-block:: bash
 
-    OPENEMS_RUN_CONTROL=window python3 Simple_Patch_Antenna.py
+    OPENEMS_RUN_CONTROL=process python3 Simple_Patch_Antenna.py   # in the console
+    OPENEMS_RUN_CONTROL=none python3 Simple_Patch_Antenna.py      # in the script's process
+
+Without a display, or with ``CSXCAD_VIEWER_OUTPUT`` set (images instead of
+windows), ``'window'`` runs as ``'process'``.
 
 The setup goes to the child as ``openEMS_setup.xml`` in the simulation path,
 written by ``Write2XML()``. Everything else stays as with a run in the

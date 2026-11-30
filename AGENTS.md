@@ -190,8 +190,10 @@ generic `ViewItem` interface.
   values are spectra of the excitation; pass `norm` (e.g. the incident port
   voltage) for absolute numbers.
 - **Tests**: `python/Tests/test_viewer.py` uses synthetic dumps, no
-  simulation. In the tutorials `SHOW_FIELDS` defaults to on and
-  `SHOW_STRUCTURE` to off.
+  simulation. In the tutorials `SHOW_FIELDS` defaults to on,
+  `SHOW_STRUCTURE` to off and `OPENEMS_RUN_CONTROL` to `window` (`none`
+  runs the simulation in the script's process; without a display or with
+  `CSXCAD_VIEWER_OUTPUT` the window falls back to the console).
 
 ## Run control
 
