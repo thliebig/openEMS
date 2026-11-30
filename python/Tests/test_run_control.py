@@ -1,0 +1,351 @@
+# -*- coding: utf-8 -*-
+#
+# Copyright (C) 2026 Thorsten Liebig (Thorsten.Liebig@gmx.de)
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published
+# by the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program.  If not, see <http://www.gnu.org/licenses/>.
+#
+"""
+Run control: the --stdio-control protocol of openEMS, read by openEMS.run
+(RunState, RunControl) and used by Run(control=...). The process tests run a
+model of 9261 cells in a child process, about a second each.
+"""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import tempfile
+import threading
+import time
+import unittest
+
+import numpy as np
+
+from CSXCAD import ContinuousStructure
+from openEMS.openEMS import openEMS
+from openEMS import run, setup_file
+
+# long enough to be still running when a test sends its commands
+RUNNING = 10**7
+
+
+def _Model(nts=3000, end_criteria=1e-5, custom=False):
+    """ A lumped port in a small box with Mur boundaries. """
+    fdtd = openEMS(NrTS=nts, EndCriteria=end_criteria)
+    if custom:
+        fdtd.SetCustomExcite('sin(2*pi*1e9*t)*exp(-((t-3e-9)/1e-9)^2)', 1e9, 3e9)
+    else:
+        fdtd.SetGaussExcite(1e9, 1e9)
+    fdtd.SetBoundaryCond(['MUR'] * 6)
+    csx = ContinuousStructure()
+    fdtd.SetCSX(csx)
+    mesh = csx.GetGrid()
+    mesh.SetDeltaUnit(1e-3)
+    for d in 'xyz':
+        mesh.SetLines(d, np.linspace(-50, 50, 21))
+    fdtd.AddLumpedPort(1, 50, [-5, -5, -5], [5, 5, 5], 'z', excite=1)
+    return fdtd
+
+
+def _Binary():
+    """ The openEMS binary of this installation, if it can be found. """
+    for root in (os.environ.get('OPENEMS_INSTALL_PATH'),):
+        if root and os.path.isfile(os.path.join(root, 'bin', 'openEMS')):
+            return os.path.join(root, 'bin', 'openEMS')
+    return shutil.which('openEMS')
+
+
+def _Lines(*records, text=()):
+    return list(text) + [run.MARKER + json.dumps(r) for r in records]
+
+
+class Test_RunState(unittest.TestCase):
+    def test_records_and_text(self):
+        st = run.RunState()
+        kinds = [st.Feed(line)[0] for line in _Lines(
+            dict(rec='hello', protocol=1, version='v', pid=1),
+            dict(rec='phase', phase='setup'),
+            dict(rec='setup', cells=10, max_timesteps=1000, end_criteria_dB=-50.0),
+            dict(rec='phase', phase='run'),
+            dict(rec='progress', t=0.5, ts=100, ts_per_s=200.0, max_timesteps=1000,
+                 end_criteria_dB=-50.0, energy=1.0, decay_dB=-3.0),
+            text=['Running FDTD engine...'])]
+        self.assertEqual(kinds, ['text'] + ['record'] * 5)
+        # a broken record stays text, so nothing gets lost
+        self.assertEqual(st.Feed(run.MARKER + '{"rec": "progr')[0], 'text')
+        self.assertEqual(st.Feed(run.MARKER + '{"x": 1}')[0], 'text')
+        # records only on stdout
+        self.assertEqual(st.Feed(run.MARKER + '{"rec": "end"}', 'stderr')[0], 'text')
+        status = st.Status()
+        self.assertEqual((status['phase'], status['ts'], status['decay_dB'], status['outcome']),
+                         ('run', 100, -3.0, 'running'))
+        self.assertAlmostEqual(status['remaining_s'], 900 / 200.0)
+        # an ack changes what the run works towards
+        st.Feed(_Lines(dict(rec='ack', cmd='max-timesteps', value=2000))[0])
+        st.Feed(_Lines(dict(rec='ack', cmd='end-criteria', value=None))[0])
+        self.assertEqual((st.max_timesteps, st.end_criteria_dB), (2000, None))
+        for line in _Lines(dict(rec='end', reason='stopped', ts=150, t=0.7, decay_dB=-5.0,
+                                max_timesteps=2000, end_criteria_dB=None),
+                           dict(rec='phase', phase='done')):
+            st.Feed(line)
+        st.exit_code = 0
+        self.assertEqual(st.Outcome(), 'ok')
+        self.assertEqual(st.EndText(), 'stopped after 150 timesteps (-5.0 dB) in 0.7s')
+
+    def test_outcomes(self):
+        st = run.RunState()
+        st.killed = True
+        self.assertEqual(st.Outcome(), 'killed')
+        # a setup error: its code, and the last lines on stderr
+        st = run.RunState()
+        st.Feed('openEMS::SetupFDTD: Error: the mesh is too large', 'stderr')
+        st.Feed(_Lines(dict(rec='error', kind='setup', code=2, message='the setup failed'))[0])
+        st.exit_code = 2
+        self.assertEqual(st.Outcome(), 'error')
+        self.assertIn('error code 2', st.ErrorMessage())
+        self.assertIn('the mesh is too large', st.ErrorMessage())
+        # a crash: no end record, the exit status
+        st = run.RunState()
+        st.Feed(_Lines(dict(rec='phase', phase='run'))[0])
+        st.exit_code = -11
+        self.assertEqual(st.Outcome(), 'error')
+        self.assertIn('exit status -11', st.ErrorMessage())
+        # an error of a command does not fail the run
+        st = run.RunState()
+        for line in _Lines(dict(rec='error', kind='command', cmd='x', message='unknown'),
+                           dict(rec='end', reason='end_criteria', ts=10)):
+            st.Feed(line)
+        st.exit_code = 0
+        self.assertEqual(st.Outcome(), 'ok')
+
+    def test_decay_estimate(self):
+        st = run.RunState()
+        st.Feed(_Lines(dict(rec='setup', max_timesteps=10000, end_criteria_dB=-50.0))[0])
+        # rising to the maximum, then falling by 0.01 dB per timestep
+        for ts in range(0, 2001, 100):
+            dB = -10 + ts / 100.0 if ts < 1000 else -0.01 * (ts - 1000)
+            st.Feed(_Lines(dict(rec='progress', ts=ts, ts_per_s=1000.0, decay_dB=min(dB, 0.0)))[0])
+        est = st.DecayEstimate()
+        self.assertEqual(est['ts'], 6000)
+        self.assertAlmostEqual(est['seconds'], 4.0)
+        self.assertFalse(est['runs_out'])
+        st.max_timesteps = 5000
+        self.assertTrue(st.DecayEstimate()['runs_out'])
+        # no end criteria, nothing to estimate
+        st.end_criteria_dB = None
+        self.assertIsNone(st.DecayEstimate())
+
+
+class Test_Options(unittest.TestCase):
+    def test_round_trip(self):
+        args = run.OptionsToArgs(dict(engine='gpu', debug_PEC=True, disable_dumps=False,
+                                      numThreads=4, verbose=0))
+        self.assertEqual(args, ['--engine=gpu', '--debug-PEC', '--numThreads=4', '--verbose=0'])
+        self.assertEqual(run.ArgsToOptions(args + ['-vv']),
+                         {'engine': 'gpu', 'debug-PEC': True, 'numThreads': '4', 'verbose': 2})
+        with self.assertRaisesRegex(ValueError, 'start with --'):
+            run.ArgsToOptions(['engine=gpu'])
+
+    def test_control_mode(self):
+        env = os.environ.pop(run.CONTROL_ENV, None)
+        try:
+            self.assertIsNone(run.ControlMode(None))
+            self.assertEqual(run.ControlMode('Window'), 'window')
+            os.environ[run.CONTROL_ENV] = 'process'
+            self.assertEqual(run.ControlMode(None), 'process')
+            self.assertIsNone(run.ControlMode('none'))
+            self.assertIsNone(run.ControlMode(False))
+            os.environ[run.CONTROL_ENV] = 'gui'
+            with self.assertRaisesRegex(ValueError, "OPENEMS_RUN_CONTROL: unknown run control 'gui'; "
+                                                    "valid: 'window', 'process', 'none'"):
+                run.ControlMode(None)
+        finally:
+            os.environ.pop(run.CONTROL_ENV, None)
+            if env is not None:
+                os.environ[run.CONTROL_ENV] = env
+
+
+class Test_RunControl(unittest.TestCase):
+    """ Real child processes, with the Python bindings and the binary. """
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.rcs = []
+
+    def tearDown(self):
+        for rc in self.rcs:
+            rc.Kill()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _Xml(self, name='model', **kw):
+        path = os.path.join(self.dir, name)
+        os.makedirs(path)
+        xml = os.path.join(path, 'model.xml')
+        self.assertTrue(_Model(**kw).Write2XML(xml))
+        return xml
+
+    def _Run(self, xml, on_running=None, **kw):
+        """ Run `xml`; `on_running(rc)` once, at the first progress record. """
+        rc = run.RunControl(xml, **kw)
+        self.rcs.append(rc)
+        records = []
+
+        def on_record(rec):
+            records.append(rec)
+            if on_running and rec['rec'] == 'progress' and \
+                    sum(r['rec'] == 'progress' for r in records) == 1:
+                on_running(rc)
+        rc.on_record = on_record
+        rc.Start()
+        rc.Wait(interruptible=False, timeout=120)
+        return rc, records
+
+    def test_run_to_end(self):
+        xml = self._Xml()
+        rc, records = self._Run(xml)
+        st = rc.state
+        self.assertEqual(st.Outcome(), 'ok', st.ErrorMessage())
+        self.assertEqual([r['phase'] for r in records if r['rec'] == 'phase'],
+                         ['read', 'setup', 'run', 'postprocess', 'done'])
+        self.assertEqual((st.hello['protocol'], st.setup['cells'], st.setup['max_timesteps']),
+                         (run.PROTOCOL, 21**3, 3000))
+        self.assertIn(st.end['reason'], ('end_criteria', 'max_timesteps'))
+        self.assertTrue(st.decay)
+        self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(xml), 'port_ut_1')))
+
+    def test_commands(self):
+        xml = self._Xml(nts=RUNNING, end_criteria=0)
+
+        def on_running(rc):
+            rc.Send('bogus')
+            rc.SetMaxTimesteps(1)
+            rc.SetEndCriteria(-3)
+        rc, records = self._Run(xml, on_running)
+        st = rc.state
+        self.assertEqual(st.Outcome(), 'ok', st.ErrorMessage())
+        errors = [r for r in records if r['rec'] == 'error']
+        self.assertEqual([e['cmd'] for e in errors], ['bogus', 'max-timesteps 1'])
+        self.assertIn('valid commands: stop, dump-fd', errors[0]['message'])
+        self.assertIn('above the current timestep', errors[1]['message'])
+        self.assertEqual([(a['cmd'], a['value']) for a in st.acks], [('end-criteria', -3.0)])
+        self.assertEqual(st.end['reason'], 'end_criteria')
+        self.assertLessEqual(st.end['decay_dB'], -3.0)
+
+    def test_max_timesteps(self):
+        # a custom excitation is sampled up to the max. timesteps of the setup:
+        # raising them is refused, lowering is fine
+        xml = self._Xml(nts=RUNNING // 10, end_criteria=0, custom=True)
+
+        def on_running(rc):
+            rc.SetMaxTimesteps(RUNNING)
+            rc.SetMaxTimesteps(rc.state.progress['ts'] + 200)
+        rc, records = self._Run(xml, on_running)
+        st = rc.state
+        self.assertEqual(st.Outcome(), 'ok', st.ErrorMessage())
+        errors = [r for r in records if r['rec'] == 'error']
+        self.assertEqual(len(errors), 1)
+        self.assertIn('the custom excitation is sampled for the 1000000 timesteps', errors[0]['message'])
+        self.assertEqual(st.end['reason'], 'max_timesteps')
+        self.assertEqual(st.end['ts'], st.acks[0]['value'])
+
+    def test_stop_kill_and_end_of_stdin(self):
+        # stopped: the results are written
+        xml = self._Xml('stop', nts=RUNNING, end_criteria=0)
+        rc, _ = self._Run(xml, lambda rc: rc.Stop())
+        self.assertEqual((rc.state.Outcome(), rc.state.end['reason']), ('ok', 'stopped'))
+        self.assertEqual(rc.state.phase, 'done')
+        self.assertTrue(os.path.isfile(os.path.join(os.path.dirname(xml), 'port_ut_1')))
+        # the end of stdin stops as well: a runner that is gone leaves no orphan
+        rc, _ = self._Run(xml, lambda rc: rc.Close())
+        self.assertEqual((rc.state.Outcome(), rc.state.end['reason']), ('ok', 'stopped'))
+        # killed: no end
+        rc, _ = self._Run(xml, lambda rc: rc.Kill())
+        self.assertEqual(rc.state.Outcome(), 'killed')
+        self.assertIsNone(rc.state.end)
+
+    def test_setup_only_and_errors(self):
+        xml = self._Xml()
+        rc, records = self._Run(xml, setup_only=True)
+        self.assertEqual(rc.state.Outcome(), 'ok', rc.state.ErrorMessage())
+        self.assertNotIn('run', [r.get('phase') for r in records])
+        # an XML that cannot be read
+        bad = os.path.join(self.dir, 'bad.xml')
+        with open(bad, 'w') as f:
+            f.write('<openEMS>')
+        rc, _ = self._Run(bad)
+        self.assertEqual(rc.state.Outcome(), 'error')
+        self.assertIn('reading', rc.state.ErrorMessage())
+        # an unknown openEMS option says where the options are listed
+        rc, _ = self._Run(xml, args=['--bogus'])
+        self.assertEqual(rc.state.Outcome(), 'error')
+        self.assertIn('openEMS --help lists the options', rc.state.ErrorMessage())
+
+    @unittest.skipIf(_Binary() is None, 'no openEMS binary (set OPENEMS_INSTALL_PATH)')
+    def test_binary(self):
+        xml = self._Xml(nts=RUNNING, end_criteria=0)
+        rc, _ = self._Run(xml, lambda rc: rc.SetEndCriteria(-3), openems=_Binary())
+        self.assertEqual(rc.state.Outcome(), 'ok', rc.state.ErrorMessage())
+        self.assertEqual(rc.state.end['reason'], 'end_criteria')
+
+
+class Test_Run(unittest.TestCase):
+    """ Run(control='process'): the setup goes through the XML, the script continues. """
+    def setUp(self):
+        self.cwd = os.getcwd()   # Run() changes into the simulation path
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def _Quiet(self, func, *args, **kw):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            return func(*args, **kw)
+
+    def test_run_process(self):
+        fdtd = _Model()
+        sim = os.path.join(self.dir, 'sim')
+        self.assertIsNone(self._Quiet(fdtd.Run, sim, control='process'))
+        self.assertTrue(os.path.isfile(os.path.join(sim, 'port_ut_1')))
+        # the ports the script set up stay next to the XML: the child does not rewrite them
+        with open(os.path.join(sim, setup_file.SetupFileName(setup_file.RUN_SETUP))) as f:
+            self.assertEqual(len(json.load(f)['ports']), 1)
+        self.assertEqual(os.getcwd(), os.path.realpath(sim))
+        # the same with setup only
+        self.assertEqual(self._Quiet(fdtd.Run, sim, setup_only=True, control='process'), 0)
+
+    def test_set_abort(self):
+        # SetAbort from another thread reaches the child process
+        fdtd = _Model(nts=RUNNING, end_criteria=0)
+        sim = os.path.join(self.dir, 'sim')
+        timer = threading.Timer(3.0, fdtd.SetAbort, (True,))
+        timer.start()
+        t0 = time.time()
+        try:
+            self.assertIsNone(self._Quiet(fdtd.Run, sim, control='process'))
+        finally:
+            timer.cancel()
+        self.assertLess(time.time() - t0, 60)
+        self.assertTrue(os.path.isfile(os.path.join(sim, 'port_ut_1')))
+
+    def test_unknown_control(self):
+        fdtd = _Model()
+        sim = os.path.join(self.dir, 'never')
+        with self.assertRaisesRegex(ValueError, "control: unknown run control 'gui'; valid: 'window'"):
+            fdtd.Run(sim, control='gui')
+        self.assertFalse(os.path.exists(sim))
+
+
+if __name__ == '__main__':
+    unittest.main()

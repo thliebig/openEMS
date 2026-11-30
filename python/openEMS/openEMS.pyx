@@ -21,7 +21,7 @@ import os, sys, glob, warnings
 import numpy as np
 import h5py
 cimport openEMS
-from openEMS import ports, nf2ff, automesh, setup_file
+from openEMS import ports, nf2ff, automesh, setup_file, utilities, run
 from pathlib import Path
 
 from CSXCAD.Utilities import GetMultiDirs
@@ -77,6 +77,7 @@ cdef class openEMS:
         self.thisptr = new _openEMS()
         self.__CSX = None
         self._setup = setup_file.Setup()
+        self._run_control = None
 
         if 'NrTS' in kw:
             self.SetNumberOfTimeSteps(kw['NrTS'])
@@ -648,49 +649,26 @@ cdef class openEMS:
         self.thisptr.SetLibraryArguments(allOptionsBuffer)
 
     def _cleanup_sim_path(self, sim_path, verbose=False):
-        # Whitelist of plain glob patterns — always deleted when matched.
-        # Extend this list as new output file types are added to openEMS.
-        _ALWAYS_DELETE = [
-            'et', 'ht',                      # excitation time-series (ASCII)
-            'port_ut*', 'port_it*',          # port voltage/current (ASCII)
-            'nf2ff*.h5',                     # NF2FF HDF5 results
-            '*.vtp', '*.vtk', '*.vtr', '*.pvd',  # VTK visualisation files
-            'openEMS_run_stats.txt',
-            'openEMS_stats.txt',
-            'debugCSX.xml',
-            # the setup Run() writes, with the stored results (arrays: .npz)
-            setup_file.RUN_SETUP, setup_file.SetupFileName(setup_file.RUN_SETUP),
-            os.path.splitext(setup_file.RUN_SETUP)[0] + '.npz',
-        ]
-        for pattern in _ALWAYS_DELETE:
-            for f in glob.glob(os.path.join(sim_path, pattern)):
-                if os.path.isfile(f):
-                    if verbose:
-                        print('cleanup: removing {}'.format(f))
-                    os.remove(f)
-        # *.h5 files are deleted when they carry the openEMS field-dump
-        # fingerprint attribute or contain the /nf2ff group (covers nf2ff
-        # output files regardless of their filename).
-        for f in glob.glob(os.path.join(sim_path, '*.h5')):
-            if not os.path.isfile(f):
-                continue
-            try:
-                with h5py.File(f, 'r') as h:
-                    if 'openEMS_HDF5_version' in h.attrs or '/nf2ff' in h:
-                        if verbose:
-                            print('cleanup: removing {}'.format(f))
-                        os.remove(f)
-            except Exception:
-                pass
+        utilities.CleanupSimPath(sim_path, verbose=verbose)
 
-    def Run(self, sim_path, cleanup=False, setup_only=False, **kw):
-        """ Run(sim_path, cleanup=False, setup_only=False, verbose=None)
+    def Run(self, sim_path, cleanup=False, setup_only=False, control=None, **kw):
+        """ Run(sim_path, cleanup=False, setup_only=False, control=None, verbose=None)
 
         Run the openEMS FDTD simulation.
 
         :param sim_path: str -- path to run in and create result data
         :param cleanup: bool -- delete known openEMS output files from sim_path before running (only whitelisted file patterns are removed)
         :param setup_only: bool -- only perform FDTD setup, do not run simulation
+        :param control: str -- run in a child process that can be watched and
+            controlled (see :mod:`openEMS.run`): ``'window'`` shows the console
+            output, the progress and the energy decay in a window with Stop,
+            Kill and new end criteria or max. timesteps, and closes it when the
+            run ends; ``'process'`` passes the output through to the console,
+            where Ctrl-C stops the run with its results written and a second
+            Ctrl-C kills it. The setup goes to the child as ``openEMS_setup.xml``
+            in `sim_path`. Default None: the environment variable
+            ``OPENEMS_RUN_CONTROL``, else in this process; ``'none'`` or False:
+            in this process. A killed run raises :class:`RuntimeError`.
 
         Once the setup succeeded, the structure, ports and NF2FF boxes are
         written to `sim_path` (``openEMS_setup.xml`` and ``.json``, see
@@ -727,6 +705,8 @@ cdef class openEMS:
         * nativeFieldDumps (bool) - dump all fields using the native field
           components
         """
+        # an unknown value fails before anything is removed
+        mode = run.ControlMode(control)
         # a relative sim_path would be resolved against itself after the chdir below
         sim_path = os.path.abspath(sim_path)
         if cleanup and os.path.exists(sim_path):
@@ -734,7 +714,15 @@ cdef class openEMS:
         if not os.path.exists(sim_path):
             os.mkdir(sim_path)
         os.chdir(sim_path)
+        if mode is not None:
+            return self._RunChild(sim_path, setup_only, mode, kw)
+        return self._RunHere(sim_path, setup_only, kw)
 
+    def _RunHere(self, sim_path, setup_only, kw, write_setup=True):
+        """ Set up and run in this process, in `sim_path`, the working
+        directory. `write_setup` False: no ``openEMS_setup.xml`` (the child
+        process of :meth:`Run` runs it, with the ports and results the
+        script stored next to it). """
         if 'engine' not in kw and os.environ.get('OPENEMS_ENGINE'):
             kw['engine'] = os.environ['OPENEMS_ENGINE']
         self._SetLibraryArguments(kw)
@@ -748,7 +736,7 @@ cdef class openEMS:
             EC = self.thisptr.SetupFDTD()
         if EC!=0:
             print('Run: Setup failed, error code: {}'.format(EC))
-        else:
+        elif write_setup:
             # for openems-view: after the setup, which checked the excitation
             # and boundaries Write2XML needs
             try:
@@ -760,7 +748,45 @@ cdef class openEMS:
         with nogil:
             self.thisptr.RunFDTD()
 
+    def _RunChild(self, sim_path, setup_only, mode, kw):
+        """ Run in a child process with run control, see :meth:`Run`. """
+        xml = os.path.join(sim_path, setup_file.RUN_SETUP)
+        if not self.Write2XML(xml):
+            raise RuntimeError('Run: the setup could not be written to {}, see the error above'.format(xml))
+        rc = run.RunControl(xml, sim_path, run.OptionsToArgs(kw), setup_only=setup_only)
+        self._run_control = rc
+        try:
+            if mode == 'window' and not run.HaveDisplay():
+                warnings.warn("Run: no window without PySide6 and a display, running with control='process'")
+                mode = 'process'
+            if mode == 'window':
+                from openEMS.Viewer.RunPanel import RunWindowed
+                RunWindowed(rc, close=True)
+            else:
+                run.RunConsole(rc, name='Run')
+        finally:
+            self._run_control = None
+        state = rc.state
+        outcome = state.Outcome()
+        if outcome == 'killed':
+            raise RuntimeError('Run: the simulation was killed, its results are incomplete')
+        if outcome == 'error':
+            err = state.RunError()
+            if err is not None and err.get('kind') == 'setup':
+                print('Run: Setup failed, error code: {}'.format(err.get('code')))
+                return err.get('code')
+            raise RuntimeError('Run: ' + state.ErrorMessage())
+        if setup_only:
+            return 0
+
     def SetAbort(self, val):
+        """ SetAbort(val)
+
+        Stop a running simulation, e.g. from another thread while :meth:`Run`
+        runs; the results so far are written. Also with ``Run(control=...)``.
+        """
+        if val and self._run_control is not None:
+            self._run_control.Send('stop')
         self.thisptr.SetAbort(val)
 
     def RequestFDDump(self):
@@ -776,6 +802,9 @@ cdef class openEMS:
 
         See also :func:`FDDumpPending`.
         """
+        if self._run_control is not None:
+            self._run_control.DumpFD()
+            return
         self.thisptr.RequestFDDump()
 
     def FDDumpPending(self):
@@ -783,6 +812,8 @@ cdef class openEMS:
 
         Whether a dump asked for by :func:`RequestFDDump` is not written yet.
         """
+        if self._run_control is not None:
+            return self._run_control.FDDumpPending()
         return self.thisptr.FDDumpPending()
 
     def Write2XML(self, file):
