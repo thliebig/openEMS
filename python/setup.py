@@ -301,7 +301,7 @@ setup(
   ],
   install_requires=install_requires,
   entry_points={
-    'console_scripts': ['openems-view = openEMS.Viewer.CLI:Main'],
+    'console_scripts': ['openems-view = openEMS.Viewer.CLI:Main', 'openems-run = openEMS.run:Main'],
   },
   ext_modules=extensions,
   **get_license()

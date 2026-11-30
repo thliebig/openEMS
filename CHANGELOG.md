@@ -94,6 +94,13 @@ to what a user notices, in a few lines; the details belong in the commit.
   simulation: stop, write the frequency domain dumps now, and a new end
   criteria or max. number of timesteps while it runs. The end of stdin stops
   the simulation, with the results written.
+- **`openems-run <file.xml>`** runs a simulation in a child process and
+  shows it: the openEMS output, and how it ends. Ctrl-C stops it with the
+  results written, a second Ctrl-C kills it. `--json` writes the progress
+  as data instead, for scripts. In a Python script, `Run(control='process')`
+  or the environment variable `OPENEMS_RUN_CONTROL=process` runs its
+  simulation this way; a killed run raises `RuntimeError`, and `SetAbort()`
+  and `RequestFDDump()` from another thread still reach it.
 
 ### Changed
 

@@ -55,6 +55,7 @@ classifiers = [
 
 [project.scripts]
 openems-view = "openEMS.Viewer.CLI:Main"
+openems-run = "openEMS.run:Main"
 
 [project.urls]
 Homepage = "https://openems.de"

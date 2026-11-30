@@ -78,3 +78,4 @@ cdef class openEMS:
     cdef  _openEMS *thisptr
     cdef readonly ContinuousStructure __CSX      # hold a C++ instance which we're wrapping
     cdef object _setup                          # ports and nf2ff boxes, see setup_file.py
+    cdef object _run_control                    # the child process of Run(control=...), see run.py
