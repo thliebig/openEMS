@@ -44,6 +44,7 @@ class ContinuousStructure;
 class Engine_Interface_FDTD;
 class Excitation;
 class Engine_Ext_SteadyState;
+class ControlRecord;
 
 double CalcDiffTime(timeval t1, timeval t2);
 std::string FormatTime(int sec);
@@ -165,6 +166,7 @@ protected:
 	bool m_debugBox, m_debugPEC, m_no_simulation;
 	bool m_exactEndCriteria;
 	bool m_MemoryCheck;   //!< see CheckMemory(), off with --no-memory-check
+	bool m_StdioControl;  //!< status records on stdout and commands from stdin, --stdio-control (tools/stdio_control.h)
 
 	double endCrit;
 	int m_OverSampling;
@@ -176,11 +178,22 @@ protected:
 
 	Excitation* m_Exc;
 
-	bool m_Abort;
+	std::atomic<bool> m_Abort;   //!< also set from another thread, see SetAbort()
 	std::atomic<bool> m_FDDumpRequest;
 	bool m_FDDumpFile;   //!< whether to look for the file DUMP_FD (no more after it could not be removed)
 	//! Write the frequency domain dumps if asked for, see RequestFDDump()
 	void DumpFDOnRequest();
+
+	//! The max. number of timesteps after the setup: a custom excitation is sampled up to it
+	unsigned int m_SetupNrTS;
+	//! Write a status record, with --stdio-control only
+	void WriteRecord(const ControlRecord& rec) const;
+	//! Apply the commands read from stdin (--stdio-control) at timestep  currTS; true if one asked for a status record
+	bool ApplyControlCommands(unsigned int currTS);
+	//! The steps of SetupFDTD(), which adds the status records around them
+	int SetupSteps();
+	//! The time loop and the post-processing of RunFDTD(), which adds the status records for an error
+	void RunSteps();
 
 	enum EngineType {EngineType_Basic, EngineType_SSE, EngineType_GPU, EngineType_GPU_Reference, EngineType_CPU};
 	EngineType m_engine;

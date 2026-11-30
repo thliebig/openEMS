@@ -89,6 +89,11 @@ to what a user notices, in a few lines; the details belong in the commit.
   `color_by`) and its length unit (field data `LengthUnit`); ParaView reads
   it as before. `Horn_Antenna.py` shows it with `SHOW_PEC=1`: the staircase
   the mesh makes of the sloped horn wall.
+- `--stdio-control` makes openEMS report its progress as status records on
+  stdout and take commands from stdin, for a program that runs and shows a
+  simulation: stop, write the frequency domain dumps now, and a new end
+  criteria or max. number of timesteps while it runs. The end of stdin stops
+  the simulation, with the results written.
 
 ### Changed
 
