@@ -193,6 +193,27 @@ generic `ViewItem` interface.
   simulation. In the tutorials `SHOW_FIELDS` defaults to on and
   `SHOW_STRUCTURE` to off.
 
+## Run control
+
+`python/openEMS/run.py` runs a simulation in a child process and follows it;
+`openems-run`, `openems-view --run` and `Run(control='window'|'process')` use
+it, the window is `python/openEMS/Viewer/RunPanel.py`. The protocol is
+openEMS's `--stdio-control` (`tools/stdio_control.h`): status records
+`@openEMS {json}` on stdout, commands on stdin, applied in the time loop of
+`RunFDTD()`.
+
+- **Run a simulation and read its progress as data**:
+  ```bash
+  openems-run --json sim/model.xml --engine=cpu   # phase, setup, progress, end: one JSON object per line
+  ```
+  Exit status 0 results written, 1 failed, 2 wrong arguments, 3 killed. From
+  Python: `rc = RunControl(xml); rc.Start(); rc.Wait(timeout=600)`, and
+  `GetStatus()`, `SetEndCriteria()`, `SetMaxTimesteps()`, `Stop()` while it
+  runs.
+- **Tests**: `python/Tests/test_run_control.py` runs a model of 9261 cells in
+  child processes, about a second each, and the panel and `openems-view --run`
+  offscreen.
+
 ## House rules
 
 - **Style**: C++17. Match the file you are editing. **CI rejects trailing
