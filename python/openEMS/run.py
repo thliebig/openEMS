@@ -658,6 +658,9 @@ EPILOG = """\
 openEMS options go after the XML file, e.g.
   openems-run sim/model.xml --engine=gpu --numThreads=8 -v
 
+In the console (and with --json) the lines of stdin go to openEMS as commands:
+  stop, dump-fd, end-criteria <dB>|none, max-timesteps <n>, status
+
 exit status: 0 results written (also after Stop), 1 openEMS failed,
 2 wrong arguments, 3 killed"""
 
@@ -713,13 +716,32 @@ def ExitStatus(state):
     return {'ok': EXIT_OK, 'killed': EXIT_KILLED}.get(state.Outcome(), EXIT_ERROR)
 
 
-def RunConsole(rc, quiet=False, as_json=False, name='openems-run'):
-    """ RunConsole(rc, quiet=False, as_json=False, name='openems-run')
+def ForwardStdin(rc):
+    """ ForwardStdin(rc)
+
+    Pass the lines of our stdin to the run `rc` as commands, e.g. ``stop`` or
+    ``end-criteria -40`` typed in the console or written by a program. The end
+    of our stdin does not stop the run: ``openems-run < /dev/null`` runs to its
+    end.
+    """
+    def forward():
+        try:
+            for line in sys.stdin:
+                if line.strip():
+                    rc.Send(line)
+        except (OSError, ValueError):
+            pass
+    threading.Thread(target=forward, daemon=True).start()
+
+
+def RunConsole(rc, quiet=False, as_json=False, name='openems-run', forward_stdin=False):
+    """ RunConsole(rc, quiet=False, as_json=False, name='openems-run', forward_stdin=False)
 
     Run `rc` (a :class:`RunControl`, not started) in the console: its output
     passed through (or the records as JSON lines), Ctrl-C stops, a second one
-    kills. At the end a line "`name`: how it ended" on stderr. Returns the
-    exit status.
+    kills; with `forward_stdin` the lines of our stdin go to openEMS as
+    commands (:func:`ForwardStdin`). At the end a line "`name`: how it ended"
+    on stderr. Returns the exit status.
     """
     def on_text(line, stream):
         if quiet or as_json:
@@ -736,6 +758,8 @@ def RunConsole(rc, quiet=False, as_json=False, name='openems-run'):
     rc.on_text = on_text
     rc.on_record = on_record
     rc.Start()
+    if forward_stdin:
+        ForwardStdin(rc)
     previous = None
     if threading.current_thread() is threading.main_thread():
         # Ctrl-C reaches only us (the child runs in its own process group)
@@ -777,7 +801,7 @@ def Main(argv=None):
     if not a.no_gui and not a.json and HaveDisplay():
         from openEMS.Viewer.RunPanel import RunWindowed
         return RunWindowed(rc, close=a.close, echo=not a.quiet)
-    return RunConsole(rc, quiet=a.quiet, as_json=a.json)
+    return RunConsole(rc, quiet=a.quiet, as_json=a.json, forward_stdin=True)
 
 
 if __name__ == '__main__':

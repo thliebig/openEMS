@@ -26,6 +26,8 @@ import io
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -295,6 +297,20 @@ class Test_RunControl(unittest.TestCase):
         rc, _ = self._Run(xml, args=['--bogus'])
         self.assertEqual(rc.state.Outcome(), 'error')
         self.assertIn('openEMS --help lists the options', rc.state.ErrorMessage())
+
+    def test_openems_run_stdin(self):
+        # openems-run passes the lines of its stdin on as commands ...
+        def openems_run(xml, stdin):
+            p = subprocess.Popen([sys.executable, '-m', 'openEMS.run', '--json', xml], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+            out, err = p.communicate(stdin, timeout=120)
+            ends = [json.loads(line) for line in out.splitlines() if '"rec": "end"' in line]
+            return p.returncode, ends[-1]['reason'] if ends else err
+        xml = self._Xml('cmd', nts=RUNNING, end_criteria=0)
+        self.assertEqual(openems_run(xml, 'end-criteria -3\n'), (run.EXIT_OK, 'end_criteria'))
+        # ... and its end does not stop the run
+        xml = self._Xml('eof', nts=500)
+        self.assertEqual(openems_run(xml, ''), (run.EXIT_OK, 'max_timesteps'))
 
     @unittest.skipIf(_Binary() is None, 'no openEMS binary (set OPENEMS_INSTALL_PATH)')
     def test_binary(self):

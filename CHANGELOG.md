@@ -100,8 +100,9 @@ to what a user notices, in a few lines; the details belong in the commit.
   written), Kill, "Dump FD now", and new end criteria or max. timesteps
   while it runs. It warns when the decay will not reach the end criteria
   in time, and offers more timesteps. Without a display it runs in the
-  console, where Ctrl-C stops and a second Ctrl-C kills; `--json` writes
-  the progress as data, for scripts. In a Python script,
+  console, where Ctrl-C stops and a second Ctrl-C kills, and a line typed
+  such as `end-criteria -40` is a command; `--json` writes the progress as
+  data, for scripts. In a Python script,
   `Run(control='window')` or `'process'` (also the environment variable
   `OPENEMS_RUN_CONTROL`) runs its simulation this way and returns when it
   ends; a killed run raises `RuntimeError`, and `SetAbort()` and
