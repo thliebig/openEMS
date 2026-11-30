@@ -407,6 +407,96 @@ class Test_RunPanel(unittest.TestCase):
         panel.deleteLater()
 
 
+def _HaveViewer():
+    try:
+        import vtkmodules  # noqa: F401
+    except ImportError:
+        return False
+    return _HaveQt()
+
+
+@unittest.skipUnless(_HaveViewer(), 'needs VTK, PySide6 and matplotlib')
+class Test_ViewRun(unittest.TestCase):
+    """ openems-view --run: the run in a dock, the results after it. """
+    def setUp(self):
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        self.cwd = os.getcwd()
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_view_run(self):
+        from PySide6.QtCore import QTimer, QEventLoop, QSettings
+        from PySide6.QtWidgets import QWidget
+        from CSXCAD.Viewer import Viewer
+        from CSXCAD.Viewer.GUI import GetApp
+        from openEMS.Viewer import CLI
+        GetApp()
+        # the window layout into the scratch folder, not the user's settings
+        for fmt in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
+            QSettings.setPath(fmt, QSettings.Scope.UserScope, self.dir)
+        fdtd = _Model(nts=RUNNING, end_criteria=0)
+        fdtd.GetCSX().AddDump('Ef', dump_type=10, file_type=1, dump_mode=2,
+                              frequency=[1e9]).AddBox([-50, -50, 0], [50, 50, 0])
+        sim = os.path.join(self.dir, 'sim')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(fdtd.Run(sim, setup_only=True), 0)   # writes the setup to run
+        args = CLI._Parser().parse_args([sim, '--run'])
+        FDTD, results, sim_dir = CLI.Load(sim)
+        # as openems-view does it, with a viewer that needs no display
+        v = Viewer(FDTD.GetCSX(), offscreen=True)
+        rc, window_class, done = CLI.RunViewer(v, FDTD, results, sim_dir, args)
+        win = window_class(v, render_widget=QWidget())
+        events = []
+
+        def drive():
+            st = rc.state
+            items = v.GetItems()
+            if st.progress and 'dump' not in events:
+                events.append('dump')
+                win.run_panel._DumpFD()
+            elif st.fd_dumps and 'snapshot' not in events and 'results/fields/Ef' in items:
+                # a copy is shown during the run, not the file openEMS writes again at the end
+                events.append('snapshot')
+                self.assertNotEqual(os.path.dirname(items['results/fields/Ef'].source.path), sim)
+                v.SetVisible('results/fields/Ef', True)
+                win.run_panel.Stop()
+            elif st.Finished() and 'end' not in events:
+                events.append('end')
+                self.assertEqual(os.path.dirname(items['results/fields/Ef'].source.path), sim)
+                self.assertTrue(v.GetVisible('results/fields/Ef'))   # kept from the snapshot
+                win.close()
+        loop = QEventLoop()
+        win.closed.connect(loop.quit)
+        timer = QTimer()
+        timer.timeout.connect(drive)
+        guard = QTimer()
+        guard.setSingleShot(True)
+        guard.timeout.connect(lambda: (rc.Kill(), loop.quit()))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            win.show()
+            win.Start()
+            timer.start(50)
+            guard.start(60000)
+            loop.exec()
+            timer.stop()
+            guard.stop()
+            code = done()
+        self.assertEqual(events, ['dump', 'snapshot', 'end'])
+        self.assertEqual(code, run.EXIT_OK)
+
+    def test_run_arguments(self):
+        from openEMS.Viewer import CLI
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(CLI.Main([self.dir, '--png', 'x.png', '--run']), 2)
+            self.assertEqual(CLI.Main([self.dir, '--cleanup']), 2)
+        self.assertIn('--run shows the run in the window', err.getvalue())
+        self.assertIn('--cleanup only goes with --run', err.getvalue())
+
+
 class Test_Run(unittest.TestCase):
     """ Run(control='process'): the setup goes through the XML, the script continues. """
     def setUp(self):

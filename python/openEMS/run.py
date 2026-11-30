@@ -506,6 +506,12 @@ class RunControl:
             self.state.exit_code = self._proc.wait()
             self.state.finished = time.time()
             self._fd_pending = False
+            with self._send_lock:
+                for pipe in (self._proc.stdin, self._proc.stdout, self._proc.stderr):
+                    try:
+                        pipe.close()
+                    except (OSError, ValueError):
+                        pass
             return False
         return self.state.exit_code is None
 

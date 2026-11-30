@@ -597,6 +597,73 @@ class RunWindow(QMainWindow):
         self.closed.emit()
 
 
+def ViewerWindowClass(rc, on_finished=None, on_fd_dump=None, echo=True):
+    """ ViewerWindowClass(rc, on_finished=None, on_fd_dump=None, echo=True)
+
+    A viewer window class (for ``Viewer.Show(window_class=...)``) with the
+    :class:`RunPanel` of `rc` as the dock "Simulation"; the run starts when
+    the window opens. `on_finished(outcome)` and `on_fd_dump(ts)` are called
+    in the GUI thread. Closing it during the run asks as :class:`RunWindow`
+    does.
+    """
+    from CSXCAD.Viewer.GUI.MainWindow import MainWindow
+
+    class RunViewerWindow(MainWindow):
+        TITLE = 'openEMS'
+        SETTINGS = ('openEMS', 'openems-view-run')
+
+        def Customize(self):
+            self.run_panel = RunPanel(rc, self, echo=echo)
+            self.AddDock('run', 'Simulation', self.run_panel, Qt.DockWidgetArea.BottomDockWidgetArea)
+            self.run_panel.finished.connect(self._RunFinished)
+            if on_fd_dump is not None:
+                self.run_panel.fdDumped.connect(on_fd_dump)
+
+        def Start(self):
+            super().Start()
+            self._previous_sigint = StopOnCtrlC(self.run_panel)
+            self.run_panel.Start()
+
+        def _RunFinished(self, outcome):
+            if on_finished is not None:
+                on_finished(outcome)
+            if self.run_panel._close_after:
+                self.close()
+
+        def closeEvent(self, event):
+            if not self.run_panel.AskClose() or self.run_panel.Running():
+                event.ignore()   # Cancel, or Stop: closes once the results are written
+                return
+            self.run_panel.timer.stop()
+            if getattr(self, '_previous_sigint', None) is not None:
+                signal.signal(signal.SIGINT, self._previous_sigint)
+            super().closeEvent(event)
+
+    return RunViewerWindow
+
+
+def StopOnCtrlC(panel):
+    """ StopOnCtrlC(panel)
+
+    Ctrl-C in the terminal stops the run of `panel`, a second one kills it,
+    while the Qt event loop runs (the poll timer gives Python the chance).
+    Returns the previous handler for :func:`signal.signal`, or None.
+    """
+    interrupts = []
+
+    def on_sigint(signum, frame):
+        interrupts.append(1)
+        if len(interrupts) == 1:
+            sys.stderr.write('\nStopping the simulation; Ctrl-C again kills it\n')
+            panel.Stop()
+        else:
+            panel.Kill()
+    try:
+        return signal.signal(signal.SIGINT, on_sigint)
+    except ValueError:   # not in the main thread
+        return None
+
+
 def RunWindowed(rc, close=False, echo=True, name='openems-run'):
     """ RunWindowed(rc, close=False, echo=True, name='openems-run')
 
@@ -611,19 +678,7 @@ def RunWindowed(rc, close=False, echo=True, name='openems-run'):
     win = RunWindow(rc, close=close, echo=echo)
     win.show()
     win.panel.Start()
-    interrupts = []
-
-    def on_sigint(signum, frame):
-        interrupts.append(1)
-        if len(interrupts) == 1:
-            sys.stderr.write('\nStopping the simulation; Ctrl-C again kills it\n')
-            win.panel.Stop()
-        else:
-            win.panel.Kill()
-    try:
-        previous = signal.signal(signal.SIGINT, on_sigint)
-    except ValueError:   # not in the main thread
-        previous = None
+    previous = StopOnCtrlC(win.panel)
     loop = QEventLoop()
     win.closed.connect(loop.quit)
     try:
