@@ -95,12 +95,17 @@ to what a user notices, in a few lines; the details belong in the commit.
   criteria or max. number of timesteps while it runs. The end of stdin stops
   the simulation, with the results written.
 - **`openems-run <file.xml>`** runs a simulation in a child process and
-  shows it: the openEMS output, and how it ends. Ctrl-C stops it with the
-  results written, a second Ctrl-C kills it. `--json` writes the progress
-  as data instead, for scripts. In a Python script, `Run(control='process')`
-  or the environment variable `OPENEMS_RUN_CONTROL=process` runs its
-  simulation this way; a killed run raises `RuntimeError`, and `SetAbort()`
-  and `RequestFDDump()` from another thread still reach it.
+  shows it in a window: the openEMS output, the progress and the energy
+  decay against the end criteria, with Stop (the results so far are
+  written), Kill, "Dump FD now", and new end criteria or max. timesteps
+  while it runs. It warns when the decay will not reach the end criteria
+  in time, and offers more timesteps. Without a display it runs in the
+  console, where Ctrl-C stops and a second Ctrl-C kills; `--json` writes
+  the progress as data, for scripts. In a Python script,
+  `Run(control='window')` or `'process'` (also the environment variable
+  `OPENEMS_RUN_CONTROL`) runs its simulation this way and returns when it
+  ends; a killed run raises `RuntimeError`, and `SetAbort()` and
+  `RequestFDDump()` from another thread still reach it.
 
 ### Changed
 
