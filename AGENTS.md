@@ -206,6 +206,8 @@ openEMS's `--stdio-control` (`tools/stdio_control.h`): status records
   ```bash
   openems-run --json sim/model.xml --engine=cpu   # phase, setup, progress, end: one JSON object per line
   ```
+  Lines on its stdin go to openEMS as commands (`stop`, `end-criteria -40`,
+  `max-timesteps <n>`, ...), answered by `ack` or `error` records.
   Exit status 0 results written, 1 failed, 2 wrong arguments, 3 killed. From
   Python: `rc = RunControl(xml); rc.Start(); rc.Wait(timeout=600)`, and
   `GetStatus()`, `SetEndCriteria()`, `SetMaxTimesteps()`, `Stop()` while it

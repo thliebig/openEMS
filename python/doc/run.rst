@@ -56,7 +56,10 @@ file:
     openems-run --json sim/model.xml                   # the progress as JSON lines
 
 Its exit status is 0 when the results are written (also after Stop), 1 when
-openEMS failed, 2 for wrong arguments and 3 when killed.
+openEMS failed, 2 for wrong arguments and 3 when killed. In the console, a
+line typed, or written to its stdin by a program, goes to openEMS as a
+command (see below), e.g. ``end-criteria -40``; the end of its stdin does not
+stop the run.
 
 ``openems-view SIM_PATH --run`` does the same in a dock of the viewer window
 and shows the field dumps and figures when the run ends; after *Dump FD now*
