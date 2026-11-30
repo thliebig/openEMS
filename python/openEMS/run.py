@@ -55,6 +55,9 @@ EXIT_USAGE = 2
 #: Exit status of openems-run: killed by the user
 EXIT_KILLED = 3
 
+#: The most timesteps openEMS runs (it counts them as int)
+MAX_TIMESTEPS = 2**31 - 1
+
 #: The values of ``Run(control=...)`` and ``OPENEMS_RUN_CONTROL``
 CONTROL_MODES = ('window', 'process', 'none')
 #: The environment variable for the default of ``Run(control=...)``
@@ -330,9 +333,11 @@ class RunState:
         When the energy decay reaches the end criteria, extrapolated in a
         straight line (in dB) from the second half of its curve after its
         maximum: a dict with ``ts`` (the timestep it is reached at), ``seconds``
-        (from now, at the current speed) and ``runs_out`` (True if that is
-        beyond the max. number of timesteps); None without enough points, a
-        decay that does not fall, or no end criteria.
+        (from now, at the current speed), ``runs_out`` (True if that is
+        beyond the max. number of timesteps) and ``stalled`` (the decay has
+        come to a halt: it would need more timesteps than openEMS can run, ``ts``
+        and ``seconds`` are None). None without enough points, a decay that
+        does not fall at all, or no end criteria.
         """
         if self.end_criteria_dB is None or len(self.decay) < 6:
             return None
@@ -353,11 +358,14 @@ class RunState:
         else:
             at = (self.end_criteria_dB - offset) / slope
         at = max(at, ts[-1])
+        if at > MAX_TIMESTEPS:
+            return dict(ts=None, seconds=None, runs_out=True, stalled=True)
         speed = (self.progress or {}).get('ts_per_s')
         now = (self.progress or {}).get('ts', ts[-1])
         return dict(ts=int(np.ceil(at - 1e-6)),   # not one more for a rounding error
                     seconds=(at - now) / speed if speed else None,
-                    runs_out=bool(self.max_timesteps is not None and at > self.max_timesteps))
+                    runs_out=bool(self.max_timesteps is not None and at > self.max_timesteps),
+                    stalled=False)
 
     def Status(self):
         """ Status()
@@ -677,14 +685,18 @@ def Parser():
 
 
 def HaveDisplay():
-    """ Whether a window can be shown: PySide6 importable and, on X11 and
-    Wayland systems, a display set. """
+    """ Whether a window can be shown: PySide6 and matplotlib importable, no
+    other Qt binding loaded, and on X11 and Wayland systems a display set. """
     if sys.platform.startswith('linux') or 'bsd' in sys.platform:
         if not (os.environ.get('DISPLAY') or os.environ.get('WAYLAND_DISPLAY')):
             if os.environ.get('QT_QPA_PLATFORM', '') not in ('offscreen', 'minimal'):
                 return False
+    for other in ('PyQt5', 'PyQt6', 'PySide2'):
+        if other in sys.modules:
+            return False   # a second Qt binding in one process can crash
     try:
         import PySide6  # noqa: F401
+        import matplotlib  # noqa: F401
     except ImportError:
         return False
     return True

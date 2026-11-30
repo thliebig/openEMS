@@ -761,7 +761,7 @@ cdef class openEMS:
                 mode = 'process'
             if mode == 'window':
                 from openEMS.Viewer.RunPanel import RunWindowed
-                RunWindowed(rc, close=True)
+                RunWindowed(rc, close=True, name='Run')
             else:
                 run.RunConsole(rc, name='Run')
         finally:

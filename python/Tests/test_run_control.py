@@ -143,6 +143,11 @@ class Test_RunState(unittest.TestCase):
         self.assertFalse(est['runs_out'])
         st.max_timesteps = 5000
         self.assertTrue(st.DecayEstimate()['runs_out'])
+        # a decay that has come to a halt (a resonance, a closed box) never gets there
+        st.max_timesteps = 10000
+        for ts in range(2100, 4001, 100):
+            st.Feed(_Lines(dict(rec='progress', ts=ts, ts_per_s=1000.0, decay_dB=-10.0 - 1e-9 * ts))[0])
+        self.assertEqual(st.DecayEstimate(), dict(ts=None, seconds=None, runs_out=True, stalled=True))
         # no end criteria, nothing to estimate
         st.end_criteria_dB = None
         self.assertIsNone(st.DecayEstimate())
@@ -297,6 +302,109 @@ class Test_RunControl(unittest.TestCase):
         rc, _ = self._Run(xml, lambda rc: rc.SetEndCriteria(-3), openems=_Binary())
         self.assertEqual(rc.state.Outcome(), 'ok', rc.state.ErrorMessage())
         self.assertEqual(rc.state.end['reason'], 'end_criteria')
+
+
+def _HaveQt():
+    try:
+        import PySide6  # noqa: F401
+        import matplotlib  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+class _FakeRun(run.RunControl):
+    """ A RunControl without a process: the test feeds the lines. """
+    def __init__(self):
+        super().__init__('/tmp/sim/model.xml')
+        self.sent = []
+        self.lines = []
+
+    def Start(self):
+        self._proc = True
+        self.state.started = time.time()
+
+    def Send(self, command):
+        self.sent.append(command)
+        return True
+
+    def Kill(self):
+        self.sent.append('KILL')
+        self.state.killed = True
+
+    def Running(self):
+        return not self.state.Finished()
+
+    def Poll(self, timeout=0.0):
+        for line in self.lines:
+            self._Handle('stdout', line)
+        self.lines = []
+        return not self.state.Finished()
+
+
+@unittest.skipUnless(_HaveQt(), 'needs PySide6 and matplotlib')
+class Test_RunPanel(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        from CSXCAD.Viewer.GUI import GetApp
+        cls.app = GetApp()
+
+    def test_panel(self):
+        from openEMS.Viewer.RunPanel import RunPanel
+        rc = _FakeRun()
+        panel = RunPanel(rc)
+        outcomes = []
+        panel.finished.connect(outcomes.append)
+        panel.Start()
+        # Stop during the setup kills: nothing to write yet
+        rc.lines = _Lines(dict(rec='hello', protocol=1), dict(rec='phase', phase='setup'))
+        panel._Tick()
+        self.assertFalse(panel.dump_btn.isEnabled())
+        panel.Stop()
+        self.assertEqual(rc.sent, ['KILL'])
+        rc.state.killed = False
+        del rc.sent[:]
+        # in the time loop: the fields follow openEMS, edits become commands
+        rc.lines = _Lines(dict(rec='setup', cells=100, max_timesteps=1000, end_criteria_dB=-50.0,
+                               excitation=0, engine='e', threads=2),
+                          dict(rec='phase', phase='run'),
+                          dict(rec='progress', t=1.0, ts=100, ts_per_s=100.0, max_timesteps=1000,
+                               end_criteria_dB=-50.0, decay_dB=0.0),
+                          text=['Running FDTD engine'])
+        panel._Tick()
+        self.assertEqual((panel.crit_spin.value(), panel.max_spin.value()), (-50.0, 1000))
+        self.assertTrue(panel.dump_btn.isEnabled())
+        self.assertIn('100 / 1,000 timesteps', panel.progress.format())
+        panel.crit_spin.setValue(-40.0)
+        panel.max_spin.setValue(5000)
+        panel.crit_none.setChecked(True)
+        panel.dump_btn.click()
+        panel.stop_btn.click()
+        self.assertEqual(rc.sent, ['end-criteria -40.0', 'max-timesteps 5000', 'end-criteria none',
+                                   'dump-fd', 'stop'])
+        del rc.sent[:]
+        # a decay that runs out before the end criteria: offered to raise the max.
+        rc.lines = _Lines(*[dict(rec='progress', t=1.0, ts=ts, ts_per_s=100.0, max_timesteps=1000,
+                                 end_criteria_dB=-50.0, decay_dB=-0.01 * (ts - 100))
+                            for ts in range(200, 901, 100)])
+        panel._Tick()
+        self.assertFalse(panel.raise_max.isHidden())
+        panel.raise_max.click()
+        self.assertEqual(rc.sent, ['max-timesteps 5610'])
+        # an error of a command shows, the run goes on
+        rc.lines = _Lines(dict(rec='error', kind='command', cmd='max-timesteps 1', message='above the current'))
+        panel._Tick()
+        self.assertIn('above the current', panel.message.text())
+        # the end
+        rc.lines = _Lines(dict(rec='end', reason='stopped', ts=950, t=9.5, decay_dB=-8.5),
+                          dict(rec='phase', phase='done'))
+        rc.state.exit_code = 0
+        panel._Tick()
+        self.assertEqual(outcomes, ['ok'])
+        self.assertFalse(panel.stop_btn.isEnabled())
+        self.assertIn('stopped after 950 timesteps', panel.header.text())
+        panel.deleteLater()
 
 
 class Test_Run(unittest.TestCase):
