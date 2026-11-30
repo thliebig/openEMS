@@ -160,6 +160,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   are shown, the figures are tabs next to them in one viewer window;
   Conical_Horn_Antenna shows its 3D pattern there instead of a matplotlib
   surface plot.
+- The Python tutorials run their simulation in the window of `openems-run`,
+  with its progress, energy decay and Stop: `run_control` at the top of each
+  script, or `OPENEMS_RUN_CONTROL` (`process` for the console, `none` for the
+  script's own process as before).
 
 ### Fixed
 

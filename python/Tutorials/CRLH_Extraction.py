@@ -23,6 +23,9 @@ from openEMS.automesh import mesh_hint_from_box
 
 # show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
+# run the simulation in a window showing its progress, with Stop; 'process': in the
+# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
 
 ### Class to represent single CRLH unit cells
 class CRLH_Cells:
@@ -175,7 +178,7 @@ if __name__ == '__main__':
 
     ### Run the simulation
     if not post_proc_only:
-        FDTD.Run(Sim_Path, cleanup=True)
+        FDTD.Run(Sim_Path, cleanup=True, control=run_control)
 
     ### Post-Processing
     res = Results(FDTD, Sim_Path, f=np.linspace(f_start, f_stop, 1601))
