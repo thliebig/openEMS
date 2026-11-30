@@ -1379,15 +1379,11 @@ int openEMS::SetupFDTD()
 		WriteRecord(ControlRecord("error").Add("kind", "exception").Add("message", e.what()));
 		throw;
 	}
-	if (EC)
+	const bool setupOnly = m_no_simulation && (EC==1) && FDTD_Op && m_Exc;   // as asked, not a failure
+	if (EC && !setupOnly)
 	{
-		ControlRecord err("error");
-		err.Add("kind", "setup").Add("code", EC);
-		if (m_no_simulation && (EC==1))
-			err.Add("message", "setup only (--no-simulation)");
-		else
-			err.Add("message", "the setup failed, see the output above");
-		WriteRecord(err);
+		WriteRecord(ControlRecord("error").Add("kind", "setup").Add("code", EC)
+					.Add("message", "the setup failed, see the output above"));
 		return EC;
 	}
 	if (m_StdioControl)
@@ -1412,8 +1408,10 @@ int openEMS::SetupFDTD()
 		rec.Add("threads", m_engine_numThreads ? m_engine_numThreads : AvailableThreads());
 		rec.Add("setup_time", CalcDiffTime(doneTime,startTime));
 		WriteRecord(rec);
+		if (setupOnly)
+			WriteRecord(ControlRecord("end").Add("reason", "setup_only"));
 	}
-	return 0;
+	return EC;
 }
 
 int openEMS::SetupSteps()
