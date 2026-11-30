@@ -668,7 +668,9 @@ cdef class openEMS:
             Ctrl-C kills it. The setup goes to the child as ``openEMS_setup.xml``
             in `sim_path`. Default None: the environment variable
             ``OPENEMS_RUN_CONTROL``, else in this process; ``'none'`` or False:
-            in this process. A killed run raises :class:`RuntimeError`.
+            in this process. A killed run raises :class:`RuntimeError`. Without
+            a display, or with ``CSXCAD_VIEWER_OUTPUT`` set, ``'window'`` runs
+            as ``'process'``.
 
         Once the setup succeeded, the structure, ports and NF2FF boxes are
         written to `sim_path` (``openEMS_setup.xml`` and ``.json``, see
@@ -756,6 +758,8 @@ cdef class openEMS:
         rc = run.RunControl(xml, sim_path, run.OptionsToArgs(kw), setup_only=setup_only)
         self._run_control = rc
         try:
+            if mode == 'window' and os.environ.get('CSXCAD_VIEWER_OUTPUT'):
+                mode = 'process'   # images instead of windows, as the viewer does
             if mode == 'window' and not run.HaveDisplay():
                 warnings.warn("Run: no window without PySide6 and a display, running with control='process'")
                 mode = 'process'

@@ -272,9 +272,9 @@ class RunState:
         if self.killed:
             return 'killed'
         err = self.RunError()
-        if err is not None and not (err.get('kind') == 'setup' and self.setup_only):
-            return 'error'
-        if self.exit_code != 0:
+        if err is None and (self.end or {}).get('reason') == 'setup_only':
+            return 'ok'   # the binary with --no-simulation ends with exit status 1
+        if err is not None or self.exit_code != 0:
             return 'error'
         if self.end is not None or self.setup_only:
             return 'ok'

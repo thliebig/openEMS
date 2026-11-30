@@ -318,6 +318,9 @@ class Test_RunControl(unittest.TestCase):
         rc, _ = self._Run(xml, lambda rc: rc.SetEndCriteria(-3), openems=_Binary())
         self.assertEqual(rc.state.Outcome(), 'ok', rc.state.ErrorMessage())
         self.assertEqual(rc.state.end['reason'], 'end_criteria')
+        # setup only: the binary's --no-simulation ends with code 1, not a failure
+        rc, _ = self._Run(xml, openems=_Binary(), setup_only=True)
+        self.assertEqual(rc.state.Outcome(), 'ok', rc.state.ErrorMessage())
 
 
 def _HaveQt():
