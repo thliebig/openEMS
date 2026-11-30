@@ -17,13 +17,16 @@
 
 #include "openems.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <iomanip>
 #include <iostream>
 #include <fstream>
+#include <locale>
 #include "tools/signal.h"
 #include "tools/useful.h"
 #include "tools/denormal.h"
+#include "tools/stdio_control.h"
 #include "FDTD/operator_cylinder.h"
 #include "FDTD/operator_cylindermultigrid.h"
 #include "FDTD/engine_sse.h"
@@ -93,6 +96,8 @@ openEMS::openEMS()
 	m_DumpStats = false;
 	m_exactEndCriteria = false;
 	m_MemoryCheck = true;
+	m_StdioControl = false;
+	m_SetupNrTS = 0;
 
 	m_engine = EngineType_SSE; //default engine type
 	m_engine_numThreads = 0;
@@ -371,6 +376,22 @@ void openEMS::collectCommandLineArguments()
 			"wall-clock time, so the run stops at the same timestep regardless of "
 			"machine speed/load; costs performance, useful mainly for engine/code "
 			"verification"
+		)
+		(
+			"stdio-control",
+			po::bool_switch()->notifier(
+				[&](bool val)
+				{
+					m_StdioControl = val;
+					if (val)
+						StdioControl::Enable();
+				}
+			),
+			"status records on stdout (lines starting with '@openEMS ') and "
+			"commands from stdin (stop, dump-fd, end-criteria <dB>|none, "
+			"max-timesteps <n>, status), for a program that runs openEMS and "
+			"shows its progress, e.g. openems-run; the end of stdin stops the "
+			"simulation"
 		);
 
 	// register our supported options to g_settings
@@ -987,6 +1008,7 @@ void openEMS::Set_Mur_PhaseVel(int idx, double val)
 bool openEMS::ParseFDTDSetup(std::string file)
 {
 	Reset();
+	WriteRecord(ControlRecord("phase").Add("phase", "read"));
 
 	if (g_settings.GetVerboseLevel()>0)
 		cout << "Read openEMS xml file: " << file << " ..." << endl;
@@ -1349,6 +1371,58 @@ ContinuousStructure* openEMS::GetCSX() const
 
 int openEMS::SetupFDTD()
 {
+	WriteRecord(ControlRecord("phase").Add("phase", "setup"));
+	timeval startTime;
+	gettimeofday(&startTime,NULL);
+	int EC;
+	try
+	{
+		EC = SetupSteps();
+	}
+	catch (const std::exception& e)
+	{
+		WriteRecord(ControlRecord("error").Add("kind", "exception").Add("message", e.what()));
+		throw;
+	}
+	if (EC)
+	{
+		ControlRecord err("error");
+		err.Add("kind", "setup").Add("code", EC);
+		if (m_no_simulation && (EC==1))
+			err.Add("message", "setup only (--no-simulation)");
+		else
+			err.Add("message", "the setup failed, see the output above");
+		WriteRecord(err);
+		return EC;
+	}
+	if (m_StdioControl)
+	{
+		timeval doneTime;
+		gettimeofday(&doneTime,NULL);
+		std::vector<unsigned int> lines;
+		for (int n=0; n<3; ++n)
+			lines.push_back(FDTD_Op->GetNumberOfLines(n));
+		ControlRecord rec("setup");
+		rec.Add("cells", (double)FDTD_Op->GetNumberCells());
+		rec.Add("lines", lines);
+		rec.Add("timestep", FDTD_Op->GetTimestep());
+		rec.Add("nyquist", m_Exc->GetNyquistNum());
+		rec.Add("max_timesteps", NrTS);
+		if (endCrit>0)
+			rec.Add("end_criteria_dB", 10.0*log10(endCrit));
+		else
+			rec.AddNull("end_criteria_dB");
+		rec.Add("excitation", m_Exc->GetExciteType());
+		rec.Add("engine", Engine::GetTypeName(FDTD_Op->GetEngineType()));
+		rec.Add("threads", m_engine_numThreads ? m_engine_numThreads : AvailableThreads());
+		rec.Add("setup_time", CalcDiffTime(doneTime,startTime));
+		WriteRecord(rec);
+	}
+	return 0;
+}
+
+int openEMS::SetupSteps()
+{
 	// of a previous setup that was not run
 	FreeSimulation();
 
@@ -1498,6 +1572,7 @@ int openEMS::SetupFDTD()
 
 	if (!m_Exc->buildExcitationSignal(NrTS))
 		return 2;
+	m_SetupNrTS = NrTS;
 	m_Exc->DumpVoltageExcite("et");
 	m_Exc->DumpCurrentExcite("ht");
 
@@ -1623,6 +1698,106 @@ bool openEMS::CheckAbortCond()
 	return false;
 }
 
+void openEMS::WriteRecord(const ControlRecord& rec) const
+{
+	if (m_StdioControl)
+		StdioControl::Write(rec);
+}
+
+bool openEMS::ApplyControlCommands(unsigned int currTS)
+{
+	static const string VALID = "valid commands: stop, dump-fd, end-criteria <dB>|none, max-timesteps <n>, status";
+	bool status = false;
+	for (const string& line : StdioControl::TakeCommands())
+	{
+		if (line.empty())
+		{
+			// the end of stdin: whoever runs openEMS is gone, end with the results so far
+			if (!m_Abort)
+				cout << "RunFDTD: the end of stdin (--stdio-control), stopping the simulation" << endl;
+			m_Abort = true;
+			continue;
+		}
+		auto fail = [&](const string& msg)
+		{
+			WriteRecord(ControlRecord("error").Add("kind", "command").Add("cmd", line).Add("message", msg));
+		};
+		istringstream in(line);
+		in.imbue(std::locale::classic());
+		string cmd, arg, extra;
+		in >> cmd >> arg >> extra;
+		const bool noValue = (cmd=="stop") || (cmd=="dump-fd") || (cmd=="status");
+		if (!extra.empty() || (noValue && !arg.empty()))
+		{
+			fail(cmd + ": too many values; " + VALID);
+			continue;
+		}
+		if (cmd=="stop")
+		{
+			cout << "RunFDTD: stop requested (--stdio-control)" << endl;
+			m_Abort = true;
+			WriteRecord(ControlRecord("ack").Add("cmd", cmd));
+		}
+		else if (cmd=="dump-fd")
+		{
+			m_FDDumpRequest = true;
+			WriteRecord(ControlRecord("ack").Add("cmd", cmd));
+		}
+		else if (cmd=="status")
+			status = true;
+		else if (cmd=="end-criteria")
+		{
+			if (arg=="none")
+			{
+				endCrit = 0;
+				cout << "RunFDTD: no end criteria, running all timesteps (--stdio-control)" << endl;
+				WriteRecord(ControlRecord("ack").Add("cmd", cmd).AddNull("value"));
+				continue;
+			}
+			istringstream val(arg);
+			val.imbue(std::locale::classic());
+			double dB = 0;
+			if (arg.empty() || !(val >> dB) || !val.eof() || !std::isfinite(dB) || (dB>=0))
+			{
+				fail("end-criteria: a value in dB below 0, e.g. end-criteria -40, or none to run all timesteps");
+				continue;
+			}
+			endCrit = pow(10.0, dB/10.0);
+			cout << "RunFDTD: end criteria set to " << dB << " dB (--stdio-control)" << endl;
+			WriteRecord(ControlRecord("ack").Add("cmd", cmd).Add("value", dB));
+		}
+		else if (cmd=="max-timesteps")
+		{
+			const string range = "max-timesteps: a number of timesteps above the current timestep "
+				+ to_string(currTS) + ", at most " + to_string(INT_MAX) + " (stop ends the run now)";
+			unsigned long long n = 0;
+			if (arg.empty() || (arg.find_first_not_of("0123456789")!=string::npos) || (arg.size()>12))
+			{
+				fail(range);
+				continue;
+			}
+			n = stoull(arg);
+			if ((n<=currTS) || (n>(unsigned long long)INT_MAX))
+			{
+				fail(range);
+				continue;
+			}
+			if ((n>m_SetupNrTS) && m_Exc && (m_Exc->GetExciteType()==Excitation::CustomExcite))
+			{
+				fail("max-timesteps: the custom excitation is sampled for the " + to_string(m_SetupNrTS)
+					 + " timesteps of the setup, the max. number of timesteps can only be lowered");
+				continue;
+			}
+			NrTS = (unsigned int)n;
+			cout << "RunFDTD: max. number of timesteps set to " << NrTS << " (--stdio-control)" << endl;
+			WriteRecord(ControlRecord("ack").Add("cmd", cmd).Add("value", NrTS));
+		}
+		else
+			fail("unknown command '" + cmd + "'; " + VALID);
+	}
+	return status;
+}
+
 //! The file that asks a running simulation for its frequency domain dumps, see openEMS::RequestFDDump()
 static const char FD_DUMP_FILE[] = "DUMP_FD";
 
@@ -1633,6 +1808,7 @@ void openEMS::DumpFDOnRequest()
 		return;
 	cout << "RunFDTD: writing the frequency domain dumps at timestep " << FDTD_Eng->GetNumberOfTimesteps() << endl;
 	PA->DumpFDNow();
+	WriteRecord(ControlRecord("fd_dump").Add("ts", FDTD_Eng->GetNumberOfTimesteps()));
 	PA->FlushNext();   // the probes at their next sample, not after the next progress report
 	m_FDDumpRequest = false;
 	if (file && (remove(FD_DUMP_FILE)!=0))
@@ -1647,11 +1823,26 @@ static const double EXACT_ENDCRIT_TIME = 60;
 
 void openEMS::RunFDTD()
 {
+	try
+	{
+		RunSteps();
+	}
+	catch (const std::exception& e)
+	{
+		WriteRecord(ControlRecord("error").Add("kind", "exception").Add("message", e.what()));
+		throw;
+	}
+}
+
+void openEMS::RunSteps()
+{
 	if ((FDTD_Op==NULL) || (FDTD_Eng==NULL) || (PA==NULL))
 	{
 		cerr << "openEMS::RunFDTD: Error: no simulation is set up, run SetupFDTD() first!" << endl;
+		WriteRecord(ControlRecord("error").Add("kind", "setup").Add("code", 3).Add("message", "no simulation is set up"));
 		return;
 	}
+	WriteRecord(ControlRecord("phase").Add("phase", "run"));
 
 	cout << "Running FDTD engine... this may take a while... grab a cup of coffee?!?" << endl;
 
@@ -1702,6 +1893,10 @@ void openEMS::RunFDTD()
 	gettimeofday(&currTime,NULL);
 	timeval startTime = currTime;
 	timeval prevTime= currTime;
+	// --stdio-control: the last progress record, and whether a new energy estimate came since
+	timeval recTime = currTime;
+	int recTS = 0;
+	bool newEnergy = false;
 
 	if (m_DumpStats)
 		InitRunStatistics(OPENEMS_RUN_STAT_FILE);
@@ -1723,6 +1918,7 @@ void openEMS::RunFDTD()
 		else if (ProcField->CheckTimestep())
 		{
 			currE = ProcField->CalcTotalEnergyEstimate();
+			newEnergy = true;
 			if (currE>maxE)
 				maxE=currE;
 			if (exactEndCrit && maxE)
@@ -1730,6 +1926,10 @@ void openEMS::RunFDTD()
 		}
 
 		currTS = FDTD_Eng->GetNumberOfTimesteps();
+		// before the next step is limited: a command can change the max. number of timesteps
+		bool statusAsked = false;
+		if (m_StdioControl && StdioControl::HasCommands())
+			statusAsked = ApplyControlCommands(currTS);
 		if ((step<0) || (step>(int)(NrTS - currTS))) step=NrTS - currTS;
 
 		gettimeofday(&currTime,NULL);
@@ -1762,6 +1962,7 @@ void openEMS::RunFDTD()
 				if (!exactEndCrit) // otherwise already kept current above, every Nyquist period
 				{
 					currE = ProcField->CalcTotalEnergyEstimate();
+					newEnergy = true;
 					if (currE>maxE)
 						maxE=currE;
 					if (maxE)
@@ -1780,6 +1981,40 @@ void openEMS::RunFDTD()
 			if (m_DumpStats)
 				DumpRunStatistics(OPENEMS_RUN_STAT_FILE, t_run, currTS, speed, currE);
 			FDTD_Eng->NextInterval(speed);
+		}
+
+		// at most 10 progress records per second, the clock is read above anyway
+		const double t_rec = CalcDiffTime(currTime,recTime);
+		if (m_StdioControl && (statusAsked || (t_rec>=0.1)))
+		{
+			ControlRecord rec("progress");
+			rec.Add("t", CalcDiffTime(currTime,startTime));
+			rec.Add("ts", currTS);
+			const double ts_rate = (t_rec>0) ? (currTS-recTS)/t_rec : 0;
+			rec.Add("ts_per_s", ts_rate);
+			rec.Add("mcells_per_s", numCells*ts_rate*1e-6);
+			rec.Add("max_timesteps", NrTS);
+			if (endCrit>0)
+				rec.Add("end_criteria_dB", 10.0*log10(endCrit));
+			else
+				rec.AddNull("end_criteria_dB");
+			if (Eng_Ext_SSD)
+			{
+				if (change>0)
+					rec.Add("steady_state_dB", 10.0*log10(change));
+			}
+			else if (newEnergy)
+			{
+				rec.Add("energy", currE);
+				if ((maxE>0) && (currE>0))
+					rec.Add("decay_dB", 10.0*log10(currE/maxE));
+				else
+					rec.AddNull("decay_dB");
+			}
+			WriteRecord(rec);
+			recTime = currTime;
+			recTS = currTS;
+			newEnergy = false;
 		}
 	}
 	// the decay reached, two decimals like the progress line
@@ -1805,6 +2040,23 @@ void openEMS::RunFDTD()
 	gettimeofday(&currTime,NULL);
 	t_diff = CalcDiffTime(currTime,startTime);
 
+	if (m_StdioControl)
+	{
+		ControlRecord end("end");
+		// the end criteria first: the last timestep can reach it as well
+		end.Add("reason", aborted ? "stopped" : ((change<=endCrit) ? "end_criteria" : "max_timesteps"));
+		end.Add("ts", FDTD_Eng->GetNumberOfTimesteps());
+		end.Add("t", t_diff);
+		if (change>0)
+			end.Add(Eng_Ext_SSD ? "steady_state_dB" : "decay_dB", 10.0*log10(change));
+		end.Add("max_timesteps", NrTS);
+		if (endCrit>0)
+			end.Add("end_criteria_dB", 10.0*log10(endCrit));
+		else
+			end.AddNull("end_criteria_dB");
+		WriteRecord(end);
+	}
+
 	cout << "Time for " << FDTD_Eng->GetNumberOfTimesteps() << " iterations with " << FDTD_Op->GetNumberCells() << " cells : " << t_diff << " sec" << endl;
 	cout << "Speed: " << numCells*(double)FDTD_Eng->GetNumberOfTimesteps()/t_diff*1e-6 << " MCells/s " << endl;
 	unsigned int trialsTS;
@@ -1821,6 +2073,7 @@ void openEMS::RunFDTD()
 		DumpStatistics(OPENEMS_STAT_FILE, t_diff);
 
 	//*************** postproc ************//
+	WriteRecord(ControlRecord("phase").Add("phase", "postprocess"));
 	PA->PostProcess();
 	// the final dumps answer a request still pending
 	m_FDDumpRequest = false;
@@ -1830,6 +2083,15 @@ void openEMS::RunFDTD()
 	// the results are written: free the memory of the operator and the engine,
 	// e.g. for a post-processing in the same process (NF2FF, SAR)
 	FreeSimulation();
+
+	if (m_StdioControl)
+	{
+		// commands too late for this run
+		for (const std::string& cmd : StdioControl::TakeCommands())
+			if (!cmd.empty())
+				WriteRecord(ControlRecord("error").Add("kind", "command").Add("cmd", cmd).Add("message", "the time loop has ended"));
+	}
+	WriteRecord(ControlRecord("phase").Add("phase", "done"));
 }
 
 bool openEMS::DumpStatistics(const string& filename, double time)
