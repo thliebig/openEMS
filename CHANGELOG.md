@@ -106,6 +106,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   `OPENEMS_RUN_CONTROL`) runs its simulation this way and returns when it
   ends; a killed run raises `RuntimeError`, and `SetAbort()` and
   `RequestFDDump()` from another thread still reach it.
+- `openems-view <sim_path> --run` runs the simulation first, in a dock of the
+  viewer window, and shows its field dumps and figures when it ends. After
+  "Dump FD now" the frequency domain field dumps already show up while it
+  runs.
 
 ### Changed
 

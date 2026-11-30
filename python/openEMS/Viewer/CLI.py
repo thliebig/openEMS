@@ -25,6 +25,9 @@ HDF5 field dumps found there as hidden :class:`FieldSlices` (shown with the
 view key ``visible`` or in the tree) and the metal edges of ``--debug-PEC``
 (``PEC_dump.vtp``), also hidden, and then opens the GUI or writes the
 outputs, with the view and output options of ``csxcad-view``.
+
+With ``--run`` it runs the simulation first, in the dock "Simulation" of
+the window (see :mod:`openEMS.run`), and adds the results when the run ends.
 """
 
 import argparse
@@ -51,6 +54,7 @@ examples:
       --set 'items={"results/fields/Et": {"quantity": "z", "scale": "log"}}'
   openems-view /tmp/Simp_Patch --png pec.png --set isolate=type:Metal \\
       --set 'visible={"results/debug/PEC_dump.vtp": true}'
+  openems-view /tmp/Simp_Patch --run --engine=gpu   (run it first, openEMS options after --run)
 """
 
 
@@ -62,6 +66,11 @@ def _Parser():
     AddViewArguments(p)
     p.add_argument('--figures', metavar='DIR', help='write every figure as PNG into DIR')
     p.add_argument('--no-fields', action='store_true', help='do not add the field dumps')
+    p.add_argument('--cleanup', action='store_true',
+                   help='with --run: remove the known openEMS output files from the simulation path first')
+    p.add_argument('--run', nargs=argparse.REMAINDER, metavar='OPENEMS_OPTION',
+                   help='run the simulation first, in a dock of the window, and show its results when it '
+                        'ends; the rest of the command line are openEMS options, e.g. --run --engine=gpu')
     return p
 
 
@@ -121,10 +130,129 @@ def DebugFiles(sim_dir):
     return sorted(glob.glob(os.path.join(sim_dir, 'PEC_dump*.vtp')))
 
 
+def AddResults(v, FDTD, results, sim_dir, args, visible=None):
+    """ AddResults(v, FDTD, results, sim_dir, args, visible=None)
+
+    Add the results of the simulation in `sim_dir` to the viewer `v`: the
+    field dumps as hidden :class:`FieldSlices` (unless ``args.no_fields``;
+    `visible` maps a tree path to its visibility), the metal edges of
+    ``--debug-PEC`` and the figures of `results`. Returns the messages of
+    view settings that do not fit.
+    """
+    from CSXCAD.Viewer.CLI import ViewFromArgs, ItemSettings, UnknownPaths
+    visible = visible or {}
+    with ItemSettings() as wrong:   # the view's settings of the items added here
+        if not args.no_fields:
+            from openEMS.Viewer import FieldSlices
+            for fn in FieldDumps(FDTD.GetCSX(), sim_dir):
+                try:
+                    item = v.AddItem(FieldSlices(fn), visible=False, render=False)
+                except Exception as err:   # e.g. a dump of another layout
+                    warnings.warn('{}: not shown: {}'.format(os.path.basename(fn), err))
+                    continue
+                if visible.get(item.GetPath()):
+                    v.SetVisible(item.GetPath(), True, render=False)
+        for fn in DebugFiles(sim_dir):
+            try:
+                v.AddFile(fn, group='results/debug', visible=False, render=False)
+            except Exception as err:
+                warnings.warn('{}: not shown: {}'.format(os.path.basename(fn), err))
+    if results is not None:
+        results.AddToViewer(v, store=False, skip_failed=True)
+    return wrong.errors + UnknownPaths(v, ViewFromArgs(args))
+
+
+def FDDumps(CSX, sim_dir):
+    """ The HDF5 files of the frequency domain field dumps of `CSX` in `sim_dir`. """
+    from CSXCAD.CSProperties import PropertyType
+    out = []
+    for prop in CSX.GetAllProperties():
+        if prop.GetType() & PropertyType.DUMPBOX and prop.GetDumpType() >= 10:
+            fn = os.path.join(sim_dir, prop.GetName() + '.h5')
+            if os.path.isfile(fn) and fn not in out:
+                out.append(fn)
+    return out
+
+
+def RunViewer(v, FDTD, results, sim_dir, args):
+    """ RunViewer(v, FDTD, results, sim_dir, args)
+
+    What ``openems-view --run`` needs: ``(rc, window_class, done)``, the
+    :class:`openEMS.run.RunControl`, the viewer window class with the run in
+    its dock "Simulation", which adds the results to `v` when the run has
+    ended, and `done()` for after the window closed, which returns the exit
+    status of ``openems-run``. After "Dump FD now" the frequency domain dumps
+    show up from copies: openEMS writes them again at the end, which an open
+    file could keep it from.
+    """
+    import shutil
+    import tempfile
+    from openEMS import run, setup_file, utilities
+    from openEMS.Viewer import FieldSlices
+    from openEMS.Viewer.RunPanel import ViewerWindowClass
+    xml = run.SetupXML(args.sim_path)
+    if args.cleanup:
+        utilities.CleanupSimPath(sim_dir, keep=[xml, setup_file.SetupFileName(xml),
+                                                os.path.splitext(xml)[0] + '.npz'])
+    rc = run.RunControl(xml, sim_dir, args.run)
+    snapshots = {}   # tree path -> item from a copy
+    snapshot_dir = []
+
+    def on_fd_dump(ts):
+        if args.no_fields:
+            return
+        if not snapshot_dir:
+            snapshot_dir.append(tempfile.mkdtemp(prefix='openems-view-'))
+        # a folder per dump: the file name (and so the tree path) stays, and
+        # no file is overwritten that may still be open
+        folder = os.path.join(snapshot_dir[0], str(ts))
+        os.makedirs(folder, exist_ok=True)
+        for fn in FDDumps(FDTD.GetCSX(), sim_dir):
+            copy = os.path.join(folder, os.path.basename(fn))
+            try:
+                shutil.copyfile(fn, copy)
+                shown = False
+                for path, item in list(snapshots.items()):
+                    if os.path.basename(item.source.path) == os.path.basename(fn):
+                        shown = v.GetVisible(path)
+                        v.RemoveItem(path, render=False)   # closes its file
+                        del snapshots[path]
+                item = v.AddItem(FieldSlices(copy), visible=shown, render=False)
+                snapshots[item.GetPath()] = item
+            except Exception as err:
+                warnings.warn('{}: not shown: {}'.format(os.path.basename(fn), err))
+        v.Render()
+
+    def on_finished(outcome):
+        if outcome != 'ok':
+            return
+        shown = {path: v.GetVisible(path) for path in snapshots}
+        for path in list(snapshots):
+            v.RemoveItem(path, render=False)
+        snapshots.clear()
+        for e in AddResults(v, FDTD, results, sim_dir, args, visible=shown):
+            print('openems-view: {}'.format(e), file=sys.stderr)
+        v.Render()
+
+    def done():
+        for d in snapshot_dir:
+            shutil.rmtree(d, ignore_errors=True)
+        if rc.state.Finished():
+            print('openems-view: {}'.format(rc.state.EndText()), file=sys.stderr)
+        return run.ExitStatus(rc.state)
+    return rc, ViewerWindowClass(rc, on_finished, on_fd_dump), done
+
+
+def RunAndShow(v, FDTD, results, sim_dir, args):
+    """ ``openems-view --run``: run in the viewer window, see :func:`RunViewer`. """
+    rc, window_class, done = RunViewer(v, FDTD, results, sim_dir, args)
+    v.Show(gui=True, window_class=window_class)
+    return done()
+
+
 def Main(argv=None):
     """ Entry point of ``openems-view``; returns the exit code. """
-    from CSXCAD.Viewer.CLI import (ViewFromArgs, HasOutputs, WriteOutputs, ErrorText, KeyList, ItemSettings,
-                                   UnknownPaths, AddFiles)
+    from CSXCAD.Viewer.CLI import ViewFromArgs, HasOutputs, WriteOutputs, ErrorText, KeyList, AddFiles
     args = _Parser().parse_args(argv)
     if args.list_view_keys:
         print(KeyList())
@@ -134,6 +262,25 @@ def Main(argv=None):
         return 2
     outputs = HasOutputs(args) or bool(args.figures)
     want_window = (not outputs or args.gui) and not args.offscreen
+    if args.run is not None:
+        from openEMS import run
+        if outputs or args.offscreen or args.no_gui:
+            print('openems-view: --run shows the run in the window, not with images or files to write, '
+                  '--offscreen or --no-gui; write them with a second openems-view after the run, or run '
+                  'without a window with openems-run --no-gui', file=sys.stderr)
+            return 2
+        if not run.HaveDisplay():
+            print('openems-view: --run needs a window (PySide6, matplotlib and a display); '
+                  'openems-run --no-gui runs without one', file=sys.stderr)
+            return 1
+        try:
+            run.ArgsToOptions(args.run)
+        except ValueError as err:
+            print('openems-view: --run: {}'.format(err), file=sys.stderr)
+            return 2
+    elif args.cleanup:
+        print('openems-view: --cleanup only goes with --run', file=sys.stderr)
+        return 2
     try:
         FDTD, results, sim_dir = Load(args.sim_path)
         from CSXCAD.Viewer import Viewer
@@ -143,22 +290,9 @@ def Main(argv=None):
     except (FileNotFoundError, ValueError, KeyError) as err:
         print('openems-view: {}'.format(ErrorText(err)), file=sys.stderr)
         return 1
-    with ItemSettings() as wrong:   # the view's settings of the items added here
-        if not args.no_fields:
-            from openEMS.Viewer import FieldSlices
-            for fn in FieldDumps(FDTD.GetCSX(), sim_dir):
-                try:
-                    v.AddItem(FieldSlices(fn), visible=False)
-                except Exception as err:   # e.g. a dump of another layout
-                    warnings.warn('{}: not shown: {}'.format(os.path.basename(fn), err))
-        for fn in DebugFiles(sim_dir):
-            try:
-                v.AddFile(fn, group='results/debug', visible=False, render=False)
-            except Exception as err:
-                warnings.warn('{}: not shown: {}'.format(os.path.basename(fn), err))
-    if results is not None:
-        results.AddToViewer(v, store=False, skip_failed=True)
-    errors = wrong.errors + UnknownPaths(v, ViewFromArgs(args))
+    if args.run is not None:
+        return RunAndShow(v, FDTD, results, sim_dir, args)
+    errors = AddResults(v, FDTD, results, sim_dir, args)
     if errors:
         for e in errors:
             print('openems-view: {}'.format(e), file=sys.stderr)
