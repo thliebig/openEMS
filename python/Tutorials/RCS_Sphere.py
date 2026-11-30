@@ -23,6 +23,9 @@ Sim_Path = os.path.join(tempfile.gettempdir(), 'RCS_Sphere')
 post_proc_only = False
 # show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
+# run the simulation in a window showing its progress, with Stop; 'process': in the
+# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
 
 unit = 1e-3 # all length in mm
 
@@ -88,7 +91,7 @@ if show_structure:
 
 ### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
 
 ### Postprocessing & plotting
 # the incident field is the excitation signal 'et' of the plane wave

@@ -19,6 +19,9 @@ from openEMS import openEMS
 
 # show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
+# run the simulation in a window showing its progress, with Stop; 'process': in the
+# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
 
 ### Setup the simulation
 Sim_Path = os.path.join(tempfile.gettempdir(), 'Parallel_Plate_WG')
@@ -70,6 +73,6 @@ if show_structure:
         Show(CSX, **view)
 
 ### Run the simulation
-FDTD.Run(Sim_Path, cleanup=True, verbose=3)
+FDTD.Run(Sim_Path, cleanup=True, verbose=3, control=run_control)
 
 print('use Paraview to visualize the FDTD result...')

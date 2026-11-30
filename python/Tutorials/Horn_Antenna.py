@@ -42,6 +42,9 @@ show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
 show_pec = os.environ.get('SHOW_PEC', '0') == '1'
 # show field results in 3D after simulating; set False here, or run with SHOW_FIELDS=0
 show_fields = os.environ.get('SHOW_FIELDS', '1') == '1'
+# run the simulation in a window showing its progress, with Stop; 'process': in the
+# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
 
 unit = 1e-3     # all lengths in mm
 
@@ -254,7 +257,7 @@ if show_pec:
 
 ### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
 
 ### Post-processing
 res = Results(FDTD, Sim_Path, f=np.linspace(f_start, f_stop, 401))
