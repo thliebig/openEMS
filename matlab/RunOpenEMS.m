@@ -37,6 +37,14 @@ function RunOpenEMS(Sim_Path, Sim_File, opts, Settings)
 % - possible settings:
 %   - Settings.LogFile = 'openEMS.log'
 %   - Settings.Silent  = 0
+%   - Settings.RunControl = 'window'
+%       run with openems-run (from the Python interface): 'window' shows the
+%       output, the progress and the energy decay in a window with Stop, Kill
+%       and new end criteria or max. timesteps, and closes it when the run
+%       ends; 'process' runs it in the console, where Ctrl-C stops it with the
+%       results written. Default: the environment variable
+%       OPENEMS_RUN_CONTROL, else 'none' (the openEMS binary, as before).
+%       Without openems-run found, the binary runs, with a warning.
 %
 % - additional remote simulation settings
 %   Note: ssh only on unix with working ssh client or windows with putty client
@@ -97,6 +105,23 @@ if ~isunix
         scp_command = [Settings.SSH.Putty.Path '/pscp '];
         scp_options = [scp_options ' -i ' Settings.SSH.Putty.Key];
     end
+end
+
+% run control: openems-run instead of the binary, see Settings.RunControl
+if isfield(Settings,'RunControl')
+    run_control = lower(Settings.RunControl);
+else
+    run_control = lower(getenv('OPENEMS_RUN_CONTROL'));
+end
+if strcmp(run_control, 'none')
+    run_control = '';
+end
+if ~any(strcmp(run_control, {'', 'window', 'process'}))
+    error('openEMS:RunOpenEMS', ['unknown run control ''' run_control '''; valid: ''window'', ''process'', ''none''']);
+end
+if ~isempty(run_control) && enable_ssh
+    warning('openEMS:RunOpenEMS', 'Settings.RunControl does not go with Settings.SSH yet, running without it');
+    run_control = '';
 end
 
 savePath = pwd;
@@ -165,6 +190,47 @@ if (enable_ssh)
         disp(res);
         warning('openEMS:RunOpenEMS','remote cleanup failed!');
     end
+elseif ~isempty(run_control)
+    % openems-run, from the python interface: in the venv next to the install
+    pathname = fileparts( mfilename('fullpath') );
+    prefix = [pathname filesep '..' filesep '..' filesep '..' filesep];
+    if isunix
+        runner = searchBinary('openems-run', {[prefix 'bin' filesep], [prefix 'venv' filesep 'bin' filesep]}, 0);
+    else % assume windows
+        runner = searchBinary('openems-run.exe', [pathname filesep '..' filesep], 0);
+    end
+    if isempty(runner)
+        warning('openEMS:RunOpenEMS', 'openems-run not found (it comes with the python interface), running the openEMS binary');
+        invoke_openEMS(['"' Sim_File '" ' opts]);
+        cd(savePath);
+        return
+    end
+    % the window closes when the run ends, the script goes on
+    flags = ' --close';
+    if strcmp(run_control, 'process')
+        flags = ' --no-gui';
+    end
+    if isfield(Settings,'Silent') && Settings.Silent && ~isfield(Settings,'LogFile')
+        flags = [flags ' --quiet'];
+    end
+    command = ['"' runner '"' flags ' "' Sim_File '" ' opts];
+    if isfield(Settings,'Silent') && Settings.Silent && isfield(Settings,'LogFile')
+        command = [command ' > "' Settings.LogFile '" 2>&1'];
+    elseif isfield(Settings,'LogFile') && isunix
+        command = [command ' 2>&1 | tee "' Settings.LogFile '"'];
+    end
+    disp(['invoking openems-run (' run_control ')']);
+    if exist('OCTAVE_VERSION','builtin') ~= 0
+        fflush(stdout);
+    end
+    exitcode = system(command);
+    cd(savePath);
+    if (exitcode==3)
+        error('openEMS:RunOpenEMS', 'the simulation was killed, its results are incomplete');
+    elseif (exitcode~=0)
+        error('openEMS:RunOpenEMS', ['openems-run exited with error-code ' num2str(exitcode)]);
+    end
+    return
 else
     args = ['"' Sim_File '" ' opts]
     if isfield(Settings,'LogFile') && isfield(Settings,'Silent')

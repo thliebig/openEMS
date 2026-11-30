@@ -110,6 +110,11 @@ to what a user notices, in a few lines; the details belong in the commit.
   viewer window, and shows its field dumps and figures when it ends. After
   "Dump FD now" the frequency domain field dumps already show up while it
   runs.
+- Octave/Matlab: `RunOpenEMS` runs the simulation with `openems-run` (from
+  the Python interface) with `Settings.RunControl = 'window'`, in its window,
+  which closes when the run ends, or `'process'` in the console; the
+  environment variable `OPENEMS_RUN_CONTROL` sets it for every call. A killed
+  run is an error. Without `openems-run` found it runs the binary as before.
 
 ### Changed
 
