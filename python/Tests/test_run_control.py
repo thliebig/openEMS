@@ -335,7 +335,11 @@ class Test_RunControl(unittest.TestCase):
 
         def on_running(rc):
             rc.SetMaxTimesteps(RUNNING)
-            rc.SetMaxTimesteps(rc.state.progress['ts'] + 200)
+            # lowered by about a second of the run, so that it is still ahead
+            # when openEMS reads it, on a busy machine too
+            p = rc.state.progress
+            ahead = max(20000, int(p.get('ts_per_s') or 0))
+            rc.SetMaxTimesteps(min(p['ts'] + ahead, RUNNING // 10 - 1))
         rc, records = self._Run(xml, on_running)
         st = rc.state
         self.assertEqual(st.Outcome(), 'ok', st.ErrorMessage())
