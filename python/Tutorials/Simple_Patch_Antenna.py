@@ -188,13 +188,6 @@ else:
         field_items.append(FarField(nf2ff_3D, quantity='directivity', scale='log'))
 
 
-# store the setup and the results next to the simulation data, to show them
-# again later without this script:
-#   FDTD = openEMS(); FDTD.ReadFromXML(xml); FDTD.ReadSetup(json)
-#   Results.Load(FDTD, Sim_Path, json).Show()
-FDTD.Write2XML(os.path.join(Sim_Path, 'Simple_Patch_Antenna.xml'))
-res.Write(os.path.join(Sim_Path, 'Simple_Patch_Antenna.json'))
-
 ### Show the results, with the fields in 3D next to the structure (see
 # show_fields above): in the viewer's window, still open from the run
 for item in field_items:
@@ -202,3 +195,11 @@ for item in field_items:
 if field_items:
     viewer.Fit()   # the patch, the field and the pattern
 res.Show(viewer=viewer)
+
+# store the setup and the results (the figures, and the 3D items and view
+# of the window) next to the simulation data, to show them again later
+# without this script (openems-view does that with the setup Run() wrote):
+#   FDTD = openEMS(); FDTD.ReadFromXML(xml); FDTD.ReadSetup(json)
+#   Results.Load(FDTD, Sim_Path, json).Show()
+FDTD.Write2XML(os.path.join(Sim_Path, 'Simple_Patch_Antenna.xml'))
+res.Write(os.path.join(Sim_Path, 'Simple_Patch_Antenna.json'))

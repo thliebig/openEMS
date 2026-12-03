@@ -22,6 +22,9 @@ linear/log scale, value range, tree groups and drawing units) and
 time animation and normalisation).
 """
 
+import os
+import warnings
+
 import numpy as np
 
 from vtkmodules.vtkCommonCore import vtkLookupTable
@@ -63,6 +66,16 @@ class FieldItem(ViewItem):
         if scale not in ('linear', 'log'):
             raise ValueError('scale must be "linear" or "log"')
         return scale
+
+    def GetFile(self):
+        """ The file the item shows, None for data from memory. Only an item
+        with a file is stored with the results, see :func:`ItemToDict`. """
+        return None
+
+    def _StoredArgs(self):
+        """ Constructor arguments to store besides the file, the name and
+        the settings. """
+        return {}
 
     # -- viewer hooks
     def OnAdded(self, viewer):
@@ -221,6 +234,9 @@ class DumpItem(FieldItem):
                 raise ValueError('a name is needed for a source from arrays')
             name = src.name + suffix
         return src, name
+
+    def GetFile(self):
+        return self.source.path
 
     def OnRemoved(self):
         # no open file while the item is not shown; read again, it reopens
@@ -474,3 +490,74 @@ class DumpItem(FieldItem):
             self.Update()
             if name == 'time_step':
                 self._SyncClock()
+
+
+def ItemToDict(item, settings, visible, base_dir):
+    """ ItemToDict(item, settings, visible, base_dir)
+
+    The description of the shown `item` that :class:`openEMS.results.Results`
+    stores, to show it again with :func:`ItemFromDict`: its type, file
+    (relative to `base_dir` when in it), name, group, `settings` (those that
+    differ from the defaults, see ``Viewer.GetState(changed=True)``) and, if
+    hidden, `visible`. None for an item that cannot be stored: not a field
+    item of :mod:`openEMS.Viewer`, or data not from a file.
+    """
+    import openEMS.Viewer as ov
+    name = type(item).__name__
+    fn = item.GetFile() if isinstance(item, FieldItem) else None
+    if fn is None or getattr(ov, name, None) is not type(item):
+        return None
+    fn = os.path.abspath(fn)
+    try:
+        rel = os.path.relpath(fn, os.path.abspath(base_dir))
+    except ValueError:   # another drive
+        rel = os.pardir
+    if rel != os.pardir and not rel.startswith(os.pardir + os.sep):
+        fn = rel.replace(os.sep, '/')
+    d = dict(type=name, file=fn, name=item.GetName(), group=item.GetGroup())
+    args = item._StoredArgs()
+    if args:
+        d['args'] = args
+    if settings:
+        d['settings'] = dict(settings)
+    if not visible:
+        d['visible'] = False
+    return d
+
+
+def ItemFromDict(d, base_dir):
+    """ ItemFromDict(d, base_dir)
+
+    The item of a description of :func:`ItemToDict`, with its settings, not
+    yet added to a viewer: ``(item, group, visible)``. Raises for an unknown
+    type or a missing file; a stored setting that does not fit only warns.
+    """
+    import openEMS.Viewer as ov
+    cls = getattr(ov, str(d.get('type')), None)
+    if not (isinstance(cls, type) and issubclass(cls, FieldItem)):
+        raise ValueError('unknown item type "{}"'.format(d.get('type')))
+    fn = os.path.join(base_dir, d['file'])
+    if not os.path.isfile(fn):
+        raise FileNotFoundError('no file {}'.format(fn))
+    item = cls(fn, name=d.get('name'), **d.get('args', {}))
+
+    def set_one(key, value):
+        if key == 'opacity':
+            item.SetOpacity(value)
+        else:
+            item.SetParameter(key, value)
+    failed = {}
+    for key, value in d.get('settings', {}).items():
+        try:
+            set_one(key, value)
+        except Exception:
+            failed[key] = value
+    # a setting can need another one set first (e.g. a time-domain dump shown
+    # at a frequency: the frequency before the domain), so once more
+    for key, value in failed.items():
+        try:
+            set_one(key, value)
+        except Exception as err:
+            warnings.warn('{} "{}": the stored setting "{}" not applied: {}'.format(
+                d['type'], item.GetName(), key, err))
+    return item, d.get('group'), d.get('visible', True)

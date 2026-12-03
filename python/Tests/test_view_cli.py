@@ -38,13 +38,29 @@ from openEMS.results import Results
 
 from test_setup_file import _make_fdtd, PORTS
 from test_results import _probe_files
-from test_viewer import WriteDump, LINES, _Field
+from test_viewer import WriteDump, LINES, _Field, _Pattern
 
 try:
     import vtk  # noqa: F401
     HAS_VTK = True
 except ImportError:
     HAS_VTK = False
+
+
+def _WriteNF2FF(fn):
+    """ An NF2FF result file of a short dipole, as CalcNF2FF writes it. """
+    import h5py
+    p = _Pattern()
+    with h5py.File(fn, 'w') as h:
+        h['Mesh/theta'] = p.theta
+        h['Mesh/phi'] = p.phi
+        h['Mesh/r'] = np.array([p.r])
+        grp = h.create_group('nf2ff')
+        for key, val in (('Frequency', p.freq), ('Dmax', p.Dmax), ('Prad', p.Prad)):
+            grp.attrs[key] = val
+        h['nf2ff/E_theta/FD/f0'] = p.E_theta[0].astype(complex)
+        h['nf2ff/E_phi/FD/f0'] = p.E_phi[0].astype(complex)
+        h['nf2ff/P_rad/FD/f0'] = p.P_rad[0]
 
 
 class Test_ViewCLI(unittest.TestCase):
@@ -160,6 +176,87 @@ class Test_ViewCLI(unittest.TestCase):
         finally:
             shutil.rmtree(empty)
 
+
+    def _cli(self, *args):
+        from openEMS.Viewer import CLI
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = CLI.Main([self.dir] + list(args))
+        return code, out.getvalue(), err.getvalue()
+
+    @unittest.skipUnless(HAS_VTK, 'vtk not available')
+    def test_items_stored(self):
+        # the 3D items a script showed with its figures come back in
+        # openems-view with their settings, in the script's view, and the
+        # dump they show is not added a second time
+        from CSXCAD.Viewer import Viewer
+        from openEMS.Viewer import FieldSlices, FarField
+        nf2ff = os.path.join(self.dir, 'nf2ff_3D.h5')
+        _WriteNF2FF(nf2ff)
+        v = Viewer(self.fdtd.GetCSX(), offscreen=True, transparency=0.5, grid=False)
+        v.AddItem(FieldSlices(os.path.join(self.dir, 'Et.h5'), quantity='z', contours=True, norm=2.0))
+        v.AddItem(FarField(nf2ff, dynamic_range=20), visible=False)
+        # a time-domain dump shown at a frequency: its freq is set before its domain
+        WriteDump(os.path.join(self.dir, 'Ht.h5'), LINES, [_Field().real * k for k in (0.5, 1.0, -0.5)],
+                  times=[0.0, 1e-10, 2e-10])
+        v.AddItem(FieldSlices(os.path.join(self.dir, 'Ht.h5'), domain='frequency', freq=1e9))
+        v.Fit()
+        v.Azimuth(30)
+        camera = v.GetState()['camera']
+        res = self._results()
+        res.AddToViewer(v)
+        with open(res.SetupFile()) as f:
+            data = json.load(f)['results']
+        self.assertEqual([(d['type'], d['file'], d['name'], d['group']) for d in data['items']],
+                         [('FieldSlices', 'Et.h5', 'Et', 'results/fields'),
+                          ('FarField', 'nf2ff_3D.h5', 'nf2ff_3D', 'results/farfield'),
+                          ('FieldSlices', 'Ht.h5', 'Ht', 'results/fields')])
+        self.assertEqual(data['items'][0]['settings']['norm'], 2.0)
+        self.assertNotIn('visible', data['items'][0])
+        self.assertFalse(data['items'][1]['visible'])
+        self.assertEqual((data['view']['transparency'], data['view']['grid']), (0.5, False))
+        self.assertNotIn('items', data['view'])
+
+        code, out, err = self._cli('--print-view', '--set', 'items={"results/farfield/nf2ff_3D": {"cuts": true}}')
+        self.assertEqual(code, 0, err)
+        st = json.loads(out)
+        self.assertEqual(sorted(st['items']), ['figures/Feed point', 'results/farfield/nf2ff_3D', 'results/fields/Et',
+                                               'results/fields/Ht'])
+        self.assertEqual((st['items']['results/fields/Ht']['domain'], st['items']['results/fields/Ht']['freq']),
+                         ('frequency', 1e9))
+        self.assertNotIn('not applied', err)
+        et, ff = st['items']['results/fields/Et'], st['items']['results/farfield/nf2ff_3D']
+        self.assertEqual((et['quantity'], et['contours'], et['norm']), ('z', True, 2.0))
+        self.assertEqual((ff['dynamic_range'], ff['cuts']), (20.0, True))   # the option on top
+        self.assertTrue(st['visible']['results/fields/Et'])
+        self.assertFalse(st['visible']['results/farfield/nf2ff_3D'])
+        self.assertEqual((st['transparency'], st['grid']['visible']), (0.5, False))
+        np.testing.assert_allclose(st['camera']['position'], camera['position'], rtol=1e-6)
+        # the options win over the stored view
+        code, out, err = self._cli('--print-view', '--set', 'transparency=0.2', '--set', 'view=+z')
+        self.assertEqual(code, 0, err)
+        st = json.loads(out)
+        self.assertEqual(st['transparency'], 0.2)
+        self.assertNotEqual(st['camera']['position'], camera['position'])
+        # a file gone (e.g. after a cleanup): the item is left out
+        os.remove(nf2ff)
+        code, out, err = self._cli('--print-view')
+        self.assertEqual(code, 0, err)
+        self.assertNotIn('results/farfield/nf2ff_3D', json.loads(out)['items'])
+
+        # a Results restored from the file shows them too, in a viewer of its own
+        out = tempfile.mkdtemp()
+        os.environ['CSXCAD_VIEWER_OUTPUT'] = out
+        try:
+            _WriteNF2FF(nf2ff)
+            loaded = Results.Load(self.fdtd, self.dir, res.SetupFile())
+            self.assertEqual(loaded.view['transparency'], 0.5)
+            st = loaded.Show()
+            self.assertIn('results/farfield/nf2ff_3D', st['items'])
+            self.assertEqual(st['transparency'], 0.5)
+        finally:
+            os.environ.pop('CSXCAD_VIEWER_OUTPUT', None)
+            shutil.rmtree(out)
 
     @unittest.skipUnless(HAS_VTK, 'vtk not available')
     def test_debug_pec(self):

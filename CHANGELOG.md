@@ -81,14 +81,17 @@ to what a user notices, in a few lines; the details belong in the commit.
   this for other computations too; C++: `nf2ff::GetProgress()` and
   `SAR_Calculation::GetProgress()`, to be read from another thread.
 - **`openems-view <sim_path>`** (also `python -m openEMS.Viewer`) shows a
-  finished simulation without its script: the structure, its field dumps
-  as items to switch on, and the figures `Results` showed. It takes the
+  finished simulation without its script: the structure, the figures
+  `Results` showed and the 3D field items shown with them (`FieldSlices`,
+  `FarField`, ... of a file, with their settings, in the script's view), and
+  the other field dumps as items to switch on. It takes the
   view options of `csxcad-view` (`--set`, `--png`, `--describe`, ...) plus
   `--figures DIR`, so images of fields and plots can be made from the
   command line; wrong settings and paths are reported with the valid ones.
   For it, `Run()` writes the setup into the simulation path
   (`openEMS_setup.xml` and `.json`), and `Results.Show()`/`AddToViewer()`
-  store their figures there.
+  store their figures there, with the viewer's 3D items and view;
+  `Results.Load()` restores them too.
 - **Metal edges in the viewer:** `openems-view` shows the `PEC_dump.vtp` of
   `--debug-PEC` (`debug_PEC=True`) as the hidden item
   `results/debug/PEC_dump.vtp`, e.g. over the metals alone

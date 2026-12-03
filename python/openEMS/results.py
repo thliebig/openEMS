@@ -1026,6 +1026,8 @@ class Results:
         self._cache = {}
         self._ports = {}
         self._arrays = []
+        self.items = []   # the 3D items shown with the figures, see AddToViewer
+        self.view = {}    # and the view of their viewer
 
     def _DefaultFreq(self, num):
         exc = self.FDTD.GetExcitation()
@@ -1238,6 +1240,7 @@ class Results:
             try:
                 from CSXCAD.Viewer import Viewer
                 viewer = Viewer(self.FDTD.GetCSX())
+                self.ApplyView(viewer)
             except ImportError as err:
                 raise ImportError('Results.Show() shows the figures in the viewer, which needs vtk '
                                   '(pip install vtk PySide6): {}; plain matplotlib figures are '
@@ -1270,8 +1273,15 @@ class Results:
         :param skip_failed: warn about a figure whose data cannot be computed
             (e.g. a missing file) and go on, instead of raising
         :returns: list of :class:`CSXCAD.Viewer.Figures.ViewFigure`
+
+        It also takes over the 3D items of `viewer` (the field items of
+        :mod:`openEMS.Viewer` that show a file, with their settings) and its
+        view (camera, isolation, ...): :meth:`Write` stores them, and a
+        Results restored with :meth:`Load` adds them again.
         """
         from matplotlib.figure import Figure as MplFigure
+        self._AddItems(viewer, skip_failed)
+        self._TakeView(viewer)
         if store:
             self._Store()
         out = []
@@ -1287,6 +1297,52 @@ class Results:
             out.append(viewer.AddFigure(_ViewFigure()(fig, mpl), fig.name))
         return out
 
+    def _AddItems(self, viewer, skip_failed):
+        """ Add the stored 3D items that `viewer` does not show yet. """
+        if not self.items:
+            return
+        import warnings
+        from openEMS.Viewer.Item import ItemFromDict
+        have = {(type(it).__name__, it.GetGroup(), it.GetName()) for it in viewer.GetItems().values()}
+        for d in self.items:
+            if (d.get('type'), d.get('group'), d.get('name')) in have:
+                continue
+            try:
+                item, group, visible = ItemFromDict(d, self.sim_path)
+            except Exception as err:
+                if not skip_failed:
+                    raise
+                warnings.warn('{} "{}" not shown: {}'.format(d.get('type'), d.get('name'), err))
+                continue
+            viewer.AddItem(item, group=group, visible=visible, render=False)
+
+    def _TakeView(self, viewer):
+        """ Take the 3D items and the view of `viewer` over, see AddToViewer. """
+        from openEMS.Viewer.Item import ItemToDict
+        st = viewer.GetState(changed=True)
+        settings = st.pop('items', {})
+        for key in ('visible', 'window_position'):
+            st.pop(key, None)
+        items = []
+        for path, item in viewer.GetItems().items():
+            d = ItemToDict(item, settings.get(path, {}), viewer.GetVisible(path), self.sim_path)
+            if d is not None:
+                items.append(d)
+        self.items, self.view = items, st
+
+    def ApplyView(self, viewer):
+        """ ApplyView(viewer)
+
+        Set the stored view (camera, isolation, transparency, ... as
+        :meth:`AddToViewer` took it over) on `viewer`, e.g. a new one; a key
+        that does not fit only warns. """
+        import warnings
+        for key, value in self.view.items():
+            try:
+                viewer.SetState({key: value}, render=False)
+            except (ValueError, KeyError, TypeError) as err:
+                warnings.warn('the stored view: "{}" not applied: {}'.format(key, err))
+
     # ------------------------------------------------------------------
     # persistence
     def ToDict(self):
@@ -1298,7 +1354,7 @@ class Results:
         self._arrays = [a for a in self._arrays if any(
             e['q'] is a for fig in self.figures for e in fig.entries)]
         return dict(f=freq, ports={str(k): v for k, v in self._port_opts.items()},
-                    figures=[fig.ToDict() for fig in self.figures], items=[])
+                    figures=[fig.ToDict() for fig in self.figures], items=self.items, view=self.view)
 
     def SetupFile(self):
         """ The setup file :meth:`openEMS.openEMS.openEMS.Run` wrote into the
@@ -1359,6 +1415,8 @@ class Results:
                     else:
                         self._arrays.append(Array(self, z['{}_x'.format(n)], z['{}_y'.format(n)]))
                     n += 1
+        self.items = list(data.get('items', []))
+        self.view = dict(data.get('view', {}))
         self.figures = []
         for fd in data.get('figures', []):
             fig = self.AddFigure(fd['name'], fd.get('kind', 'xy'), fd.get('grid', (1, 1)),
