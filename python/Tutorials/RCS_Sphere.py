@@ -14,6 +14,7 @@ import os, tempfile
 from pylab import *
 
 from CSXCAD  import ContinuousStructure
+from CSXCAD.Viewer import Viewer, Show  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
 from openEMS.physical_constants import *
 from openEMS.results import Results
@@ -23,9 +24,12 @@ Sim_Path = os.path.join(tempfile.gettempdir(), 'RCS_Sphere')
 post_proc_only = False
 # show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
-# run the simulation in a window showing its progress, with Stop; 'process': in the
-# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
-run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
+# show field results in 3D after simulating; set False here, or run with SHOW_FIELDS=0
+show_fields = os.environ.get('SHOW_FIELDS', '1') == '1'
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 unit = 1e-3 # all length in mm
 
@@ -78,20 +82,18 @@ pw_exc.AddBox(start, stop)
 # nf2ff calc
 nf2ff = FDTD.CreateNF2FFBox()
 
+pw_exc.SetRenderMode('edges')  # see the sphere inside the excitation box
+
 ### Show the structure (see show_structure above)
 if show_structure:
-    view = dict(view='iso')
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        pw_exc.SetRenderMode('edges')  # see the sphere inside the excitation box
-        Show(CSX, **view)
+    Show(CSX, view='iso')
+
+### One window for the structure, the run and the results (see run_control above)
+viewer = Viewer(CSX, view='iso')
 
 ### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Postprocessing & plotting
 # the incident field is the excitation signal 'et' of the plane wave
@@ -117,4 +119,12 @@ fig = res.AddFigure('normalized RCS', title='normalized radar cross section',
                     yscale='log', ylim=(0.01, 10))
 fig.AddCurve(res.Array(a/C0*f, back_scat/(pi*a**2), domain=None), linewidth=2, label='backscatter')
 
-res.Show()
+## the scattered far field at f0 in 3D next to the sphere (see show_fields
+## above): its directivity is the shape of the bistatic RCS in all directions
+if show_fields:
+    from openEMS.Viewer import FarField
+    ff_3D = nf2ff.CalcNF2FF(Sim_Path, f0, np.arange(0, 181, 3), np.arange(0, 361, 5), outfile='nf2ff_3D.h5')
+    viewer.AddItem(FarField(ff_3D, quantity='directivity', scale='log', size='80%', name='scattered field'))
+    viewer.Fit()
+
+res.Show(viewer=viewer)

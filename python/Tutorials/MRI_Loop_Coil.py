@@ -25,6 +25,7 @@ import tempfile
 import numpy as np
 
 from CSXCAD  import ContinuousStructure
+from CSXCAD.Viewer import Viewer, Show  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
 from openEMS.results import Results
 from openEMS.physical_constants import *
@@ -37,9 +38,12 @@ Sim_Path = os.path.join(tempfile.gettempdir(), 'MRI_Loop_Coil')
 post_proc_only = False
 # show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
-# run the simulation in a window showing its progress, with Stop; 'process': in the
-# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
-run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
+# show field results in 3D after simulating; set False here, or run with SHOW_FIELDS=0
+show_fields = os.environ.get('SHOW_FIELDS', '1') == '1'
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 unit = 1e-3  # all lengths in mm
 
@@ -193,17 +197,14 @@ sar_xz.AddBox(dump_xz_start, dump_xz_stop)
 
 ### Show the structure (see show_structure above)
 if show_structure:
-    view = dict(view='iso')
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    Show(CSX, view='iso')
+
+### One window for the structure, the run and the results (see run_control above)
+viewer = Viewer(CSX, view='iso', grid=False)   # no mesh grid: it is dense here
 
 ### Run Simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Post-Processing
 
@@ -261,4 +262,18 @@ for view, (x, y, B1p, B1m) in B1.items():
         fig.SetAxes(axes, title='{} field log₁₀ (T/√W) — {}'.format(name, view), xlabel='x (mm)',
                     ylabel='y (mm)' if view == 'axial' else 'z (mm)')
 
-res.Show()
+## SAR in 3D next to the coil (see show_fields above): both planes per W
+## accepted power, in one colour range of 30 dB below their peak
+if show_fields:
+    from openEMS.Viewer import FieldSlices
+    sar_files = [os.path.join(Sim_Path, name + '.h5') for name in ('SAR_xy', 'SAR_xz')]
+    peak = 0.0
+    for fn in sar_files:
+        with HDF5Dump(fn) as dump:
+            peak = max(peak, float(np.max(dump.GetFieldAtIndex(f_idx=0))) / P0_in)
+    viewer.SetVisible('properties/materials/body_model', False)   # it would hide the planes
+    for n, fn in enumerate(sar_files):
+        viewer.AddItem(FieldSlices(fn, scale='log', norm=P0_in, unit='W/kg/W', legend=n == 0,
+                                   value_range=(10*np.log10(peak) - 30, 10*np.log10(peak))))
+
+res.Show(viewer=viewer)

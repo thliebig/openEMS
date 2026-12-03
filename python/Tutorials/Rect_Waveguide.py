@@ -16,7 +16,7 @@ import os, tempfile
 import numpy as np
 
 from CSXCAD  import ContinuousStructure
-import CSXCAD.Viewer  # early: lets the 3D view open after matplotlib figures
+from CSXCAD.Viewer import Viewer, Show  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
 from openEMS.results import Results
 from openEMS.physical_constants import *
@@ -29,9 +29,10 @@ post_proc_only = False
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
 # show field results in 3D after simulating; set False here, or run with SHOW_FIELDS=0
 show_fields = os.environ.get('SHOW_FIELDS', '1') == '1'
-# run the simulation in a window showing its progress, with Stop; 'process': in the
-# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
-run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 unit = 1e-6; #drawing unit in um
 
 # waveguide dimensions
@@ -96,17 +97,14 @@ if show_fields:
 
 ### Show the structure (see show_structure above)
 if show_structure:
-    view = dict(view='iso', grid=dict(outline=True))
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    Show(CSX, view='iso', grid=dict(outline=True))
+
+### One window for the structure, the run and the results (see run_control above)
+viewer = Viewer(CSX, view='iso_y')
 
 ### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Postprocessing & plotting
 res = Results(FDTD, Sim_Path, f=np.linspace(f_start, f_stop, 201))
@@ -125,21 +123,10 @@ fig.SetAxes(1, ylabel='ZL $(\\Omega)$')
 
 ### Show the results, with the field in 3D next to the structure (see show_fields above)
 ## The slices animate over the phase: press play.
-v = None
 if show_fields:
-    try:
-        from CSXCAD.Viewer import Viewer
-        from openEMS.Viewer import FieldSlices
-    except ImportError:
-        print('Showing the fields needs vtk: pip install vtk')
-    else:
-        v = Viewer(CSX, view='iso_y')
-        # the field per volt of the incident port voltage at f_0
-        u_inc = res.U(0, part='inc').At(f_0)
-        v.AddItem(FieldSlices(os.path.join(Sim_Path, 'Ef.h5'), planes=[('y', b/2), ('x', a/2)],
-                              quantity='E_y', norm=u_inc, unit='V/m/V'))
-if v is None:
-    res.Show()
-else:
-    res.AddToViewer(v)
-    v.Show()
+    from openEMS.Viewer import FieldSlices
+    # the field per volt of the incident port voltage at f_0
+    u_inc = res.U(0, part='inc').At(f_0)
+    viewer.AddItem(FieldSlices(os.path.join(Sim_Path, 'Ef.h5'), planes=[('y', b/2), ('x', a/2)],
+                               quantity='E_y', norm=u_inc, unit='V/m/V'))
+res.Show(viewer=viewer)

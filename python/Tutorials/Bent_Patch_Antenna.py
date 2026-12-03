@@ -16,6 +16,7 @@ import os, tempfile
 import numpy as np
 
 from CSXCAD import CSXCAD
+from CSXCAD.Viewer import Viewer, Show  # early: lets the 3D view open after matplotlib figures
 
 from openEMS.openEMS import openEMS
 from openEMS.results import Results
@@ -28,9 +29,12 @@ Sim_Path = os.path.join(tempfile.gettempdir(), 'Bent_Patch')
 post_proc_only = False
 # show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
-# run the simulation in a window showing its progress, with Stop; 'process': in the
-# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
-run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
+# show field results in 3D after simulating; set False here, or run with SHOW_FIELDS=0
+show_fields = os.environ.get('SHOW_FIELDS', '1') == '1'
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 unit = 1e-3 # all length in mm
 
@@ -133,17 +137,16 @@ nf2ff = FDTD.CreateNF2FFBox()
 
 ### Show the structure (see show_structure above)
 if show_structure:
-    view = dict(view='iso', render_mode='solid+edges')
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    Show(CSX, view='iso', render_mode='solid+edges')
+
+### One window for the structure, the run and the results (see run_control above)
+# from the front (+x, where the patch radiates), turned 39 degrees to the side and
+# 25 degrees from above: the patch and the pattern in front of it; no mesh grid
+viewer = Viewer(CSX, view='+x', azimuth=39, elevation=25, render_mode='solid+edges', grid=False)
 
 ### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Postprocessing & plotting
 res = Results(FDTD, Sim_Path, f=np.linspace(max(1e9,f0-fc),f0+fc,401))
@@ -171,7 +174,6 @@ else:
     theta = np.arange(-180.0, 180.0, 2.0)
     phi = theta
     center = np.array([patch_radius+substrate_thickness, 0, 0])*unit
-    print("Calculate NF2FF")
     # the field pattern (the square root of the directivity) in the xz-
     # and the xy-plane
     fig = res.AddFigure('Pattern', kind='polar', grid=(1, 2),
@@ -189,4 +191,21 @@ else:
     print( 'directivity:    Dmax = {:.1f} ({:.1f} dBi)'.format(Dmax, 10*np.log10(Dmax)))
     print( 'efficiency:   nu_rad = {:.1f} %'.format(100*res.Efficiency(nf2ff.name, f_res, 1, **xy).GetValue()))
 
-res.Show()
+    ### The current on the patch and the 3D far-field pattern next to it (see show_fields above)
+    if show_fields:
+        from openEMS.Viewer import FarField, FieldSlices
+        # the current density on the bent substrate surface at the resonance (a
+        # DFT of the time-domain dump), per volt of the incident port voltage;
+        # the patch metal is hidden, it would cover it
+        u_inc = res.U(1, part='inc').At(f_res)
+        viewer.SetVisible('properties/materials/patch', False)
+        viewer.AddItem(FieldSlices(os.path.join(Sim_Path, 'Jt_patch.h5'), domain='frequency', freq=f_res,
+                                   quantity='magnitude', scale='log', dynamic_range=30, norm=u_inc, unit='A/m²/V'))
+        # a 3D pattern needs a full theta/phi grid
+        nf2ff_3D = nf2ff.CalcNF2FF(Sim_Path, f_res, np.arange(0, 181, 3), np.arange(0, 361, 5),
+                                   center=center, outfile='nf2ff_3D.h5')
+        # moved out along its main lobe until it clears the bent patch (origin='auto')
+        viewer.AddItem(FarField(nf2ff_3D, quantity='directivity', scale='log', size='80%'))
+        viewer.Fit()   # the patch and the pattern
+
+res.Show(viewer=viewer)

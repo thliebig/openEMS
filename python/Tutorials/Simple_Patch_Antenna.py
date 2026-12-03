@@ -16,7 +16,7 @@ import os, tempfile
 import numpy as np
 
 from CSXCAD  import ContinuousStructure
-import CSXCAD.Viewer  # early: lets the 3D view open after matplotlib figures
+from CSXCAD.Viewer import Viewer, Show  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
 from openEMS.results import Results
 from openEMS.physical_constants import *
@@ -29,9 +29,10 @@ post_proc_only = False
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
 # show field results in 3D after simulating; set False here, or run with SHOW_FIELDS=0
 show_fields = os.environ.get('SHOW_FIELDS', '1') == '1'
-# run the simulation in a window showing its progress, with Stop; 'process': in the
-# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
-run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 # patch width (resonant length) in x-direction
 patch_width  = 32 #
@@ -122,17 +123,16 @@ if show_fields:
 
 ### Show the structure (see show_structure above)
 if show_structure:
-    view = dict(view='iso', render_mode='solid+edges')
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    Show(CSX, view='iso', render_mode='solid+edges')
+
+### One window for the structure, the run and the results (see run_control above)
+# from +x turned 52 degrees toward +y and 26 degrees from above; only the
+# see-through patch, no mesh grid
+viewer = Viewer(CSX, view='+x', azimuth=52, elevation=26, transparency=0.5, isolate='patch', grid=False)
 
 ### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 
 ### Post-processing and plotting
@@ -174,21 +174,17 @@ else:
         # a 3D pattern needs a full theta/phi grid
         nf2ff_3D = nf2ff.CalcNF2FF(Sim_Path, f_res, np.arange(0, 181, 3), np.arange(0, 361, 5),
                                    center=[0,0,1e-3], outfile='nf2ff_3D.h5')
-        try:
-            from openEMS.Viewer import FarField, FieldSlices
-        except ImportError:
-            pass   # no vtk: the figures are shown with matplotlib below
-        else:
-            # E_z below the patch at the resonance (a DFT of the time-domain
-            # dump) per volt of the incident port voltage, animated over the
-            # phase: press play
-            u_inc = res.U(1, part='inc').At(f_res)
-            field_items.append(FieldSlices(os.path.join(Sim_Path, 'Et.h5'), quantity='E_z', domain='frequency',
-                                           freq=f_res, warp=True, contours=True, legend=False,
-                                           norm=u_inc, unit='V/m/V'))
-            # the pattern is moved up along its main lobe to clear the field
-            # (origin='auto')
-            field_items.append(FarField(nf2ff_3D, quantity='directivity', scale='log'))
+        from openEMS.Viewer import FarField, FieldSlices
+        # E_z below the patch at the resonance (a DFT of the time-domain
+        # dump) per volt of the incident port voltage, animated over the
+        # phase: press play
+        u_inc = res.U(1, part='inc').At(f_res)
+        field_items.append(FieldSlices(os.path.join(Sim_Path, 'Et.h5'), quantity='E_z', domain='frequency',
+                                       freq=f_res, warp=True, contours=True, legend=False,
+                                       norm=u_inc, unit='V/m/V'))
+        # the pattern is moved up along its main lobe to clear the field
+        # (origin='auto')
+        field_items.append(FarField(nf2ff_3D, quantity='directivity', scale='log'))
 
 
 # store the setup and the results next to the simulation data, to show them
@@ -199,21 +195,9 @@ FDTD.Write2XML(os.path.join(Sim_Path, 'Simple_Patch_Antenna.xml'))
 res.Write(os.path.join(Sim_Path, 'Simple_Patch_Antenna.json'))
 
 ### Show the results, with the fields in 3D next to the structure (see
-# show_fields above)
-if not field_items:
-    res.Show()
-else:
-    from CSXCAD.Viewer import Viewer
-    # only the see-through patch, no mesh grid
-    view = dict(
-        size=(0.489, 1.047),
-        transparency=0.5,
-        grid={'visible': False},
-        isolate=('patch',),
-        camera={'position': (116.541, 163.599, 131.925), 'focal_point': (-4.56237, 5.71686, 35.0712), 'view_up': (-0.302527, -0.318947, 0.898193), 'view_angle': 30.0, 'parallel_scale': 69.3971, 'parallel_projection': False},
-    )
-    v = Viewer(CSX, **view)
-    for item in field_items:
-        v.AddItem(item)
-    res.AddToViewer(v)
-    v.Show()
+# show_fields above): in the viewer's window, still open from the run
+for item in field_items:
+    viewer.AddItem(item)
+if field_items:
+    viewer.Fit()   # the patch, the field and the pattern
+res.Show(viewer=viewer)

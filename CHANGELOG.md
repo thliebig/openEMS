@@ -70,7 +70,7 @@ to what a user notices, in a few lines; the details belong in the commit.
   normalised (e.g. to the incident port voltage), animated over the phase,
   the time steps or the frequencies, with the value under the
   mouse. Their settings are part of the view state, so *Copy view as Python*
-  records them. Seven Python tutorials show their fields after simulating
+  records them. Eleven Python tutorials show their fields after simulating
   (off with `SHOW_FIELDS=0`).
 - **Progress of long post-processing:** the NF2FF transformation
   (`CalcNF2FF()`, also behind the far-field quantities of `Results`) and the
@@ -95,8 +95,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   (`--set isolate=type:Metal`), to check how the mesh snaps them. The dump
   now records each edge's direction (cell array `direction`, colour with
   `color_by`) and its length unit (field data `LengthUnit`); ParaView reads
-  it as before. `Horn_Antenna.py` shows it with `SHOW_PEC=1`: the staircase
-  the mesh makes of the sloped horn wall.
+  it as before. `Horn_Antenna.py` shows it while it simulates (`SHOW_PEC=0`
+  to skip): the staircase the mesh makes of the sloped horn wall.
 - `--stdio-control` makes openEMS report its progress as status records on
   stdout and take commands from stdin, for a program that runs and shows a
   simulation: its time domain probe files, stop, write the frequency domain
@@ -175,10 +175,16 @@ to what a user notices, in a few lines; the details belong in the commit.
   are shown, the figures are tabs next to them in one viewer window;
   Conical_Horn_Antenna shows its 3D pattern there instead of a matplotlib
   surface plot.
-- The Python tutorials run their simulation in the window of `openems-run`,
-  with its progress, energy decay and Stop: `run_control` at the top of each
-  script, or `OPENEMS_RUN_CONTROL` (`process` for the console, `none` for the
-  script's own process as before).
+- The Python tutorials run their simulation in their viewer window, with
+  its progress, energy decay and Stop next to the structure, and show their
+  figures and fields in the same window afterwards: `run_control` at the
+  top of each script, or `OPENEMS_RUN_CONTROL` (`window` for a run window of
+  its own, `process` for the console, `none` for the script's own process
+  as before). They need the viewer (`vtk`, and `PySide6` for its window).
+- The viewer's Python packages: `pip install openEMS[gui]` (`[viewer]`: vtk
+  only) from the sources, and `update_openEMS.sh --python` installs vtk and
+  PySide6 into its venv (with a warning where pip has none for the
+  platform). A simulation runs without them.
 
 ### Fixed
 

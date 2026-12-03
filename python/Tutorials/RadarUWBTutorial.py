@@ -23,6 +23,7 @@ import os, tempfile
 import numpy as np
 
 from CSXCAD  import ContinuousStructure
+from CSXCAD.Viewer import Viewer, Show  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
 from openEMS.results import Results
 from openEMS.physical_constants import *
@@ -57,9 +58,10 @@ print(f'{Sim_Path=}')
 post_proc_only = False
 # show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
-# run the simulation in a window showing its progress, with Stop; 'process': in the
-# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
-run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 unit = 1e-3     # we will use millimeters
 
 substrate_epsR   = 4      # FR4
@@ -145,17 +147,14 @@ nf2ff = FDTD.CreateNF2FFBox('nf2ff', [x_l[9], y_l[9], z_l[9]],
 
 ### Show the structure (see show_structure above)
 if show_structure:
-    view = dict(view='iso', render_mode='solid+edges')
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    Show(CSX, view='iso', render_mode='solid+edges')
+
+### One window for the structure, the run and the results (see run_control above)
+viewer = Viewer(CSX, view='iso', render_mode='solid+edges')
 
 ### Run the Simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Post-Processing
 ## Reflection coefficient, then delay and fidelity over an azimuthal trace.
@@ -189,4 +188,4 @@ fig.AddCurve(res.Array(theta, fidelity[:, 0]*100, domain='angle'), style='r-', l
 fig.SetAxes(0, title=f'delay {suffix} / mm')
 fig.SetAxes(1, title=f'fidelity {suffix} / %', ylim=(98, 100))
 
-res.Show()
+res.Show(viewer=viewer)
