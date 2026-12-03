@@ -8,7 +8,7 @@ import contextlib
 import io
 import os
 import tempfile
-import time
+import threading
 import unittest
 
 from openEMS import progress
@@ -31,16 +31,20 @@ class Test_Progress(unittest.TestCase):
             # the exception of the computation, raised here
             with self.assertRaisesRegex(ValueError, 'broken'):
                 progress.Run('broken', lambda: (_ for _ in ()).throw(ValueError('broken')))
-            # long: polled, one line at the end (not a terminal)
+            # long: polled, one line at the end (not a terminal); it runs until
+            # polled three times, however long a busy machine takes for that
             polls = []
+            polled = threading.Event()
 
             def poll():
                 polls.append(1)
+                if len(polls) == 3:
+                    polled.set()
                 return 0.5, 'step 1 of 2'
             with progress.Progress('slow', delay=0.05) as p:
-                self.assertEqual(p.Run(lambda: time.sleep(0.4) or 'ok', poll, interval=0.05), 'ok')
-        self.assertGreater(len(polls), 2)
-        self.assertRegex(err.getvalue(), r'^slow: done in 0\.\d s\n$')
+                self.assertEqual(p.Run(lambda: polled.wait(30) and 'ok', poll, interval=0.05), 'ok')
+        self.assertGreaterEqual(len(polls), 3)
+        self.assertRegex(err.getvalue(), r'^slow: done in \d+\.\d s\n$')
 
     @unittest.skipUnless(HAS_GUI, 'vtk and PySide6 not available')
     def test_viewer(self):
@@ -61,14 +65,17 @@ class Test_Progress(unittest.TestCase):
         GUI.ShowGUI(v, block=False, window_class=lambda viewer: MainWindow(viewer, render_widget=QWidget()))
         win = GUI.OpenWindow(v)
         seen = []
+        polled = threading.Event()
 
         def poll():
             seen.append((win.progress_label.text(), win.progress_bar.value(), win.progress_bar.isVisible()))
+            if len(seen) == 3:   # the first one sees it before it is shown
+                polled.set()
             return 0.5, 'plane 1 of 2'
         try:
             with contextlib.redirect_stderr(io.StringIO()):
                 with progress.Progress('NF2FF far.h5', delay=0) as p:
-                    p.Run(lambda: time.sleep(0.4), poll, interval=0.05)
+                    p.Run(lambda: polled.wait(30), poll, interval=0.05)
             self.assertIn(('NF2FF far.h5: plane 1 of 2', 500, True), seen)
             self.assertFalse(win.progress_bar.isVisible())   # gone at the end
         finally:
