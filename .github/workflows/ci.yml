@@ -522,6 +522,7 @@ jobs:
           source ~/venv/bin/activate
 
           pip install --upgrade pip
+          pip install matplotlib  # the smoke test (#165); openEMS does not require it
 
       - name: Build and install CSXCAD Python module in venv
         run: |
@@ -787,6 +788,7 @@ jobs:
           python3 -m venv ~/venv
           source ~/venv/bin/activate
           pip3 install --upgrade pip
+          pip3 install matplotlib  # the smoke test (#165); openEMS does not require it
 
       - name: Build and install CSXCAD Python module in venv
         run: |
@@ -972,6 +974,7 @@ jobs:
             python3 -m venv ~/venv
             . ~/venv/bin/activate
             pip install --upgrade pip
+            pip install matplotlib  # the smoke test (#165); openEMS does not require it
 
             echo "Build and install CSXCAD Python module in venv..."
             cd $GITHUB_WORKSPACE/CSXCAD/python

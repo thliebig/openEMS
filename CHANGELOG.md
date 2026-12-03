@@ -47,6 +47,9 @@ to what a user notices, in a few lines; the details belong in the commit.
 - The Python module refuses to import next to a self-contained CSXCAD (the
   wheel from PyPI) and says how to install CSXCAD instead: openEMS is built
   against an installed CSXCAD library, and the two would not mix.
+- matplotlib no longer comes with the Python module (it came with CSXCAD),
+  but the tutorials need it: `pip install matplotlib`.
+  `update_openEMS.sh --python` installs it.
 - Field dumps slow the simulation down less: they are evaluated on several
   threads, and time-domain HDF5 dumps are written in the background.
 - A short simulation stops where the end criteria is met, at the same
