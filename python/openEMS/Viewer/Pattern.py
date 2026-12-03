@@ -160,6 +160,14 @@ class FarField(FieldItem):
         for a in (self.pattern, self.cut_actor):
             self.AddProp(a)
 
+    def GetFile(self):
+        return getattr(self.result, 'fn', None)
+
+    def _StoredArgs(self):
+        if self.accepted_power is None:
+            return {}
+        return {'accepted_power': [float(p) for p in self.accepted_power]}
+
     def _CheckQuantity(self, q):
         if q not in QUANTITIES:
             raise ValueError('invalid far-field quantity "{}", use one of {}'.format(q, QUANTITIES))

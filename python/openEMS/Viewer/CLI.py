@@ -20,8 +20,9 @@ The ``openems-view`` command: a finished simulation, without its script.
 
 It reads the setup :meth:`openEMS.openEMS.openEMS.Run` wrote into the
 simulation path (``openEMS_setup.xml`` and ``.json``), recreates the ports,
-NF2FF boxes and the figures of :class:`openEMS.results.Results`, adds the
-HDF5 field dumps found there as hidden :class:`FieldSlices` (shown with the
+NF2FF boxes and the figures of :class:`openEMS.results.Results`, the 3D items
+the script showed with them (with their settings, in its view), adds the
+other HDF5 field dumps found there as hidden :class:`FieldSlices` (shown with the
 view key ``visible`` or in the tree) and the metal edges of ``--debug-PEC``
 (``PEC_dump.vtp``), also hidden, and then opens the GUI or writes the
 outputs, with the view and output options of ``csxcad-view``.
@@ -40,8 +41,10 @@ import warnings
 DESCRIPTION = 'View a finished openEMS simulation: structure, field dumps and figures.'
 EPILOG = """\
 SIM_PATH is the simulation path (Run() writes openEMS_setup.xml and .json
-there) or an XML file written by Write2XML. Field dumps are items below
-results/fields, hidden at first; --describe lists them with their settings.
+there) or an XML file written by Write2XML. The 3D items the script showed
+come back as it showed them, in its view; the other field dumps are items
+below results/fields, hidden at first; --describe lists them with their
+settings.
 The metal edges of a run with debug_PEC=True (PEC_dump.vtp) are the hidden
 item results/debug/PEC_dump.vtp.
 The view options are those of csxcad-view (--list-view-keys explains them).
@@ -169,19 +172,25 @@ def AddResults(v, FDTD, results, sim_dir, args, visible=None):
     from CSXCAD.Viewer.CLI import ViewFromArgs, ItemSettings, UnknownPaths
     visible = visible or {}
     with ItemSettings() as wrong:   # the view's settings of the items added here
+        if results is not None:
+            # the figures, and the 3D items the script showed with their settings
+            results.AddToViewer(v, store=False, skip_failed=True)
         if not args.no_fields:
             from openEMS.Viewer import FieldSlices
+            from openEMS.Viewer.Item import FieldItem
+            shown = {os.path.realpath(it.GetFile()) for it in v.GetItems().values()
+                     if isinstance(it, FieldItem) and it.GetFile()}
             for fn in FieldDumps(FDTD.GetCSX(), sim_dir):
+                if os.path.realpath(fn) in shown:
+                    continue   # the script showed it
                 try:
-                    item = v.AddItem(FieldSlices(fn), visible=False, render=False)
+                    v.AddItem(FieldSlices(fn), visible=False, render=False)
                 except Exception as err:   # e.g. a dump of another layout
                     warnings.warn('{}: not shown: {}'.format(os.path.basename(fn), err))
-                    continue
-                if visible.get(item.GetPath()):
-                    v.SetVisible(item.GetPath(), True, render=False)
         ShowDebugFiles(v, sim_dir, visible=None, render=False)
-    if results is not None:
-        results.AddToViewer(v, store=False, skip_failed=True)
+        for path, shown in visible.items():
+            if shown and path in v.GetItems():
+                v.SetVisible(path, True, render=False)
     return wrong.errors + UnknownPaths(v, ViewFromArgs(args))
 
 
@@ -285,8 +294,10 @@ def Main(argv=None):
     try:
         FDTD, results, sim_dir = Load(args.sim_path)
         from CSXCAD.Viewer import Viewer
-        v = Viewer(FDTD.GetCSX(), offscreen=not want_window, name=os.path.basename(os.path.normpath(sim_dir)),
-                   **ViewFromArgs(args))
+        v = Viewer(FDTD.GetCSX(), offscreen=not want_window, name=os.path.basename(os.path.normpath(sim_dir)))
+        if results is not None:
+            results.ApplyView(v)   # as the script showed it; the options come on top
+        v.SetState(ViewFromArgs(args), render=False)
         AddFiles(v, args)
     except (FileNotFoundError, ValueError, KeyError) as err:
         print('openems-view: {}'.format(ErrorText(err)), file=sys.stderr)
