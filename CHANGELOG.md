@@ -44,6 +44,9 @@ to what a user notices, in a few lines; the details belong in the commit.
 ### Changed
 
 - The Python bindings need Python 3.6 or newer (was 3.4).
+- The Python module refuses to import next to a self-contained CSXCAD (the
+  wheel from PyPI) and says how to install CSXCAD instead: openEMS is built
+  against an installed CSXCAD library, and the two would not mix.
 - Field dumps slow the simulation down less: they are evaluated on several
   threads, and time-domain HDF5 dumps are written in the background.
 - A short simulation stops where the end criteria is met, at the same
