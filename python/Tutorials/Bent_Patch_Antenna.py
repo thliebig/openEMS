@@ -65,7 +65,9 @@ SimBox_rad    = 2*100
 SimBox_height = 1.5*200
 
 ### Setup FDTD parameter & excitation function
-FDTD = openEMS(CoordSystem=1, EndCriteria=1e-4) # init a cylindrical FDTD
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=30000, CoordSystem=1, EndCriteria=1e-4) # init a cylindrical FDTD
 f0 = 2e9 # center frequency
 fc = 1e9 # 20 dB corner frequency
 FDTD.SetGaussExcite(f0, fc)

@@ -54,7 +54,9 @@ excite_angle  = 45
 ## CoordSystem=1 selects cylindrical coordinates; MultiGrid activates the
 ## nested sub-grid engine. A PML on the outer radial face absorbs the
 ## outgoing cylindrical wave; all other boundaries default to PEC.
-FDTD = openEMS(NrTS=100000, EndCriteria=1e-4, CoordSystem=1, MultiGrid=split)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=40000, EndCriteria=1e-4, CoordSystem=1, MultiGrid=split)
 FDTD.SetGaussExcite(f0, f0/2)
 FDTD.SetBoundaryCond([0, 3, 0, 0, 0, 0])   # pml in positive r-direction
 

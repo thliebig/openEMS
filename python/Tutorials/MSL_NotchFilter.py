@@ -43,7 +43,9 @@ stub_length = 12e3
 f_max = 7e9
 
 ### Setup FDTD parameters & excitation function
-FDTD = openEMS()
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=40000)
 FDTD.SetGaussExcite( f_max/2, f_max/2 )
 FDTD.SetBoundaryCond( ['PML_8', 'PML_8', 'MUR', 'MUR', 'PEC', 'MUR'] )
 

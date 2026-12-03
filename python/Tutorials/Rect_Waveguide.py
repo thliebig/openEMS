@@ -54,7 +54,9 @@ TE_mode = 'TE10';
 mesh_res = lambda0/30
 
 ### Setup FDTD parameter & excitation function
-FDTD = openEMS(NrTS=1e4);
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=6000)
 FDTD.SetGaussExcite(0.5*(f_start+f_stop),0.5*(f_stop-f_start));
 
 # boundary conditions

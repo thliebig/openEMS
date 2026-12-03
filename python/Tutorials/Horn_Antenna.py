@@ -93,7 +93,9 @@ print(f'Pin length:             {pin_length:.2f} mm  (tune for matching)')
 print(f'Pin cross-section:      {2*pin_r:.1f} x {2*pin_r:.1f} mm')
 
 ### FDTD setup
-FDTD = openEMS(EndCriteria=1e-4)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=50000, EndCriteria=1e-4)
 FDTD.SetGaussExcite(0.5*(f_start+f_stop), 0.5*(f_stop-f_start))
 FDTD.SetBoundaryCond(['PML_8']*6)
 
