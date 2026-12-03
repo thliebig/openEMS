@@ -16,7 +16,7 @@ import os, tempfile
 import numpy as np
 
 from CSXCAD  import ContinuousStructure
-import CSXCAD.Viewer  # early: lets the 3D view open after matplotlib figures
+from CSXCAD.Viewer import Viewer, Show  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
 from openEMS.results import Results
 from openEMS.physical_constants import *
@@ -29,9 +29,10 @@ post_proc_only = False
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
 # show field results in 3D after simulating; set False here, or run with SHOW_FIELDS=0
 show_fields = os.environ.get('SHOW_FIELDS', '1') == '1'
-# run the simulation in a window showing its progress, with Stop; 'process': in the
-# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
-run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 unit = 1e-6 # specify everything in um
 MSL_length = 50000
@@ -110,17 +111,15 @@ if show_fields:
 
 ### Show the structure (see show_structure above)
 if show_structure:
-    view = dict(view='iso', render_mode='solid+edges')
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    Show(CSX, view='iso', render_mode='solid+edges')
+
+### One window for the structure, the run and the results (see run_control above)
+# only the see-through traces (to see the field below them), no mesh grid
+viewer = Viewer(CSX, view='iso', transparency=0.5, isolate='PEC', grid=False)
 
 ### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Post-processing and plotting
 res = Results(FDTD, Sim_Path, f=np.linspace(1e6, f_max, 1601))
@@ -133,19 +132,7 @@ fig.AddCurve(res.S(2, 1), style='r--', linewidth=2, label='$S_{21}$')
 
 ### Show the results, with the field in 3D next to the structure (see show_fields above)
 ## The pulse travels along the line and into the stub: press play.
-v = None
 if show_fields:
-    try:
-        from CSXCAD.Viewer import Viewer
-        from openEMS.Viewer import FieldSlices
-    except ImportError:
-        print('Showing the fields needs vtk: pip install vtk')
-    else:
-        # only the see-through traces (to see the field below them), no mesh grid
-        v = Viewer(CSX, view='iso', transparency=0.5, isolate='PEC', grid=dict(visible=False))
-        v.AddItem(FieldSlices(os.path.join(Sim_Path, 'Et.h5'), quantity='E_z', warp=True))
-if v is None:
-    res.Show()
-else:
-    res.AddToViewer(v)
-    v.Show()
+    from openEMS.Viewer import FieldSlices
+    viewer.AddItem(FieldSlices(os.path.join(Sim_Path, 'Et.h5'), quantity='E_z', warp=True))
+res.Show(viewer=viewer)

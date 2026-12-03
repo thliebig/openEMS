@@ -27,7 +27,7 @@ import os, tempfile
 import numpy as np
 
 from CSXCAD import ContinuousStructure
-import CSXCAD.Viewer  # early: lets the 3D view open after matplotlib figures
+from CSXCAD.Viewer import Viewer, Show  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
 from openEMS.results import Results
 from openEMS.physical_constants import *
@@ -38,13 +38,15 @@ Sim_Path = os.path.join(tempfile.gettempdir(), 'Horn_Antenna_PinFeed')
 post_proc_only = False
 # show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
-# show how the mesh sees the metal, before simulating; set True here, or run with SHOW_PEC=1
-show_pec = os.environ.get('SHOW_PEC', '0') == '1'
+# show how the mesh sees the metal while simulating, in a view of its own; set False
+# here, or run with SHOW_PEC=0
+show_pec = os.environ.get('SHOW_PEC', '1') == '1'
 # show field results in 3D after simulating; set False here, or run with SHOW_FIELDS=0
 show_fields = os.environ.get('SHOW_FIELDS', '1') == '1'
-# run the simulation in a window showing its progress, with Stop; 'process': in the
-# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
-run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 unit = 1e-3     # all lengths in mm
 
@@ -222,42 +224,38 @@ if show_fields:
 
 ### Show the structure (see show_structure above)
 if show_structure:
-    view = dict(view='iso_y', render_mode='solid+edges')
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    Show(CSX, view='iso_y', render_mode='solid+edges')
 
-### Show the metal as the mesh sees it (see show_pec above)
-## A setup-only run with debug_PEC writes the mesh edges that became metal
-## (PEC_dump.vtp, ParaView opens it too). Seen from the top, cut at y=0, the
-## sloped side wall of the flare is a staircase of edges (black) inside its
-## drawn outline (red). Rotate the view for the whole horn.
+### One window for the structure, the run and the results (see run_control above)
+# only the see-through horn, no mesh grid
+viewer = Viewer(CSX, view='iso_y', transparency=0.3, isolate='horn', grid=False)
+
+### Show the metal as the mesh sees it while the simulation runs (see show_pec above)
+## With debug_PEC openEMS writes the mesh edges that became metal (PEC_dump.vtp,
+## ParaView opens it too); the viewer shows them as soon as the setup is done.
+## Seen from the top, cut at y=0, the sloped side wall of the flare is a
+## staircase of edges (black) inside its drawn outline (red). Rotate the view
+## for the whole horn; the view of the results comes back after the run.
+show_pec = show_pec and not post_proc_only
 if show_pec:
-    FDTD.Run(Sim_Path, cleanup=True, setup_only=True, debug_PEC=True)
-    view = dict(
+    results_view = viewer.GetState()
+    viewer.SetState(
         view='+y',
         clip={'normal': 'y', 'position': 0},
         isolate='type:Metal',
         render_mode='edges',
         edge_color='red',
-        grid={'visible': False},
         focus=[a_wg/2, horn_ax + 5, -b_wg, 0, -5, horn_length/2],   # the corner where the flare starts
+        items={'results/debug/PEC_dump.vtp': {'color': 'black', 'line_width': 1}},   # once it is there
     )
-    try:
-        from CSXCAD.Viewer import Viewer
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        v = Viewer(CSX, **view)
-        v.AddFile(os.path.join(Sim_Path, 'PEC_dump.vtp'), color='black', line_width=1)
-        v.Show()
 
 ### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
+    FDTD.Run(Sim_Path, cleanup=True, debug_PEC=show_pec, control=run_control, viewer=viewer)
+if show_pec:
+    # the view of the results again, the metal edges hidden (tick them in the tree)
+    results_view['visible']['results/debug/PEC_dump.vtp'] = False
+    viewer.SetState(results_view)
 
 ### Post-processing
 res = Results(FDTD, Sim_Path, f=np.linspace(f_start, f_stop, 401))
@@ -296,34 +294,15 @@ fig.AddCurve(res.FarFieldCut(nf2ff.name, f0, phi=90, angles=theta), style='r--',
 ## Iso-surfaces of the instantaneous E_y at f0 (the TE10 polarisation), at
 ## +-10 % of its peak: the wave fronts leaving the horn; press play to
 ## animate over the phase. In front of them the 3D far-field pattern.
-v = None
 if show_fields:
+    from openEMS.Viewer import FieldIsoSurface, FarField
     # a 3D pattern needs a full theta/phi grid
     nf2ff_3D = nf2ff.CalcNF2FF(Sim_Path, f0, np.arange(0, 181, 3), np.arange(0, 361, 5), outfile='nf2ff_3D.h5')
-    try:
-        from CSXCAD.Viewer import Viewer
-        from openEMS.Viewer import FieldIsoSurface, FarField
-    except ImportError:
-        print('Showing the fields needs vtk: pip install vtk')
-    else:
-        view = dict(
-            size=(0.5, 1.219),
-            transparency=0.3,
-            grid={'visible': False},
-            isolate=('horn',),
-            camera={'position': (196.354, 192.816, 301.839), 'focal_point': (-6.08572, -9.62408, 99.3993), 'view_up': (-0.408248, 0.816497, -0.408248), 'view_angle': 30.0, 'parallel_scale': 127.005, 'parallel_projection': False},
-        )
-        # the field per volt of the incident port voltage at f0
-        u_inc = res.U(1, part='inc').At(f0)
-        # only the see-through horn, no mesh grid
-        v = Viewer(CSX, **view)
-        v.AddItem(FieldIsoSurface(os.path.join(Sim_Path, 'Ef.h5'), quantity='E_y', amplitude=False,
-                                  levels=[-0.1, 0.1], norm=u_inc, unit='V/m/V', legend=False))
-        # added after the wave fronts, the pattern is shifted along its main
-        # lobe until it clears them (origin='auto')
-        v.AddItem(FarField(nf2ff_3D, quantity='directivity', scale='log', size='80%', origin=[0,0,140]))
-if v is None:
-    res.Show()
-else:
-    res.AddToViewer(v)
-    v.Show()
+    # the field per volt of the incident port voltage at f0
+    u_inc = res.U(1, part='inc').At(f0)
+    viewer.AddItem(FieldIsoSurface(os.path.join(Sim_Path, 'Ef.h5'), quantity='E_y', amplitude=False,
+                                   levels=[-0.1, 0.1], norm=u_inc, unit='V/m/V', legend=False))
+    # the pattern 90 mm in front of the aperture (z = 50 mm), clear of the wave fronts
+    viewer.AddItem(FarField(nf2ff_3D, quantity='directivity', scale='log', size='80%', origin=[0,0,140]))
+    viewer.Fit()   # the horn, the wave fronts and the pattern
+res.Show(viewer=viewer)

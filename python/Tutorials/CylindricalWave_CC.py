@@ -111,13 +111,8 @@ Ef.AddBox(start, stop)
 
 ### Show the structure (see show_structure above)
 if show_structure:
-    view = dict(view='+z', grid=dict(outline=True))
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    from CSXCAD.Viewer import Show
+    Show(CSX, view='+z', grid=dict(outline=True))
 
 ### Run the simulation
 if not post_proc_only:

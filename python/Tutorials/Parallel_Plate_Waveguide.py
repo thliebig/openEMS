@@ -64,13 +64,8 @@ Et.AddBox([-10, 0, -10], [10, 0, 30])
 
 ### Show the structure (see show_structure above)
 if show_structure:
-    view = dict(view='iso', grid=dict(outline=True))
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    from CSXCAD.Viewer import Show
+    Show(CSX, view='iso', grid=dict(outline=True))
 
 ### Run the simulation
 FDTD.Run(Sim_Path, cleanup=True, verbose=3, control=run_control)

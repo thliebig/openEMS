@@ -15,7 +15,7 @@ import os, tempfile
 import numpy as np
 
 from CSXCAD  import ContinuousStructure
-import CSXCAD.Viewer  # early: lets the 3D view open after matplotlib figures
+from CSXCAD.Viewer import Viewer, Show  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
 from openEMS.results import Results
 from openEMS.physical_constants import *
@@ -31,9 +31,10 @@ post_proc_only = False
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
 # show field results in 3D after simulating; set False here, or run with SHOW_FIELDS=0
 show_fields = os.environ.get('SHOW_FIELDS', '1') == '1'
-# run the simulation in a window showing its progress, with Stop; 'process': in the
-# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
-run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 # setup the simulation
 unit = 1e-3 # all lengths in mm
@@ -142,17 +143,14 @@ nf2ff = FDTD.CreateNF2FFBox()
 
 ### Show the structure (see show_structure above)
 if show_structure and not post_proc_only:
-    view = dict(view='iso', render_mode='solid+edges')
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    Show(CSX, view='iso', render_mode='solid+edges')
+
+### One window for the structure, the run and the results (see run_control above)
+viewer = Viewer(CSX, view='iso')
 
 ### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Post-processing and plotting
 res = Results(FDTD, Sim_Path, f=np.linspace(500e6, 1500e6, 501))
@@ -175,7 +173,6 @@ SAR_src = os.path.join(Sim_Path, 'SAR.h5') # calculated SAR output
 SAR_fn = os.path.join(Sim_Path, 'SAR_10g.h5') # calculated SAR output
 from openEMS.sar_calculation import  SAR_Calculation
 if not os.path.exists(SAR_fn) or not post_proc_only:
-    print('Calculate SAR')
     sar_calc = SAR_Calculation(mass=10, method='IEEE_62704')
     assert sar_calc.CalcFromHDF5(SAR_src, SAR_fn), 'SAR calculation failed'
 
@@ -201,19 +198,19 @@ print(f'absorbed power: {ptotal:.4g} W ({100*(ptotal) / Pin_f0:.1f}%)')
 print(f'power budget:   {100*(Prad + ptotal) / Pin_f0:.1f} %')  # this ideally should be within 95 to 100%
 
 ### Show the results, with the SAR in 3D next to the structure (see show_fields above)
-v = None
 if show_fields:
-    try:
-        from CSXCAD.Viewer import Viewer
-        from openEMS.Viewer import FieldSlices
-    except ImportError:
-        print('Showing the fields needs vtk: pip install vtk')
-    else:
-        v = Viewer(CSX, view='iso')
-        v.SetVisible('properties', False)   # the phantoms would hide the SAR
-        v.AddItem(FieldSlices(SAR_fn, planes=[('z', 0), ('y', 0)], scale='log', dynamic_range=30))
-if v is None:
-    # no 3D view (show_fields off, or no vtk): plot SAR on a x/y and x/z-plane,
+    from openEMS.Viewer import FarField, FieldSlices
+    viewer.SetVisible('properties', False)   # the phantoms would hide the SAR
+    # per W accepted power
+    viewer.AddItem(FieldSlices(SAR_fn, planes=[('z', 0), ('y', 0)], scale='log', dynamic_range=30,
+                               norm=Pin_f0, unit='W/kg/W'))
+    # the 3D pattern: the phantoms absorb and shadow the radiation of the dipole
+    nf2ff_3D = nf2ff.CalcNF2FF(Sim_Path, f0, np.arange(0, 181, 5), np.arange(0, 361, 5), center=[0, 0, 0],
+                               outfile='nf2ff_3D.h5')
+    viewer.AddItem(FarField(nf2ff_3D, quantity='directivity', scale='log', size='80%'))
+    viewer.Fit()
+else:
+    # no 3D view (show_fields off): plot SAR on a x/y and x/z-plane,
     # per W accepted power, up to the maximum of the volume
     fig = res.AddFigure('Specific Absorbtion Rate (SAR)', kind='map', grid=(1, 2))
     for axes, plane in enumerate((('z', mesh[2][len(mesh[2])//2]/unit), ('y', mesh[1][len(mesh[1])//2]/unit))):
@@ -222,8 +219,4 @@ if v is None:
     fig.SetAxes(0, title='xy-plane')
     fig.SetAxes(1, title='xz-plane')
 
-if v is None:
-    res.Show()
-else:
-    res.AddToViewer(v)
-    v.Show()
+res.Show(viewer=viewer)

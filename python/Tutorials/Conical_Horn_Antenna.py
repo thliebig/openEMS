@@ -19,6 +19,7 @@ import os, tempfile
 import numpy as np
 
 from CSXCAD  import ContinuousStructure
+from CSXCAD.Viewer import Viewer, Show  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
 from openEMS.results import Results
 from openEMS.physical_constants import *
@@ -36,9 +37,10 @@ post_proc_only = False
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
 # show the 3D far-field pattern after simulating; set False here, or run with SHOW_FIELDS=0
 show_fields = os.environ.get('SHOW_FIELDS', '1') == '1'
-# run the simulation in a window showing its progress, with Stop; 'process': in the
-# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
-run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 unit = 1e-3     # all length in mm
 
 horn_radius      = 20                # feed waveguide inner radius
@@ -130,7 +132,7 @@ port = FDTD.AddCircWaveGuidePort(0, start, stop, 'z', horn_radius*unit, 'TE11', 
 ## waveguide for visual verification that the TE11 mode profile is being
 ## launched correctly. Inspecting this dump before analysing results helps
 ## catch port-placement errors early.
-Exc_dump = CSX.AddDump('Exc_dump')
+Exc_dump = CSX.AddDump('Exc_dump', file_type=1)   # HDF5, for the viewer
 Exc_dump.AddBox([-horn_radius, -horn_radius, z_lines[7]],
                 [ horn_radius,  horn_radius, z_lines[7]])
 
@@ -149,20 +151,17 @@ nf2ff = FDTD.CreateNF2FFBox('nf2ff', start, stop, directions=[1, 1, 1, 1, 0, 1])
 ## cross-section and port placement look correct here can save significant
 ## compute time.
 if show_structure:
-    view = dict(view='iso', render_mode='solid+edges')
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    Show(CSX, view='iso', render_mode='solid+edges')
+
+### One window for the structure, the run and the results (see run_control above)
+viewer = Viewer(CSX, view='iso')
 
 ### Run Simulation
 ## Launch the openEMS FDTD solver. The engine iterates time steps until the
 ## stored energy decays below the EndCriteria threshold, ensuring the
 ## Fourier-transformed port signals are fully converged before post-processing.
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Post-Processing and S-Parameter Plot
 ## Transform the recorded port voltages and currents from the time domain to
@@ -187,7 +186,6 @@ fig.AddCurve(res.I(0, domain='t'), axes=1, style='r-', label='$I_0$')
 ## a uniformly illuminated aperture of the same physical area.
 thetaRange = np.arange(0, 360, 2) - 180
 phiRange   = np.array([0, 90])
-print('calculating far field at phi=[0 90] deg...')
 Dmax = res.Dmax(nf2ff.name, f0, theta=thetaRange, phi=phiRange).GetValue()
 Dlog = 10*np.log10(Dmax)
 G_a  = 4*np.pi*A/(C0/f0)**2
@@ -221,29 +219,20 @@ for q, style, label in cuts:
 ## and coarser spacing elsewhere to keep the NF2FF computation fast while
 ## preserving pattern detail where it matters most. It is shown in 3D next
 ## to the horn (see show_fields above).
-v = None
 if show_fields:
     phiRange_3D   = np.unique(np.concatenate((np.arange(-180, -100,  5), np.arange(-100, -50, 2.5),
                                               np.arange( -50,   50,  1), np.arange(  50, 100, 2.5),
                                               np.arange( 100,  181,  5))))
     thetaRange_3D = np.unique(np.concatenate((np.arange(0, 50, 1), np.arange(50, 100, 2),
                                               np.arange(100, 181, 5))))
-    print('calculating 3D far field...')
     ff_3D = nf2ff.CalcNF2FF(Sim_Path, f0, thetaRange_3D, phiRange_3D,
-                            outfile='nf2ff_3D.h5', verbose=2,
-                            read_cached=post_proc_only)
-    try:
-        from CSXCAD.Viewer import Viewer
-        from openEMS.Viewer import FarField
-    except ImportError:
-        print('Showing the fields needs vtk: pip install vtk')
-    else:
-        v = Viewer(CSX, view='iso')
-        v.AddItem(FarField(ff_3D, quantity='directivity', scale='log'))
+                            outfile='nf2ff_3D.h5', read_cached=post_proc_only)
+    from openEMS.Viewer import FarField, FieldSlices
+    viewer.AddItem(FarField(ff_3D, quantity='directivity', scale='log'))
+    # the TE11 mode the port launches (the excitation dump above), as arrows at
+    # f0: inside the feed, so hidden at first; tick it in the tree with the horn hidden
+    viewer.AddItem(FieldSlices(os.path.join(Sim_Path, 'Exc_dump.h5'), domain='frequency', freq=f0,
+                               quantity='magnitude', glyphs=True), visible=False)
 
 # show all plots
-if v is None:
-    res.Show()
-else:
-    res.AddToViewer(v)
-    v.Show()
+res.Show(viewer=viewer)

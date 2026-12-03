@@ -17,6 +17,7 @@ import os, tempfile
 import numpy as np
 
 from CSXCAD  import ContinuousStructure
+from CSXCAD.Viewer import Viewer, Show  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
 from openEMS.results import Results
 from openEMS.physical_constants import *
@@ -26,9 +27,10 @@ Sim_Path = os.path.join(tempfile.gettempdir(), 'StripLine2MSL')
 post_proc_only = False
 # show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
-# run the simulation in a window showing its progress, with Stop; 'process': in the
-# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
-run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 unit = 1e-6  # drawing unit in um
 
@@ -142,17 +144,14 @@ gnd.AddPolygon([pts_x, pts_y], norm_dir=2, elevation=strip_substrate_thickness, 
 
 ### Show the structure (see show_structure above)
 if show_structure:
-    view = dict(view='iso', render_mode='solid+edges')
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    Show(CSX, view='iso', render_mode='solid+edges')
+
+### One window for the structure, the run and the results (see run_control above)
+viewer = Viewer(CSX, view='iso', render_mode='solid+edges')
 
 ### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, debug_PEC=True, control=run_control)
+    FDTD.Run(Sim_Path, cleanup=True, debug_PEC=True, control=run_control, viewer=viewer)
 
 ### Post-processing
 res = Results(FDTD, Sim_Path, f=np.linspace(0, f_max, 1601))
@@ -162,4 +161,4 @@ for port in ports:
 fig = res.AddFigure('S-Parameters', ylim=(-40, 2))
 fig.AddCurve(res.S(1, 1), style='k-', linewidth=2, label='$S_{11}$')
 fig.AddCurve(res.S(2, 1), style='r--', linewidth=2, label='$S_{21}$')
-res.Show()
+res.Show(viewer=viewer)

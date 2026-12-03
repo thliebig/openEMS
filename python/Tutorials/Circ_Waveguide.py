@@ -15,7 +15,7 @@ import os, tempfile
 import numpy as np
 
 from CSXCAD  import ContinuousStructure
-import CSXCAD.Viewer  # early: lets the 3D view open after matplotlib figures
+from CSXCAD.Viewer import Viewer, Show  # early: lets the 3D view open after matplotlib figures
 from CSXCAD.CSRectGrid import CoordinateSystem
 from openEMS import openEMS
 from openEMS.results import Results
@@ -33,9 +33,10 @@ post_proc_only = False
 show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
 # show field results in 3D after simulating; set False here, or run with SHOW_FIELDS=0
 show_fields = os.environ.get('SHOW_FIELDS', '1') == '1'
-# run the simulation in a window showing its progress, with Stop; 'process': in the
-# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
-run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 unit = 1e-3    # drawing unit in mm
 
 # waveguide dimensions
@@ -111,17 +112,14 @@ Et.AddBox(start, stop)
 
 ### Show the structure (see show_structure above)
 if show_structure:
-    view = dict(view='iso', grid=dict(outline=True))
-    try:
-        from CSXCAD.Viewer import Show
-    except ImportError:
-        print('Showing the structure needs vtk: pip install vtk')
-    else:
-        Show(CSX, **view)
+    Show(CSX, view='iso', grid=dict(outline=True))
+
+### One window for the structure, the run and the results (see run_control above)
+viewer = Viewer(CSX, view='iso')
 
 ### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Post-Processing: Port Calculation
 ## CalcPort reads the time-domain probe signals, transforms them to the
@@ -156,19 +154,8 @@ fig.SetAxes(1, ylabel='ZL $(\\Omega)$')
 ### Show the results, with the field in 3D next to the structure (see show_fields above)
 ## A cut across the guide with the E-field as arrows; play animates the
 ## recorded time steps.
-v = None
 if show_fields:
-    try:
-        from CSXCAD.Viewer import Viewer
-        from openEMS.Viewer import FieldSlices
-    except ImportError:
-        print('Showing the fields needs vtk: pip install vtk')
-    else:
-        v = Viewer(CSX, view='iso')
-        v.AddItem(FieldSlices(os.path.join(Sim_Path, 'Et.h5'), planes=[('z', None)], quantity='magnitude',
-                              glyphs=True, glyph_density=15))
-if v is None:
-    res.Show()
-else:
-    res.AddToViewer(v)
-    v.Show()
+    from openEMS.Viewer import FieldSlices
+    viewer.AddItem(FieldSlices(os.path.join(Sim_Path, 'Et.h5'), planes=[('z', None)], quantity='magnitude',
+                               glyphs=True, glyph_density=15))
+res.Show(viewer=viewer)

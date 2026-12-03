@@ -53,6 +53,15 @@ classifiers = [
     'Operating System :: Microsoft :: Windows',
 ]
 
+[project.optional-dependencies]
+# the viewer of structures, fields and figures (CSXCAD.Viewer, openEMS.Viewer,
+# openems-view, Run(viewer=), Results.Show()); simulations run without it
+# BSD 3-Clause (https://gitlab.kitware.com/vtk/vtk/-/blob/master/Copyright.txt)
+viewer = ["vtk"]
+# its window, and the window of openems-run
+# LGPLv3 (https://pypi.org/project/PySide6/)
+gui = ["vtk", "PySide6"]
+
 [project.scripts]
 openems-view = "openEMS.Viewer.CLI:Main"
 openems-run = "openEMS.run:Main"
