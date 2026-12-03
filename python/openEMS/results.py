@@ -785,7 +785,14 @@ class Figure:
                 xunits[e['axes']] = (q.XName(), unit)
                 x = np.asarray(x) / fac
             args = (x, y) if e['style'] is None else (x, y, e['style'])
-            self._Curve(e.get('name') or label, target(e).plot(*args, label=label, **e['kw']), e)
+            kw = dict(e['kw'])
+            # a colour, line style or marker set in the viewer wins over the
+            # style string (without matplotlib's warning about both)
+            over = {k: kw.pop(k) for k in ('color', 'linestyle', 'marker') if e['style'] is not None and k in kw}
+            lines = target(e).plot(*args, label=label, **kw)
+            for line in lines:
+                line.set(**over)
+            self._Curve(e.get('name') or label, lines, e)
         for line in self.lines:
             ax = axs[line['axes']]
             kw = dict(dict(color='gray', linestyle='--', linewidth=1), **line['kw'])

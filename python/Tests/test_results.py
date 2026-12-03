@@ -27,6 +27,7 @@ import shutil
 import tempfile
 import types
 import unittest
+import warnings
 
 import numpy as np
 import matplotlib
@@ -369,6 +370,17 @@ class Test_Results(unittest.TestCase):
         v2 = Viewer(self.fdtd.GetCSX(), offscreen=True, items={s.GetPath(): dict(ylim=[-20, 5])})
         res.AddToViewer(v2, store=False)
         self.assertEqual(v2.GetFigures()['S-Parameter'].GetFigure().axes[0].get_ylim(), (-20, 5))
+        # a colour set on a curve with a style string ('r--') wins, without
+        # matplotlib's warning about both; restoring the view state (as
+        # RenderViews does) sets nothing again
+        from matplotlib.colors import to_hex
+        styled = s.GetCurves()[1]
+        with warnings.catch_warnings():
+            warnings.simplefilter('error')
+            v.SetItemParameter(s, styled + '/color', '#0000ff')
+            v.SetState(v.GetState(), render=False)
+        lines = [ln for ax in s.GetFigure().axes for ln in ax.get_lines() if to_hex(ln.get_color()) == '#0000ff']
+        self.assertEqual([ln.get_linestyle() for ln in lines], ['--'])
 
     def test_show_in_viewer(self):
         # the output mode of the CSXCAD viewer: structure and figures as images
