@@ -72,6 +72,14 @@ to what a user notices, in a few lines; the details belong in the commit.
   mouse. Their settings are part of the view state, so *Copy view as Python*
   records them. Seven Python tutorials show their fields after simulating
   (off with `SHOW_FIELDS=0`).
+- **Progress of long post-processing:** the NF2FF transformation
+  (`CalcNF2FF()`, also behind the far-field quantities of `Results`) and the
+  SAR averaging (`SAR_Calculation.CalcFromHDF5()`) show how far they have
+  come once they take more than half a second: in the status bar of an open
+  viewer window, which stays usable meanwhile, and on stderr (a line updated
+  in place in a terminal, else one line when done). `openEMS.progress` does
+  this for other computations too; C++: `nf2ff::GetProgress()` and
+  `SAR_Calculation::GetProgress()`, to be read from another thread.
 - **`openems-view <sim_path>`** (also `python -m openEMS.Viewer`) shows a
   finished simulation without its script: the structure, its field dumps
   as items to switch on, and the figures `Results` showed. It takes the

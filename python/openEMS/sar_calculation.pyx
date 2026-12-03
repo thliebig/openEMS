@@ -200,15 +200,43 @@ cdef class SAR_Calculation:
     def CalcFromHDF5(self, h5_fn, out_name, export_cube_stats=False, numThreads=0):
         """Read raw field data from h5_fn, run the SAR calculation, and write
         results to out_name. Returns True on success.
-        numThreads=0 uses all available hardware threads."""
+        numThreads=0 uses all available hardware threads.
+
+        A calculation that takes a while shows its progress, in the status
+        bar of an open viewer window and on stderr (see
+        :mod:`openEMS.progress`)."""
         if not os.path.exists(h5_fn):
             raise Exception('File "{}" does not exist'.format(h5_fn))
+        if export_cube_stats:
+            self.EnableCubeStats()
+        from openEMS import progress
+        stages = {0: 'reading', 1: 'averaging, step 1 of 2', 2: 'averaging, step 2 of 2', 3: 'writing'}
+
+        def poll():
+            stage, done, total = self.GetProgress()
+            return (done / total if total else None), stages.get(stage)
+        return progress.Run('SAR ' + os.path.basename(out_name),
+                            lambda: self._CalcFromHDF5(h5_fn, out_name, numThreads), poll)
+
+    def _CalcFromHDF5(self, h5_fn, out_name, numThreads):
         cdef string in_fn = h5_fn.encode('UTF-8')
         cdef string out_fn = out_name.encode('UTF-8')
         cdef unsigned int c_numThreads = numThreads
-        if export_cube_stats:
-            self.EnableCubeStats()
         with nogil:
             ok = self.thisptr.CalcFromHDF5(in_fn, out_fn, False, c_numThreads)
         return ok
+
+    def GetProgress(self):
+        """GetProgress()
+
+        How far :meth:`CalcFromHDF5` has come, to be called from another
+        thread meanwhile: ``(stage, done, total)``, the stage 0 reading the
+        fields, 1 and 2 the steps of the averaging, 3 writing the results,
+        and the voxels of the stage done of `total` (0 of 0 where it does
+        not count)."""
+        cdef int stage = 0
+        cdef size_t done = 0
+        cdef size_t total = 0
+        self.thisptr.GetProgress(stage, done, total)
+        return stage, done, total
 

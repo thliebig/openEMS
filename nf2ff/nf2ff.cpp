@@ -318,6 +318,7 @@ bool nf2ff::AnalyseXMLFile(string filename)
 
 bool nf2ff::AnalyseFile(string E_Field_file, string H_Field_file)
 {
+	m_freqDone = 0;
 	HDF5_File_Reader E_file(E_Field_file);
 	HDF5_File_Reader H_file(H_Field_file);
 
@@ -499,6 +500,7 @@ bool nf2ff::AnalyseFile(string E_Field_file, string H_Field_file)
 			if (m_Verbose>1)
 				cerr << "nf2ff: f = " << m_freq.at(fn) << "Hz (" << fn+1 << "/" << m_freq.size() << ") ...";
 			m_nf2ff.at(fn)->AddPlane(E_lines, E_numLines, *E_fd_data.at(fn), *H_fd_data.at(fn),E_meshType);
+			++m_freqDone;
 			if (m_Verbose>1)
 				cerr << " done." << endl;
 		}
@@ -543,6 +545,7 @@ bool nf2ff::AnalyseFile(string E_Field_file, string H_Field_file)
 			if (m_Verbose>1)
 				cerr << "nf2ff: f = " << m_freq.at(n) << "Hz (" << n+1 << "/" << m_freq.size() << ") ...";
 			m_nf2ff.at(n)->AddPlane(E_lines, E_numLines, E_fd_data, H_fd_data, E_meshType);
+			++m_freqDone;
 			if (m_Verbose>1)
 				cerr << " done." << endl;
 		}

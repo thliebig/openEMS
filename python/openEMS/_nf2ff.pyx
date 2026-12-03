@@ -49,6 +49,13 @@ cdef class _nf2ff:
             ok = self.thisptr.AnalyseFile(e_fn, h_fn)
         return ok
 
+    def GetProgress(self):
+        """ GetProgress()
+
+        How far :meth:`AnalyseFile` has come with its plane, to be called from
+        another thread meanwhile: ``(done, total)`` frequencies. """
+        return self.thisptr.GetProgress(), self.thisptr.GetNumFreq()
+
     def SetMirror(self, mirr_type, ny, pos):
         if mirr_type<=0:
             return

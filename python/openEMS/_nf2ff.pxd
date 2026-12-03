@@ -26,6 +26,8 @@ cdef extern from "openEMS/nf2ff.h":
         cpp_nf2ff(vector[float] freq, vector[float] theta, vector[float] phi, vector[float] center, unsigned int numThreads) nogil except +
 
         bool AnalyseFile(string E_Field_file, string H_Field_file) nogil
+        unsigned int GetProgress() nogil
+        unsigned int GetNumFreq() nogil
 
         void SetRadius(float radius)
         void SetPermittivity(vector[float] permittivity);

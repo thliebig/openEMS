@@ -21,6 +21,7 @@ import os
 import numpy as np
 import h5py
 from openEMS import _nf2ff
+from openEMS import progress
 from openEMS import utilities
 
 @utilities.SetupType('NF2FF')
@@ -99,7 +100,9 @@ class nf2ff:
     def CalcNF2FF(self, sim_path, freq, theta, phi, radius=1, center=[0,0,0], outfile=None, read_cached=True, verbose=0):
         """ CalcNF2FF(sim_path, freq, theta, phi, center=[0,0,0], outfile=None, read_cached=True, verbose=0):
 
-        Calculate the far-field after the simulation is done.
+        Calculate the far-field after the simulation is done. A transformation
+        that takes a while shows its progress, in the status bar of an open
+        viewer window and on stderr (see :mod:`openEMS.progress`).
 
         :param sim_path: str -- Simulation path
         :param freq: array like -- list of frequency for transformation
@@ -136,14 +139,24 @@ class nf2ff:
 
             nfc.SetRadius(radius)
 
+            planes = []
             for n in range(6):
                 fn_e = os.path.join(sim_path, self.e_file + '_{}.h5'.format(n))
                 fn_h = os.path.join(sim_path, self.h_file + '_{}.h5'.format(n))
                 if os.path.exists(fn_e) and os.path.exists(fn_h):
-                    if not nfc.AnalyseFile(fn_e, fn_h):
+                    planes.append((fn_e, fn_h))
+            # a transformation that takes a while shows its progress (openEMS.progress)
+            n_dir = len(theta) * len(phi)
+            with progress.Progress('NF2FF {} ({} frequenc{}, {} direction{})'.format(
+                    self.name, len(freq), 'y' if len(freq) == 1 else 'ies', n_dir, '' if n_dir == 1 else 's')) as prog:
+                for k, (fn_e, fn_h) in enumerate(planes):
+                    def poll(k=k):
+                        done, total = nfc.GetProgress()
+                        return (k + (done / total if total else 0)) / len(planes), \
+                            'plane {} of {}'.format(k + 1, len(planes))
+                    if not prog.Run(lambda: nfc.AnalyseFile(fn_e, fn_h), poll):
                         raise Exception('CalcNF2FF:: Unable to analyse files!')
-
-            nfc.Write2HDF5(fn)
+                nfc.Write2HDF5(fn)
 
         result = nf2ff_results(fn)
         if result.phi is not None:

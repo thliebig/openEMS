@@ -538,10 +538,16 @@ bool SAR_Calculation::WriteToHDF5(HDF5_File_Writer &out_file, bool legacyHDF5)
 
 bool SAR_Calculation::CalcFromHDF5(std::string h5_fn, std::string out_name, bool legacyHDF5, unsigned int numThreads)
 {
+	m_progressStage = 0;
+	m_progressCounter = 0;
+	m_progressTotal = 0;
 	if (!ReadFromHDF5(h5_fn))
 		return false;
 	if (!CalcSAR(numThreads))
 		return false;
+	m_progressStage = 3;
+	m_progressCounter = 0;
+	m_progressTotal = 0;
 	return WriteToHDF5(out_name, legacyHDF5);
 }
 
@@ -1395,6 +1401,8 @@ bool SAR_Calculation::CalcAveragedSAR(unsigned int numThreads)
 	auto t_start = std::chrono::high_resolution_clock::now();
 
 	m_progressCounter = 0;
+	m_progressTotal = Vx_Valid.size();
+	m_progressStage = 1;
 	m_nextStepChunk = 0;
 	std::vector<std::future<bool>> futures;
 	for (unsigned int t = 0; t < numThreads; ++t) {
@@ -1438,6 +1446,8 @@ bool SAR_Calculation::CalcAveragedSAR(unsigned int numThreads)
 	m_nextStepChunk = 0;
 	t_start = std::chrono::high_resolution_clock::now();
 	m_progressCounter = 0;
+	m_progressTotal = Vx_Valid.size() - m_Valid - m_Used - m_AirVoxel;
+	m_progressStage = 2;
 	for (unsigned int t = 0; t < numThreads; ++t) {
 		futures.push_back(std::async(std::launch::async, [this, &Vx_Valid, &Vx_Used]() {return this->CalcAvgStep2SAR(Vx_Valid, Vx_Used);}));
 	}
