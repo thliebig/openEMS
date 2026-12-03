@@ -30,6 +30,7 @@ cdef extern from "openEMS/sar_calculation.h":
         void EnableCubeStats()
         void EnableAutoRange(double dBmax)
         bool CalcFromHDF5(string h5_fn, string out_name, bool legacyHDF5, unsigned int numThreads) nogil
+        void GetProgress(int& stage, size_t& done, size_t& total) nogil
 
 
 cdef class SAR_Calculation:

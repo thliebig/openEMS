@@ -53,6 +53,11 @@ public:
 
 	//! Enable progress output
 	void EnableProgress(bool enable=true) {m_progress=enable;}
+	//! How far CalcFromHDF5() has come, to be read from another thread: the stage (0 reading,
+	//! 1 and 2 the steps of the averaging, 3 writing) and the voxels of the stage done of total
+	//! (0 of 0 where it does not count)
+	void GetProgress(int &stage, size_t &done, size_t &total) const
+	{stage=m_progressStage; done=m_progressCounter; total=m_progressTotal;}
 
 	//! Set the used averaging method
 	bool SetAveragingMethod(SARAveragingMethod method, bool silent=false);
@@ -181,6 +186,8 @@ protected:
 	//! Calculate the averaged SAR
 	unsigned int m_numThreads=0;
 	std::atomic<size_t> m_progressCounter{0};
+	std::atomic<size_t> m_progressTotal{0};
+	std::atomic<int> m_progressStage{0};
 	std::mutex m_resultMutex;
 	std::mutex m_planeLocks[128];
 	std::atomic<size_t> m_nextStepChunk{0};
