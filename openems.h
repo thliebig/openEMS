@@ -188,6 +188,10 @@ protected:
 	unsigned int m_SetupNrTS;
 	//! Write a status record, with --stdio-control only
 	void WriteRecord(const ControlRecord& rec) const;
+	//! The max. number of timesteps and the end criteria (in dB, null for none) of a status record
+	void AddRunLimits(ControlRecord& rec) const;
+	//! A "probe" record for each time domain probe file, once the files are opened for the run
+	void WriteProbeRecords() const;
 	//! Apply the commands read from stdin (--stdio-control) at timestep  currTS; true if one asked for a status record
 	bool ApplyControlCommands(unsigned int currTS);
 	//! The steps of SetupFDTD(), which adds the status records around them

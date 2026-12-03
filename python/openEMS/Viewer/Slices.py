@@ -409,10 +409,6 @@ class FieldSlices(DumpItem):
         # arrows show the instantaneous vector: they turn with the phase
         return not self.amplitude or self.glyphs
 
-    def _Signed(self):
-        return self.quantity not in ('magnitude', 'value') and not (self.amplitude and self.domain == 'frequency') \
-            and self.scale == 'linear'
-
     # ------------------------------------------------------------------
     # frames
     def _FrameKey(self):
@@ -733,7 +729,8 @@ class FieldSlices(DumpItem):
     def _PartIndex(self, part):
         n = int(part.split()[-1]) - 1 if part.startswith('plane ') and part.split()[-1].isdigit() else -1
         if not 0 <= n < len(self.GetPlanes()):
-            raise KeyError('no part "{}"'.format(part))
+            raise KeyError('no part "{}"; the parts: {}'.format(
+                part, ', '.join(pid for pid, _ in self.GetParts()) or 'none (one plane)'))
         return n
 
     def SetPartVisible(self, part, val):

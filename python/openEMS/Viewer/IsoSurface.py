@@ -106,11 +106,6 @@ class FieldIsoSurface(DumpItem):
             return [-6.0]
         return [-0.5, 0.5] if self._Signed() else [0.5]
 
-    def _Signed(self):
-        """ A component's instantaneous value in linear scale: surfaces of either sign. """
-        return (self.quantity not in ('magnitude', 'value') and self.scale == 'linear'
-                and not (self.domain == 'frequency' and self.amplitude))
-
     # ------------------------------------------------------------------
     def _BuildGrid(self):
         src = self.source

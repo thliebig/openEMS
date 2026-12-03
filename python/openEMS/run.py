@@ -59,7 +59,7 @@ EXIT_KILLED = 3
 MAX_TIMESTEPS = 2**31 - 1
 
 #: The values of ``Run(control=...)`` and ``OPENEMS_RUN_CONTROL``
-CONTROL_MODES = ('window', 'process', 'none')
+CONTROL_MODES = ('viewer', 'window', 'process', 'none')
 #: The environment variable for the default of ``Run(control=...)``
 CONTROL_ENV = 'OPENEMS_RUN_CONTROL'
 
@@ -70,10 +70,10 @@ _SETUP_PHASES = (None, 'start', 'read', 'setup')
 def ControlMode(control):
     """ ControlMode(control)
 
-    The run control asked for: ``'window'``, ``'process'`` or None (in this
-    process, as without run control). None and an empty string take the
-    environment variable ``OPENEMS_RUN_CONTROL``; ``False`` and ``'none'`` run
-    in this process whatever it says.
+    The run control asked for: ``'viewer'``, ``'window'``, ``'process'`` or
+    None (in this process, as without run control). None and an empty string
+    take the environment variable ``OPENEMS_RUN_CONTROL``; ``False`` and
+    ``'none'`` run in this process whatever it says.
     """
     if control is False:
         return None
@@ -88,6 +88,32 @@ def ControlMode(control):
             where, control, ', '.join(repr(m) for m in CONTROL_MODES)))
     control = control.lower()
     return None if control == 'none' else control
+
+
+def ShownMode(mode, viewer=None):
+    """ ShownMode(mode, viewer=None)
+
+    Where a run with the run control `mode` (see :func:`ControlMode`) can
+    show, with the :class:`CSXCAD.Viewer.Viewer` `viewer`: ``'viewer'``
+    without a viewer or its GUI runs as ``'window'``; ``'window'`` without
+    PySide6 and a display, or with ``CSXCAD_VIEWER_OUTPUT`` set (images
+    instead of windows, as the viewer does), as ``'process'``. Warns when a
+    run asked for a window shows in the console or another window.
+    """
+    import warnings
+    output_mode = bool(os.environ.get('CSXCAD_VIEWER_OUTPUT'))
+    if mode == 'viewer':
+        problem = 'no viewer given' if viewer is None else ViewerGUIProblem(viewer)
+        if problem:
+            if viewer is not None and not output_mode:
+                warnings.warn('Run: the run shows in a window of its own, not in the viewer: ' + problem)
+            mode = 'window'
+    if mode == 'window' and output_mode:
+        mode = 'process'
+    elif mode == 'window' and not HaveDisplay():
+        warnings.warn("Run: no window without PySide6 and a display, running with control='process'")
+        mode = 'process'
+    return mode
 
 
 def OptionsToArgs(options):
@@ -133,19 +159,30 @@ def ArgsToOptions(args):
 def SetupXML(path):
     """ SetupXML(path)
 
-    The XML file to run: `path` itself, or the ``openEMS_setup.xml`` that
-    ``Run()`` writes into a simulation path.
+    The XML file of a simulation: `path` itself, or the
+    ``openEMS_setup.xml`` that ``Run()`` writes into a simulation path.
     """
     from openEMS import setup_file
     if os.path.isdir(path):
         xml = os.path.join(path, setup_file.RUN_SETUP)
         if not os.path.isfile(xml):
-            raise FileNotFoundError('{}: no {} in it; give the XML file written by Write2XML '
-                                    'or WriteOpenEMS'.format(path, setup_file.RUN_SETUP))
+            raise FileNotFoundError('{}: no {} in it (Run() writes it); give the XML file written by '
+                                    'Write2XML or WriteOpenEMS'.format(path, setup_file.RUN_SETUP))
         return os.path.abspath(xml)
     if not os.path.isfile(path):
-        raise FileNotFoundError('{}: no such file'.format(path))
+        raise FileNotFoundError('{}: no such file or directory'.format(path))
     return os.path.abspath(path)
+
+
+def CleanupForRun(sim_path, xml):
+    """ CleanupForRun(sim_path, xml)
+
+    Remove the known openEMS output files from `sim_path` before running
+    `xml` there (``--cleanup``), but not the setup to run nor the results
+    stored with it, see :func:`openEMS.utilities.CleanupSimPath`.
+    """
+    from openEMS import setup_file, utilities
+    utilities.CleanupSimPath(sim_path, keep=setup_file.SetupFiles(xml))
 
 
 def FormatSeconds(sec):
@@ -177,6 +214,7 @@ class RunState:
         self.errors = []           # error records, also of commands
         self.acks = []             # ack records
         self.fd_dumps = []         # timesteps of the FD dumps written on request
+        self.probes = []           # probe records: the time domain probe files of the run
         self.decay = []            # (ts, decay_dB) of every energy estimate
         self.steady_state = []     # (ts, dB) with the steady state detection
         self.max_timesteps = None
@@ -224,8 +262,11 @@ class RunState:
             self.progress = rec
             self.max_timesteps = rec.get('max_timesteps', self.max_timesteps)
             self.end_criteria_dB = rec.get('end_criteria_dB', self.end_criteria_dB)
-            if rec.get('decay_dB') is not None:
-                self.decay.append((rec['ts'], rec['decay_dB']))
+            if rec.get('decay'):   # every energy estimate since the last record
+                for ts, dB in rec['decay']:
+                    self._AddDecay(ts, dB)
+            elif rec.get('decay_dB') is not None:   # an openEMS without them: the last one
+                self._AddDecay(rec['ts'], rec['decay_dB'])
             if rec.get('steady_state_dB') is not None:
                 self.steady_state.append((rec['ts'], rec['steady_state_dB']))
         elif kind == 'end':
@@ -233,7 +274,7 @@ class RunState:
             if rec.get('reason') == 'setup_only':
                 self.setup_only = True
             if rec.get('decay_dB') is not None and rec.get('ts') is not None:
-                self.decay.append((rec['ts'], rec['decay_dB']))
+                self._AddDecay(rec['ts'], rec['decay_dB'])
             self.max_timesteps = rec.get('max_timesteps', self.max_timesteps)
             self.end_criteria_dB = rec.get('end_criteria_dB', self.end_criteria_dB)
         elif kind == 'error':
@@ -246,6 +287,12 @@ class RunState:
                 self.max_timesteps = rec.get('value')
         elif kind == 'fd_dump':
             self.fd_dumps.append(rec.get('ts'))
+        elif kind == 'probe':
+            self.probes.append(rec)
+
+    def _AddDecay(self, ts, dB):
+        if not self.decay or ts > self.decay[-1][0]:
+            self.decay.append((int(ts), dB))
 
     # -- results
     def Finished(self):
@@ -382,10 +429,75 @@ class RunState:
                       steady_state_dB=self.steady_state[-1][1] if self.steady_state else None,
                       remaining_s=self.Remaining(), estimate=self.DecayEstimate(),
                       setup=self.setup, end=self.end, errors=list(self.errors),
-                      fd_dumps=list(self.fd_dumps), exit_code=self.exit_code, killed=self.killed)
+                      fd_dumps=list(self.fd_dumps), exit_code=self.exit_code, killed=self.killed,
+                      probes=[p.get('name') for p in self.probes])
         if status['outcome'] == 'error':
             status['error'] = self.ErrorMessage()
         return status
+
+
+class ProbeFile:
+    """ ProbeFile(rec, sim_path)
+
+    A time domain probe file of a run, read while openEMS writes it: `rec`
+    is its ``probe`` record, sent once the file is opened for the run.
+    :meth:`Read` takes the samples added since the last call into ``t`` (in
+    s) and ``values`` (a column per entry of ``columns``), numpy arrays.
+
+    Examples
+    --------
+
+    >>> probes = [ProbeFile(rec, rc.sim_path) for rec in rc.state.probes]
+    >>> probes[0].Read()
+    True
+    >>> probes[0].name, probes[0].quantity, probes[0].t[-1], probes[0].values[-1, 0]
+    ('port_ut_1', 'voltage', 1.2e-09, 0.43)
+    """
+    def __init__(self, rec, sim_path):
+        self.name = rec.get('name')
+        #: voltage, current, E-field, H-field or other
+        self.quantity = rec.get('quantity') or 'other'
+        self.columns = list(rec.get('columns') or ['value'])
+        self.path = os.path.join(sim_path, rec.get('file') or self.name)
+        self._Reset()
+
+    def _Reset(self):
+        self._offset = 0
+        self._rest = b''
+        self.t = np.zeros(0)
+        self.values = np.zeros((0, len(self.columns)))
+
+    def Read(self):
+        """ Read the lines added to the file; True if there were new samples. """
+        try:
+            with open(self.path, 'rb') as f:
+                if os.fstat(f.fileno()).st_size < self._offset:
+                    self._Reset()   # written anew
+                f.seek(self._offset)
+                data = f.read()
+        except OSError:
+            return False
+        self._offset += len(data)
+        data = self._rest + data
+        end = data.rfind(b'\n') + 1   # a line still being written waits for the next call
+        self._rest = data[end:]
+        width = 1 + len(self.columns)
+        rows = []
+        for line in data[:end].decode('ascii', 'replace').splitlines():
+            if not line.strip() or line.startswith('%'):
+                continue
+            try:
+                row = [float(v) for v in line.split()]
+            except ValueError:
+                continue
+            if len(row) == width:
+                rows.append(row)
+        if not rows:
+            return False
+        rows = np.array(rows)
+        self.t = np.concatenate([self.t, rows[:, 0]])
+        self.values = np.concatenate([self.values, rows[:, 1:]])
+        return True
 
 
 def ChildCommand(xml, sim_path, args=(), openems=None, setup_only=False):
@@ -449,6 +561,7 @@ class RunControl:
         self._readers = []
         self._send_lock = threading.Lock()
         self._fd_pending = False
+        self._probe_files = []
 
     def Command(self):
         """ The command line of the child process. """
@@ -637,6 +750,13 @@ class RunControl:
                 except OSError:
                     pass
 
+    def Probes(self):
+        """ The :class:`ProbeFile` of each time domain probe announced so far,
+        the same objects on every call. """
+        for rec in self.state.probes[len(self._probe_files):]:
+            self._probe_files.append(ProbeFile(rec, self.sim_path))
+        return list(self._probe_files)
+
     def GetStatus(self):
         """ The state as plain data, see :meth:`RunState.Status`. """
         status = self.state.Status()
@@ -659,10 +779,10 @@ openEMS options go after the XML file, e.g.
   openems-run sim/model.xml --engine=gpu --numThreads=8 -v
 
 In the console (and with --json) the lines of stdin go to openEMS as commands:
-  stop, dump-fd, end-criteria <dB>|none, max-timesteps <n>, status
+  {}
 
 exit status: 0 results written (also after Stop), 1 openEMS failed,
-2 wrong arguments, 3 killed"""
+2 wrong arguments, 3 killed""".format(', '.join(COMMANDS))
 
 
 class _Parser(argparse.ArgumentParser):
@@ -709,6 +829,25 @@ def HaveDisplay():
     except ImportError:
         return False
     return True
+
+
+def ViewerGUIProblem(viewer=None):
+    """ Why the window of the :class:`CSXCAD.Viewer.Viewer` `viewer` cannot
+    show a run (no PySide6 or display, in Jupyter), or '' if it can: always
+    when its window is open. """
+    try:
+        from CSXCAD.Viewer import GUI
+        from CSXCAD.Viewer.Core import InJupyter
+        if viewer is not None and GUI.OpenWindow(viewer) is not None:
+            return ''
+        ok, reason = GUI.CanUseGUI()
+    except (ImportError, AttributeError) as err:   # AttributeError: a CSXCAD without OpenWindow
+        return str(err)
+    if not ok:
+        return reason or 'no GUI'
+    if InJupyter():
+        return 'the viewer shows images in Jupyter'
+    return ''
 
 
 def ExitStatus(state):
@@ -794,9 +933,7 @@ def Main(argv=None):
     sim_path = os.path.abspath(a.sim_path) if a.sim_path else os.path.dirname(xml)
     if a.cleanup:
         # not the setup to run, nor the results stored with it
-        from openEMS import setup_file, utilities
-        utilities.CleanupSimPath(sim_path, keep=[xml, setup_file.SetupFileName(xml),
-                                                 os.path.splitext(xml)[0] + '.npz'])
+        CleanupForRun(sim_path, xml)
     rc = RunControl(xml, sim_path, options, openems=a.openems, setup_only=a.setup_only)
     if not a.no_gui and not a.json and HaveDisplay():
         from openEMS.Viewer.RunPanel import RunWindowed

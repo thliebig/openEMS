@@ -116,6 +116,20 @@ def SetupFileName(xml_file):
     return str(xml_file) + '.json'
 
 
+def ArrayFileName(setup_file):
+    """ The array data stored with the results in the setup file
+    `setup_file` (see :meth:`openEMS.results.Results.Write`): the same name
+    ending in `.npz`. """
+    return os.path.splitext(str(setup_file))[0] + '.npz'
+
+
+def SetupFiles(xml_file):
+    """ The files of the setup `xml_file`: the XML, its setup file and the
+    array data of the results stored in it. """
+    sidecar = SetupFileName(xml_file)
+    return [str(xml_file), sidecar, ArrayFileName(sidecar)]
+
+
 class Setup:
     """ Ports and NF2FF boxes of a simulation, to write them to a setup file
     and recreate them from it. """
@@ -164,7 +178,8 @@ class Setup:
         for _, _, port in self.ports:
             if port.number == port_nr and port.prefix == prefix:
                 return port
-        raise KeyError('no port {} with prefix "{}"'.format(port_nr, prefix))
+        raise KeyError('no port {} with prefix "{}"; the ports: {}'.format(
+            port_nr, prefix, ', '.join('{} "{}"'.format(p.number, p.prefix) for p in self.GetPorts()) or 'none'))
 
     def GetNF2FFBoxes(self):
         return [box for _, box in self.nf2ff]

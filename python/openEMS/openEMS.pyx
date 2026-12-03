@@ -17,14 +17,21 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 
-import os, sys, glob, warnings
+import os, time, warnings
 import numpy as np
-import h5py
 cimport openEMS
 from openEMS import ports, nf2ff, automesh, setup_file, utilities, run
 from pathlib import Path
 
 from CSXCAD.Utilities import GetMultiDirs
+
+def _ShowDebugFiles(viewer, sim_path, since):
+    """ The metal edges of ``debug_PEC`` this run wrote, in `viewer` (if any). """
+    if viewer is None:
+        return
+    from openEMS.Viewer.CLI import ShowDebugFiles
+    ShowDebugFiles(viewer, sim_path, since=since, render=False)
+
 
 cdef class openEMS:
     """ openEMS
@@ -651,8 +658,8 @@ cdef class openEMS:
     def _cleanup_sim_path(self, sim_path, verbose=False):
         utilities.CleanupSimPath(sim_path, verbose=verbose)
 
-    def Run(self, sim_path, cleanup=False, setup_only=False, control=None, **kw):
-        """ Run(sim_path, cleanup=False, setup_only=False, control=None, verbose=None)
+    def Run(self, sim_path, cleanup=False, setup_only=False, control=None, viewer=None, **kw):
+        """ Run(sim_path, cleanup=False, setup_only=False, control=None, viewer=None, verbose=None)
 
         Run the openEMS FDTD simulation.
 
@@ -660,7 +667,8 @@ cdef class openEMS:
         :param cleanup: bool -- delete known openEMS output files from sim_path before running (only whitelisted file patterns are removed)
         :param setup_only: bool -- only perform FDTD setup, do not run simulation
         :param control: str -- run in a child process that can be watched and
-            controlled (see :mod:`openEMS.run`): ``'window'`` shows the console
+            controlled (see :mod:`openEMS.run`): ``'viewer'`` shows it in a dock
+            of the window of `viewer` (below), ``'window'`` shows the console
             output, the progress and the energy decay in a window with Stop,
             Kill and new end criteria or max. timesteps, and closes it when the
             run ends; ``'process'`` passes the output through to the console,
@@ -671,6 +679,21 @@ cdef class openEMS:
             in this process. A killed run raises :class:`RuntimeError`. Without
             a display, or with ``CSXCAD_VIEWER_OUTPUT`` set, ``'window'`` runs
             as ``'process'``.
+        :param viewer: :class:`CSXCAD.Viewer.Viewer` -- with ``control='viewer'``
+            the run is shown in a dock of this viewer's window (opened if it
+            is not open), next to the structure; the window stays open when
+            the run ends, the script adds its results to the viewer and shows
+            them there with ``viewer.Show()`` (or ``Results.Show(viewer=)``).
+            With a viewer the default control is ``'viewer'`` (unless
+            ``OPENEMS_RUN_CONTROL`` says otherwise); ``'viewer'`` without a
+            viewer, or without its GUI (PySide6 and a display), runs as
+            ``'window'``. The metal edges of ``debug_PEC`` (``PEC_dump.vtp``)
+            are added to the viewer as the item ``results/debug/PEC_dump.vtp``
+            to hide or remove (in the dock as soon as they are written; they
+            need a view of their own, see ``Horn_Antenna.py``). A run in the
+            dock that is killed or fails keeps the window open until it is
+            closed; then ``Run()`` raises (or returns the setup error code) as
+            without a viewer.
 
         Once the setup succeeded, the structure, ports and NF2FF boxes are
         written to `sim_path` (``openEMS_setup.xml`` and ``.json``, see
@@ -709,6 +732,8 @@ cdef class openEMS:
         """
         # an unknown value fails before anything is removed
         mode = run.ControlMode(control)
+        if viewer is not None and control is None and not os.environ.get(run.CONTROL_ENV):
+            mode = 'viewer'
         # a relative sim_path would be resolved against itself after the chdir below
         sim_path = os.path.abspath(sim_path)
         if cleanup and os.path.exists(sim_path):
@@ -717,8 +742,12 @@ cdef class openEMS:
             os.mkdir(sim_path)
         os.chdir(sim_path)
         if mode is not None:
-            return self._RunChild(sim_path, setup_only, mode, kw)
-        return self._RunHere(sim_path, setup_only, kw)
+            return self._RunChild(sim_path, setup_only, mode, kw, viewer)
+        started = time.time()
+        try:
+            return self._RunHere(sim_path, setup_only, kw)
+        finally:
+            _ShowDebugFiles(viewer, sim_path, started)
 
     def _RunHere(self, sim_path, setup_only, kw, write_setup=True):
         """ Set up and run in this process, in `sim_path`, the working
@@ -750,7 +779,7 @@ cdef class openEMS:
         with nogil:
             self.thisptr.RunFDTD()
 
-    def _RunChild(self, sim_path, setup_only, mode, kw):
+    def _RunChild(self, sim_path, setup_only, mode, kw, viewer=None):
         """ Run in a child process with run control, see :meth:`Run`. """
         xml = os.path.join(sim_path, setup_file.RUN_SETUP)
         if not self.Write2XML(xml):
@@ -758,18 +787,19 @@ cdef class openEMS:
         rc = run.RunControl(xml, sim_path, run.OptionsToArgs(kw), setup_only=setup_only)
         self._run_control = rc
         try:
-            if mode == 'window' and os.environ.get('CSXCAD_VIEWER_OUTPUT'):
-                mode = 'process'   # images instead of windows, as the viewer does
-            if mode == 'window' and not run.HaveDisplay():
-                warnings.warn("Run: no window without PySide6 and a display, running with control='process'")
-                mode = 'process'
-            if mode == 'window':
+            mode = run.ShownMode(mode, viewer)
+            if mode == 'viewer':
+                from openEMS.Viewer.RunPanel import RunInViewer
+                RunInViewer(rc, viewer, name='Run')   # shows the debug files when written
+            elif mode == 'window':
                 from openEMS.Viewer.RunPanel import RunWindowed
                 RunWindowed(rc, close=True, name='Run')
             else:
                 run.RunConsole(rc, name='Run')
         finally:
             self._run_control = None
+        if mode != 'viewer':
+            _ShowDebugFiles(viewer, sim_path, rc.state.started)
         state = rc.state
         outcome = state.Outcome()
         if outcome == 'killed':

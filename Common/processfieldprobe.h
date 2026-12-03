@@ -32,6 +32,8 @@ public:
 
 	//! Set the field type (0 electric field, 1 magnetic field)
 	void SetFieldType(int type);
+	//! 0: electric, 1: magnetic field
+	int GetFieldType() const {return m_ModeFieldType;}
 
 	virtual int GetNumberOfIntegrals() const {return 3;}
 	virtual double* CalcMultipleIntegrals();

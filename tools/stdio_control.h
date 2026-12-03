@@ -20,6 +20,7 @@
 
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 //! One status record of the --stdio-control protocol: a JSON object, built field by field
@@ -37,6 +38,8 @@ public:
 	ControlRecord& Add(const char* key, const char* val);
 	ControlRecord& Add(const char* key, const std::string& val);
 	ControlRecord& Add(const char* key, const std::vector<unsigned int>& val);
+	ControlRecord& Add(const char* key, const std::vector<std::string>& val);
+	ControlRecord& Add(const char* key, const std::vector<std::pair<double, double>>& val);   //!< [[a, b], ...]
 	ControlRecord& AddNull(const char* key);
 
 	//! The JSON object
@@ -45,6 +48,7 @@ public:
 protected:
 	std::ostringstream m_json;
 	void Key(const char* key);
+	void String(const std::string& val);
 };
 
 /*!
@@ -52,7 +56,7 @@ protected:
 
   Status records go to stdout, each a line "@openEMS {...}" between the normal output, a JSON
   object with "rec" giving its kind: hello, phase (read, setup, run, postprocess, done), setup,
-  progress, fd_dump, ack, error and end. Commands come from stdin, one per line: stop, dump-fd,
+  probe, progress, fd_dump, ack, error and end. Commands come from stdin, one per line: stop, dump-fd,
   end-criteria <dB>|none, max-timesteps <n>, status. The end of stdin is a stop. openEMS::RunFDTD()
   applies the commands and writes the records; python/openEMS/run.py reads them.
   */
@@ -62,6 +66,8 @@ namespace StdioControl
 	const int PROTOCOL = 1;
 	//! The marker that starts every record line
 	const char MARKER[] = "@openEMS ";
+	//! The commands, for help texts and error messages
+	const char COMMANDS[] = "stop, dump-fd, end-criteria <dB>|none, max-timesteps <n>, status";
 
 	//! Switch it on (only once): the "hello" record, and a thread reading the commands from stdin
 	void Enable();

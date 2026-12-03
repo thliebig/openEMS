@@ -1177,7 +1177,8 @@ class Results:
     def _NF2FF(self, name, freq, theta, phi, center=None, radius=1):
         boxes = [b for b in self.FDTD.GetNF2FFBoxes() if b.name == name]
         if not boxes:
-            raise ValueError('no NF2FF box "{}"'.format(name))
+            raise ValueError('no NF2FF box "{}"; the boxes: {}'.format(
+                name, ', '.join(b.name for b in self.FDTD.GetNF2FFBoxes()) or 'none'))
         center = [0, 0, 0] if center is None else list(center)
         key = json.dumps([list(np.atleast_1d(freq).astype(float)), list(np.asarray(theta, float)),
                           list(np.asarray(phi, float)), center, radius])
@@ -1218,18 +1219,31 @@ class Results:
         for fig in self.figures:
             if fig.name == name:
                 return fig
-        raise KeyError('no figure "{}"'.format(name))
+        raise KeyError('no figure "{}"; the figures: {}'.format(name, ', '.join(f.name for f in self.figures) or 'none'))
 
-    def Show(self, block=True):
-        """ Show(block=True)
+    def Show(self, block=True, viewer=None):
+        """ Show(block=True, viewer=None)
 
-        Draw all figures with matplotlib and show them. To show them next to
-        the structure instead, see :meth:`AddToViewer`. """
-        import matplotlib.pyplot as plt
-        self._Store()
-        figs = [fig.Draw() for fig in self.figures]
-        plt.show(block=block)
-        return figs
+        Show all figures as tabs next to the structure in the window of a
+        :class:`CSXCAD.Viewer.Viewer` (:meth:`AddToViewer`): of `viewer`,
+        e.g. the one a run was shown in (see ``Run(viewer=)``), else of a new
+        one on the structure of the simulation. With
+        ``CSXCAD_VIEWER_OUTPUT=<dir>`` they are written as images instead, see
+        :meth:`CSXCAD.Viewer.Viewer.Show`. Returns the final view state.
+
+        The viewer needs ``vtk`` (``pip install vtk PySide6``); plain
+        matplotlib figures are ``[fig.Draw() for fig in res.figures]``.
+        """
+        if viewer is None:
+            try:
+                from CSXCAD.Viewer import Viewer
+                viewer = Viewer(self.FDTD.GetCSX())
+            except ImportError as err:
+                raise ImportError('Results.Show() shows the figures in the viewer, which needs vtk '
+                                  '(pip install vtk PySide6): {}; plain matplotlib figures are '
+                                  '[fig.Draw() for fig in res.figures]'.format(err)) from err
+        self.AddToViewer(viewer)
+        return viewer.Show(block=block)
 
     def _Store(self):
         """ Write the description next to the setup Run() wrote, if it did. """
@@ -1308,7 +1322,7 @@ class Results:
                 data = json.load(fh)
         data['results'] = self.ToDict()
         text = json.dumps(data, indent=1, allow_nan=False)
-        npz = os.path.splitext(file)[0] + '.npz'
+        npz = setup_file.ArrayFileName(file)
         if self._arrays:
             arrays = {}
             for n, a in enumerate(self._arrays):
@@ -1334,7 +1348,7 @@ class Results:
         self.SetFrequency(f)
         self._port_opts = {int(k): setup_file._from_json(v) for k, v in data.get('ports', {}).items()}
         self._arrays = []
-        npz = os.path.splitext(file)[0] + '.npz'
+        npz = setup_file.ArrayFileName(file)
         if os.path.exists(npz):
             with np.load(npz) as z:
                 n = 0

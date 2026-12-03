@@ -147,6 +147,8 @@ class Test_SetupFile(unittest.TestCase):
         fdtd = self._read()
         self.assertEqual([(p.number, p.prefix) for p in fdtd.GetPorts()],
                          [(p.number, p.prefix) for p in orig])
+        with self.assertRaisesRegex(KeyError, 'no port 9 with prefix ""; the ports: '):
+            fdtd.GetPort(9)
 
     def test_add_twice(self):
         fdtd, csx = _make_fdtd()
