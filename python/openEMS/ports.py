@@ -192,7 +192,7 @@ class Port(object):
 
         The results are attributes of the port: `uf_inc`, `uf_ref`, `uf_tot`
         and the matching `if_*` currents in the frequency domain, `ut_*` and
-        `it_*` in the time domain (incident and reflected only for a scalar
+        `it_*` in the time domain (incident and reflected only for a real scalar
         reference impedance), and the powers `P_inc`, `P_ref` and `P_acc`.
         S-parameters follow from the ratios, e.g.
         ``s11 = port[0].uf_ref / port[0].uf_inc``.
@@ -232,7 +232,8 @@ class Port(object):
         self.uf_ref = self.uf_tot - self.uf_inc
         self.if_ref = self.if_inc - self.if_tot
 
-        if type(self.Z_ref) in [int, float]:
+        if (type(self.Z_ref) in [int, float]
+                or isinstance(self.Z_ref, (np.integer, np.floating))):
             self.ut_inc = 0.5 * ( self.ut_tot + self.it_tot * self.Z_ref )
             self.it_inc = 0.5 * ( self.it_tot + self.ut_tot / self.Z_ref )
             self.ut_ref = self.ut_tot - self.ut_inc
