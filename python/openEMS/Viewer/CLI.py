@@ -84,16 +84,9 @@ def Load(sim_path):
     """
     from openEMS.openEMS import openEMS
     from openEMS import setup_file
-    if os.path.isdir(sim_path):
-        xml = os.path.join(sim_path, setup_file.RUN_SETUP)
-        if not os.path.isfile(xml):
-            raise FileNotFoundError('{}: no {}; Run() writes it (since this version), or give an XML file '
-                                    'written by Write2XML'.format(sim_path, setup_file.RUN_SETUP))
-    else:
-        xml = sim_path
-        if not os.path.isfile(xml):
-            raise FileNotFoundError('{}: no such file or directory'.format(sim_path))
-    sim_dir = os.path.dirname(os.path.abspath(xml))
+    from openEMS.run import SetupXML
+    xml = SetupXML(sim_path)
+    sim_dir = os.path.dirname(xml)
     FDTD = openEMS()
     FDTD.ReadFromXML(xml)
     sidecar = setup_file.SetupFileName(xml)
@@ -108,15 +101,20 @@ def Load(sim_path):
     return FDTD, results, sim_dir
 
 
-def FieldDumps(CSX, sim_dir):
-    """ The HDF5 files of the field (and SAR) dumps of `CSX` in `sim_dir`. """
+def FieldDumps(CSX, sim_dir, fd_only=False):
+    """ FieldDumps(CSX, sim_dir, fd_only=False)
+
+    The HDF5 files of the field (and SAR) dumps of `CSX` in `sim_dir`;
+    `fd_only`: the frequency domain dumps only. """
     from CSXCAD.CSProperties import PropertyType
     out = []
     for prop in CSX.GetAllProperties():
-        if prop.GetType() & PropertyType.DUMPBOX:
+        if prop.GetType() & PropertyType.DUMPBOX and (not fd_only or prop.GetDumpType() >= 10):
             fn = os.path.join(sim_dir, prop.GetName() + '.h5')
             if os.path.isfile(fn) and fn not in out:
                 out.append(fn)
+    if fd_only:
+        return out
     # e.g. SAR_Calculation results next to them
     for fn in sorted(glob.glob(os.path.join(sim_dir, 'SAR*.h5'))):
         if fn not in out:
@@ -130,14 +128,43 @@ def DebugFiles(sim_dir):
     return sorted(glob.glob(os.path.join(sim_dir, 'PEC_dump*.vtp')))
 
 
+def ShowDebugFiles(v, sim_dir, since=None, visible=True, render=True):
+    """ ShowDebugFiles(v, sim_dir, since=None, visible=True, render=True)
+
+    Add the metal edges openEMS wrote into `sim_dir` with ``--debug-PEC``
+    (written after `since`, a :func:`time.time`, if given) to the viewer `v`
+    as items below ``results/debug``; one there already (e.g. of an earlier
+    run) is replaced. `visible` None: shown as the one replaced was, else
+    hidden. Returns the items.
+    """
+    items = []
+    for fn in DebugFiles(sim_dir):
+        if since is not None and os.path.getmtime(fn) < since - 1:
+            continue   # of an earlier run
+        path = 'results/debug/' + os.path.basename(fn)
+        shown = visible
+        if path in v.GetItems():
+            if visible is None:
+                shown = v.GetVisible(path)
+            v.RemoveItem(path, render=False)
+        try:
+            items.append(v.AddFile(fn, group='results/debug', visible=bool(shown), render=False))
+        except Exception as err:
+            warnings.warn('{}: not shown: {}'.format(os.path.basename(fn), err))
+    if items and render:
+        v.Render()
+    return items
+
+
 def AddResults(v, FDTD, results, sim_dir, args, visible=None):
     """ AddResults(v, FDTD, results, sim_dir, args, visible=None)
 
     Add the results of the simulation in `sim_dir` to the viewer `v`: the
     field dumps as hidden :class:`FieldSlices` (unless ``args.no_fields``;
     `visible` maps a tree path to its visibility), the metal edges of
-    ``--debug-PEC`` and the figures of `results`. Returns the messages of
-    view settings that do not fit.
+    ``--debug-PEC`` (hidden, or as shown already, see :func:`ShowDebugFiles`)
+    and the figures of `results`. Returns the messages of view settings that
+    do not fit.
     """
     from CSXCAD.Viewer.CLI import ViewFromArgs, ItemSettings, UnknownPaths
     visible = visible or {}
@@ -152,48 +179,32 @@ def AddResults(v, FDTD, results, sim_dir, args, visible=None):
                     continue
                 if visible.get(item.GetPath()):
                     v.SetVisible(item.GetPath(), True, render=False)
-        for fn in DebugFiles(sim_dir):
-            try:
-                v.AddFile(fn, group='results/debug', visible=False, render=False)
-            except Exception as err:
-                warnings.warn('{}: not shown: {}'.format(os.path.basename(fn), err))
+        ShowDebugFiles(v, sim_dir, visible=None, render=False)
     if results is not None:
         results.AddToViewer(v, store=False, skip_failed=True)
     return wrong.errors + UnknownPaths(v, ViewFromArgs(args))
 
 
-def FDDumps(CSX, sim_dir):
-    """ The HDF5 files of the frequency domain field dumps of `CSX` in `sim_dir`. """
-    from CSXCAD.CSProperties import PropertyType
-    out = []
-    for prop in CSX.GetAllProperties():
-        if prop.GetType() & PropertyType.DUMPBOX and prop.GetDumpType() >= 10:
-            fn = os.path.join(sim_dir, prop.GetName() + '.h5')
-            if os.path.isfile(fn) and fn not in out:
-                out.append(fn)
-    return out
+def RunAndShow(v, FDTD, results, sim_dir, args):
+    """ RunAndShow(v, FDTD, results, sim_dir, args)
 
-
-def RunViewer(v, FDTD, results, sim_dir, args):
-    """ RunViewer(v, FDTD, results, sim_dir, args)
-
-    What ``openems-view --run`` needs: ``(rc, window_class, done)``, the
-    :class:`openEMS.run.RunControl`, the viewer window class with the run in
-    its dock "Simulation", which adds the results to `v` when the run has
-    ended, and `done()` for after the window closed, which returns the exit
-    status of ``openems-run``. After "Dump FD now" the frequency domain dumps
-    show up from copies: openEMS writes them again at the end, which an open
-    file could keep it from.
+    ``openems-view --run``: run the simulation in the dock "Simulation" of
+    the window of the viewer `v` (see
+    :func:`openEMS.Viewer.RunPanel.RunInViewer`, as ``Run(viewer=)`` does),
+    then add its results to `v` and show them there until the window is
+    closed. Returns the exit status of ``openems-run``. After "Dump FD now"
+    the frequency domain dumps show up from copies: openEMS writes them again
+    at the end, which an open file could keep it from.
     """
     import shutil
     import tempfile
-    from openEMS import run, setup_file, utilities
+    from openEMS import run
     from openEMS.Viewer import FieldSlices
-    from openEMS.Viewer.RunPanel import ViewerWindowClass
+    from openEMS.Viewer.RunPanel import RunInViewer
+    from CSXCAD.Viewer import GUI
     xml = run.SetupXML(args.sim_path)
     if args.cleanup:
-        utilities.CleanupSimPath(sim_dir, keep=[xml, setup_file.SetupFileName(xml),
-                                                os.path.splitext(xml)[0] + '.npz'])
+        run.CleanupForRun(sim_dir, xml)
     rc = run.RunControl(xml, sim_dir, args.run)
     snapshots = {}   # tree path -> item from a copy
     snapshot_dir = []
@@ -207,7 +218,7 @@ def RunViewer(v, FDTD, results, sim_dir, args):
         # no file is overwritten that may still be open
         folder = os.path.join(snapshot_dir[0], str(ts))
         os.makedirs(folder, exist_ok=True)
-        for fn in FDDumps(FDTD.GetCSX(), sim_dir):
+        for fn in FieldDumps(FDTD.GetCSX(), sim_dir, fd_only=True):
             copy = os.path.join(folder, os.path.basename(fn))
             try:
                 shutil.copyfile(fn, copy)
@@ -223,31 +234,21 @@ def RunViewer(v, FDTD, results, sim_dir, args):
                 warnings.warn('{}: not shown: {}'.format(os.path.basename(fn), err))
         v.Render()
 
-    def on_finished(outcome):
-        if outcome != 'ok':
-            return
+    try:
+        status = RunInViewer(rc, v, name='openems-view', on_fd_dump=on_fd_dump)
         shown = {path: v.GetVisible(path) for path in snapshots}
         for path in list(snapshots):
             v.RemoveItem(path, render=False)
         snapshots.clear()
-        for e in AddResults(v, FDTD, results, sim_dir, args, visible=shown):
-            print('openems-view: {}'.format(e), file=sys.stderr)
-        v.Render()
-
-    def done():
+        if rc.state.Outcome() == 'ok':
+            for e in AddResults(v, FDTD, results, sim_dir, args, visible=shown):
+                print('openems-view: {}'.format(e), file=sys.stderr)
+        if GUI.OpenWindow(v) is not None:   # not closed during the run
+            v.Show(gui=True, block=True)
+    finally:
         for d in snapshot_dir:
             shutil.rmtree(d, ignore_errors=True)
-        if rc.state.Finished():
-            print('openems-view: {}'.format(rc.state.EndText()), file=sys.stderr)
-        return run.ExitStatus(rc.state)
-    return rc, ViewerWindowClass(rc, on_finished, on_fd_dump), done
-
-
-def RunAndShow(v, FDTD, results, sim_dir, args):
-    """ ``openems-view --run``: run in the viewer window, see :func:`RunViewer`. """
-    rc, window_class, done = RunViewer(v, FDTD, results, sim_dir, args)
-    v.Show(gui=True, window_class=window_class)
-    return done()
+    return status
 
 
 def Main(argv=None):
@@ -299,10 +300,7 @@ def Main(argv=None):
         return 1
     try:
         if args.figures:
-            os.makedirs(args.figures, exist_ok=True)
-            for name, vf in v.GetFigures().items():
-                fn = ''.join(c if c.isalnum() or c in '-_' else '_' for c in name)
-                vf.GetFigure().savefig(os.path.join(args.figures, fn + '.png'))
+            v.SaveFigures(args.figures)
         WriteOutputs(v, args, prog='openems-view')
     except (ValueError, KeyError) as err:
         print('openems-view: {}'.format(ErrorText(err)), file=sys.stderr)

@@ -291,7 +291,7 @@ setup(
     "pyproject.toml", "openEMS/__fallback_version__.py"
   ),
   packages=["openEMS", "openEMS.Viewer"],
-  package_data={'openEMS': ['*.pxd', 'resources/*', 'resources/*/*']},
+  package_data={'openEMS': ['*.pxd', 'resources/*', 'resources/*/*'], 'openEMS.Viewer': ['icons/*']},
   # DO NOT add any new build-time dependency in setup_requires.
   # We should use pyproject.toml exclusively. The only item
   # "cython" is meant to activate auto-Cython feature in

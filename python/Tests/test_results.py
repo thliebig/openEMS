@@ -192,6 +192,8 @@ class Test_Results(unittest.TestCase):
     def test_kind_checks(self):
         res = Results(self.fdtd, self.dir)
         fig = res.AddFigure('S')
+        with self.assertRaisesRegex(KeyError, 'no figure "T"; the figures: S'):
+            res.GetFigure('T')
         with self.assertRaises(TypeError):
             fig.AddMap(res.S(7, 7))
         with self.assertRaises(TypeError):
@@ -251,7 +253,7 @@ class Test_Results(unittest.TestCase):
     def test_draw(self):
         res = Results(self.fdtd, self.dir)
         self._figures(res)
-        figs = res.Show(block=False)
+        figs = [fig.Draw() for fig in res.figures]
         self.assertEqual(len(figs), 5)
         s = figs[0]
         left, right = s.axes[0], s.axes[1]

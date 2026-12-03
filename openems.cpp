@@ -387,11 +387,10 @@ void openEMS::collectCommandLineArguments()
 						StdioControl::Enable();
 				}
 			),
-			"status records on stdout (lines starting with '@openEMS ') and "
-			"commands from stdin (stop, dump-fd, end-criteria <dB>|none, "
-			"max-timesteps <n>, status), for a program that runs openEMS and "
-			"shows its progress, e.g. openems-run; the end of stdin stops the "
-			"simulation"
+			(std::string("status records on stdout (lines starting with '@openEMS ') and "
+			"commands from stdin (") + StdioControl::COMMANDS + "), for a program that "
+			"runs openEMS and shows its progress, e.g. openems-run; the end of stdin "
+			"stops the simulation").c_str()
 		);
 
 	// register our supported options to g_settings
@@ -1398,11 +1397,7 @@ int openEMS::SetupFDTD()
 		rec.Add("lines", lines);
 		rec.Add("timestep", FDTD_Op->GetTimestep());
 		rec.Add("nyquist", m_Exc->GetNyquistNum());
-		rec.Add("max_timesteps", NrTS);
-		if (endCrit>0)
-			rec.Add("end_criteria_dB", 10.0*log10(endCrit));
-		else
-			rec.AddNull("end_criteria_dB");
+		AddRunLimits(rec);
 		rec.Add("excitation", m_Exc->GetExciteType());
 		rec.Add("engine", Engine::GetTypeName(FDTD_Op->GetEngineType()));
 		rec.Add("threads", m_engine_numThreads ? m_engine_numThreads : AvailableThreads());
@@ -1691,6 +1686,43 @@ bool openEMS::CheckAbortCond()
 	return false;
 }
 
+void openEMS::WriteProbeRecords() const
+{
+	if (!m_StdioControl)
+		return;
+	for (size_t n=0; n<PA->GetNumberOfProcessings(); ++n)
+	{
+		ProcessIntegral* proc = dynamic_cast<ProcessIntegral*>(PA->GetProcessing(n));
+		if ((proc==NULL) || !proc->GetEnable())
+			continue;
+		const char* quantity = "other";
+		if (dynamic_cast<ProcessVoltage*>(proc))
+			quantity = "voltage";
+		else if (dynamic_cast<ProcessCurrent*>(proc))
+			quantity = "current";
+		else if (ProcessFieldProbe* fp = dynamic_cast<ProcessFieldProbe*>(proc))
+			quantity = (fp->GetFieldType()==0) ? "E-field" : "H-field";
+		else if (ProcessModeMatch* mm = dynamic_cast<ProcessModeMatch*>(proc))
+			quantity = (mm->GetFieldType()==0) ? "voltage" : "current";
+		std::vector<std::string> columns;
+		for (int i=0; i<proc->GetNumberOfIntegrals(); ++i)
+			columns.push_back(proc->GetIntegralName(i));
+		// the file is named after the probe (ProcessIntegral::InitProcess), in the working directory
+		WriteRecord(ControlRecord("probe").Add("name", proc->GetName()).Add("file", proc->GetName())
+					.Add("quantity", quantity).Add("columns", columns)
+					.Add("interval", proc->GetProcessInterval()));
+	}
+}
+
+void openEMS::AddRunLimits(ControlRecord& rec) const
+{
+	rec.Add("max_timesteps", NrTS);
+	if (endCrit>0)
+		rec.Add("end_criteria_dB", 10.0*log10(endCrit));
+	else
+		rec.AddNull("end_criteria_dB");
+}
+
 void openEMS::WriteRecord(const ControlRecord& rec) const
 {
 	if (m_StdioControl)
@@ -1699,7 +1731,7 @@ void openEMS::WriteRecord(const ControlRecord& rec) const
 
 bool openEMS::ApplyControlCommands(unsigned int currTS)
 {
-	static const string VALID = "valid commands: stop, dump-fd, end-criteria <dB>|none, max-timesteps <n>, status";
+	static const string VALID = string("valid commands: ") + StdioControl::COMMANDS;
 	bool status = false;
 	for (const string& line : StdioControl::TakeCommands())
 	{
@@ -1852,6 +1884,8 @@ void openEMS::RunSteps()
 
 	//init processings
 	PA->InitAll();
+	// the time domain probe files are new from here on, a program may watch them grow
+	WriteProbeRecords();
 
 	//add all timesteps to end-crit field processing with max excite amplitude
 	unsigned int maxExcite = FDTD_Op->GetExcitationSignal()->GetMaxExcitationTimestep();
@@ -1886,10 +1920,12 @@ void openEMS::RunSteps()
 	gettimeofday(&currTime,NULL);
 	timeval startTime = currTime;
 	timeval prevTime= currTime;
-	// --stdio-control: the last progress record, and whether a new energy estimate came since
+	// --stdio-control: the last progress record, whether a new energy estimate came since, and
+	// the decays of the estimates since (every Nyquist period at first: many more than records)
 	timeval recTime = currTime;
 	int recTS = 0;
 	bool newEnergy = false;
+	std::vector<std::pair<double, double>> decays;
 
 	if (m_DumpStats)
 		InitRunStatistics(OPENEMS_RUN_STAT_FILE);
@@ -1916,6 +1952,8 @@ void openEMS::RunSteps()
 				maxE=currE;
 			if (exactEndCrit && maxE)
 				change = currE/maxE;
+			if (m_StdioControl && (maxE>0) && (currE>0))
+				decays.push_back(std::make_pair((double)FDTD_Eng->GetNumberOfTimesteps(), 10.0*log10(currE/maxE)));
 		}
 
 		currTS = FDTD_Eng->GetNumberOfTimesteps();
@@ -1960,6 +1998,8 @@ void openEMS::RunSteps()
 						maxE=currE;
 					if (maxE)
 						change = currE/maxE;
+					if (m_StdioControl && (maxE>0) && (currE>0))
+						decays.push_back(std::make_pair((double)currTS, 10.0*log10(currE/maxE)));
 				}
 				line << " || Energy: ~" << setw(6) << setprecision(2) << std::scientific << currE << " (-" << setw(5)  << setprecision(2) << std::fixed << fabs(10.0*log10(change)) << "dB)";
 			}
@@ -1986,11 +2026,7 @@ void openEMS::RunSteps()
 			const double ts_rate = (t_rec>0) ? (currTS-recTS)/t_rec : 0;
 			rec.Add("ts_per_s", ts_rate);
 			rec.Add("mcells_per_s", numCells*ts_rate*1e-6);
-			rec.Add("max_timesteps", NrTS);
-			if (endCrit>0)
-				rec.Add("end_criteria_dB", 10.0*log10(endCrit));
-			else
-				rec.AddNull("end_criteria_dB");
+			AddRunLimits(rec);
 			if (Eng_Ext_SSD)
 			{
 				if (change>0)
@@ -2003,6 +2039,18 @@ void openEMS::RunSteps()
 					rec.Add("decay_dB", 10.0*log10(currE/maxE));
 				else
 					rec.AddNull("decay_dB");
+				// every estimate since the last record, for the curve: at most 20, evenly picked, the last one too
+				const size_t maxDecays = 20;
+				if (decays.size()>maxDecays)
+				{
+					std::vector<std::pair<double, double>> picked;
+					for (size_t n=0; n<maxDecays; ++n)
+						picked.push_back(decays[(n+1)*decays.size()/maxDecays - 1]);
+					decays.swap(picked);
+				}
+				if (!decays.empty())
+					rec.Add("decay", decays);
+				decays.clear();
 			}
 			WriteRecord(rec);
 			recTime = currTime;
@@ -2042,11 +2090,7 @@ void openEMS::RunSteps()
 		end.Add("t", t_diff);
 		if (change>0)
 			end.Add(Eng_Ext_SSD ? "steady_state_dB" : "decay_dB", 10.0*log10(change));
-		end.Add("max_timesteps", NrTS);
-		if (endCrit>0)
-			end.Add("end_criteria_dB", 10.0*log10(endCrit));
-		else
-			end.AddNull("end_criteria_dB");
+		AddRunLimits(end);
 		WriteRecord(end);
 	}
 

@@ -39,10 +39,12 @@ function RunOpenEMS(Sim_Path, Sim_File, opts, Settings)
 %   - Settings.Silent  = 0
 %   - Settings.RunControl = 'window'
 %       run with openems-run (from the Python interface): 'window' shows the
-%       output, the progress and the energy decay in a window with Stop, Kill
-%       and new end criteria or max. timesteps, and closes it when the run
-%       ends; 'process' runs it in the console, where Ctrl-C stops it with the
-%       results written. Default: the environment variable
+%       output, the progress, the energy decay and the probes in a window
+%       with Stop, Kill and new end criteria or max. timesteps, and closes it
+%       when the run ends (unless its Keep open is checked: then the script
+%       waits until it is closed); 'process' runs it in the console, where
+%       Ctrl-C stops it with the results written; 'viewer' (for the Python
+%       viewer's window) runs as 'window'. Default: the environment variable
 %       OPENEMS_RUN_CONTROL, else 'none' (the openEMS binary, as before).
 %       Without openems-run found, the binary runs, with a warning.
 %
@@ -116,8 +118,11 @@ end
 if strcmp(run_control, 'none')
     run_control = '';
 end
+if strcmp(run_control, 'viewer')
+    run_control = 'window';   % the Python viewer's dock: no viewer here, a window of its own
+end
 if ~any(strcmp(run_control, {'', 'window', 'process'}))
-    error('openEMS:RunOpenEMS', ['unknown run control ''' run_control '''; valid: ''window'', ''process'', ''none''']);
+    error('openEMS:RunOpenEMS', ['unknown run control ''' run_control '''; valid: ''window'', ''process'', ''none'', ''viewer''']);
 end
 if ~isempty(run_control) && enable_ssh
     warning('openEMS:RunOpenEMS', 'Settings.RunControl does not go with Settings.SSH yet, running without it');

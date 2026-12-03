@@ -47,10 +47,13 @@ figures collect quantities as curves or maps:
     f, s21 = res.S(2, 1).GetXY()             # the numbers
     print('Dmax: {:.1f} dBi'.format(10*np.log10(res.Dmax('nf2ff', f0).GetValue())))
     res.Write(os.path.join(Sim_Path, 'model.json'))
-    res.Show()                               # matplotlib windows
+    res.Show()                               # tabs next to the structure
 
-With the CSXCAD viewer (``vtk``, and ``PySide6`` for its GUI) the figures
-become tabs next to the structure, in one window with field displays:
+:meth:`Results.Show` shows the figures in the CSXCAD viewer (``vtk``, and
+``PySide6`` for its GUI), as tabs next to the structure; with
+``CSXCAD_VIEWER_OUTPUT=<dir>`` it writes them as images instead. Given a
+viewer, they go into its window, with its field displays (and the run, see
+``Run(viewer=)``):
 
 .. code-block:: python
 
@@ -59,8 +62,10 @@ become tabs next to the structure, in one window with field displays:
 
     v = Viewer(CSX)
     v.AddItem(FieldSlices(os.path.join(Sim_Path, 'Et.h5'), quantity='E_z', freq=f0))
-    res.AddToViewer(v)
-    v.Show()
+    res.Show(viewer=v)
+
+:meth:`~CSXCAD.Viewer.Core.Viewer.SaveFigures` writes them as image files,
+``fig.Draw()`` gives a plain matplotlib figure.
 
 In the viewer a figure's settings, its title, axis labels, ranges, scales,
 grid and legend, and each curve's label, colour and line, are edited in the

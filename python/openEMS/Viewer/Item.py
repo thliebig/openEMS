@@ -332,6 +332,12 @@ class DumpItem(FieldItem):
         """ Whether the frequency-domain view changes with the phase. """
         return not self.amplitude
 
+    def _Signed(self):
+        """ A component's instantaneous value in linear scale: values of
+        either sign (a diverging colour map, surfaces of either sign). """
+        return (self.quantity not in ('magnitude', 'value') and self.scale == 'linear'
+                and not (self.domain == 'frequency' and self.amplitude))
+
     def _RegisterAnimation(self):
         v = self.GetViewer()
         if v is None:

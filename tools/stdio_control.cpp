@@ -96,6 +96,12 @@ ControlRecord& ControlRecord::Add(const char* key, const char* val)
 ControlRecord& ControlRecord::Add(const char* key, const std::string& val)
 {
 	Key(key);
+	String(val);
+	return *this;
+}
+
+void ControlRecord::String(const std::string& val)
+{
 	m_json << '"';
 	for (unsigned char c : val)
 	{
@@ -114,7 +120,6 @@ ControlRecord& ControlRecord::Add(const char* key, const std::string& val)
 		}
 	}
 	m_json << '"';
-	return *this;
 }
 
 ControlRecord& ControlRecord::Add(const char* key, const std::vector<unsigned int>& val)
@@ -123,6 +128,30 @@ ControlRecord& ControlRecord::Add(const char* key, const std::vector<unsigned in
 	m_json << '[';
 	for (size_t n=0; n<val.size(); ++n)
 		m_json << (n ? ", " : "") << val[n];
+	m_json << ']';
+	return *this;
+}
+
+ControlRecord& ControlRecord::Add(const char* key, const std::vector<std::string>& val)
+{
+	Key(key);
+	m_json << '[';
+	for (size_t n=0; n<val.size(); ++n)
+	{
+		if (n)
+			m_json << ", ";
+		String(val[n]);
+	}
+	m_json << ']';
+	return *this;
+}
+
+ControlRecord& ControlRecord::Add(const char* key, const std::vector<std::pair<double, double>>& val)
+{
+	Key(key);
+	m_json << '[';
+	for (size_t n=0; n<val.size(); ++n)
+		m_json << (n ? ", [" : "[") << val[n].first << ", " << val[n].second << ']';
 	m_json << ']';
 	return *this;
 }

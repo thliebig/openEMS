@@ -75,10 +75,8 @@ def CleanupSimPath(sim_path, verbose=False, keep=()):
         'openEMS_run_stats.txt',
         'openEMS_stats.txt',
         'debugCSX.xml',
-        # the setup Run() writes, with the stored results (arrays: .npz)
-        setup_file.RUN_SETUP, setup_file.SetupFileName(setup_file.RUN_SETUP),
-        os.path.splitext(setup_file.RUN_SETUP)[0] + '.npz',
-    ]
+        # the setup Run() writes, with the stored results
+    ] + setup_file.SetupFiles(setup_file.RUN_SETUP)
     for pattern in _ALWAYS_DELETE:
         for f in glob.glob(os.path.join(sim_path, pattern)):
             if os.path.isfile(f) and os.path.abspath(f) not in keep:

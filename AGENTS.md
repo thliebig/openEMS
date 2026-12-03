@@ -191,9 +191,12 @@ generic `ViewItem` interface.
   voltage) for absolute numbers.
 - **Tests**: `python/Tests/test_viewer.py` uses synthetic dumps, no
   simulation. In the tutorials `SHOW_FIELDS` defaults to on,
-  `SHOW_STRUCTURE` to off and `OPENEMS_RUN_CONTROL` to `window` (`none`
-  runs the simulation in the script's process; without a display or with
-  `CSXCAD_VIEWER_OUTPUT` the window falls back to the console).
+  `SHOW_STRUCTURE` to off and `OPENEMS_RUN_CONTROL` to `viewer`: the run in
+  a dock of the viewer window that shows the results afterwards (`window`
+  a run window of its own, `none` the script's process; without a display
+  or with `CSXCAD_VIEWER_OUTPUT` it falls back to the console).
+  CylindricalWave_CC and Parallel_Plate_Waveguide have no viewer and run in
+  a window.
 
 ## Run control
 
@@ -209,7 +212,9 @@ openEMS's `--stdio-control` (`tools/stdio_control.h`): status records
   openems-run --json sim/model.xml --engine=cpu   # phase, setup, progress, end: one JSON object per line
   ```
   Lines on its stdin go to openEMS as commands (`stop`, `end-criteria -40`,
-  `max-timesteps <n>`, ...), answered by `ack` or `error` records.
+  `max-timesteps <n>`, ...), answered by `ack` or `error` records. A
+  `probe` record names each time domain probe file once it is opened for
+  the run; `ProbeFile` reads it as it grows (the window's Probes tab).
   Exit status 0 results written, 1 failed, 2 wrong arguments, 3 killed. From
   Python: `rc = RunControl(xml); rc.Start(); rc.Wait(timeout=600)`, and
   `GetStatus()`, `SetEndCriteria()`, `SetMaxTimesteps()`, `Stop()` while it

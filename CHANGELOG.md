@@ -55,12 +55,12 @@ to what a user notices, in a few lines; the details belong in the commit.
   voltages and currents, probes, far-field cuts, `Dmax`, efficiency, RCS,
   dump slices such as SAR, and arrays of your own) give their data with
   `GetXY()`/`GetMap()`/`GetValue()`; figures of curves and maps (cartesian,
-  polar, subplots, optionally over one shared x axis) are drawn with
-  matplotlib, or shown as tabs next to the structure in the CSXCAD viewer
-  (`AddToViewer()`), where the figure and curve settings (title, axis labels
-  and ranges, grid, legend, curve label, colour and line) are edited and go
-  into the description. The description is stored in the setup file and
-  restored with `Results.Load()`.
+  polar, subplots, optionally over one shared x axis) are shown as tabs
+  next to the structure in the CSXCAD viewer (`Show()`, `AddToViewer()`;
+  `Figure.Draw()` gives a plain matplotlib figure), where the figure and
+  curve settings (title, axis labels and ranges, grid, legend, curve label,
+  colour and line) are edited and go into the description. The description
+  is stored in the setup file and restored with `Results.Load()`.
 - Python: `GetExcitation()` returns the type and frequencies of the
   excitation.
 - **Field results in the CSXCAD viewer** (`openEMS.Viewer`): `FieldSlices`
@@ -99,14 +99,15 @@ to what a user notices, in a few lines; the details belong in the commit.
   the mesh makes of the sloped horn wall.
 - `--stdio-control` makes openEMS report its progress as status records on
   stdout and take commands from stdin, for a program that runs and shows a
-  simulation: stop, write the frequency domain dumps now, and a new end
-  criteria or max. number of timesteps while it runs. The end of stdin stops
-  the simulation, with the results written.
+  simulation: its time domain probe files, stop, write the frequency domain
+  dumps now, and a new end criteria or max. number of timesteps while it
+  runs. The end of stdin stops the simulation, with the results written.
 - **`openems-run <file.xml>`** runs a simulation in a child process and
-  shows it in a window: the openEMS output, the progress and the energy
-  decay against the end criteria, with Stop (the results so far are
-  written), Kill, "Dump FD now", and new end criteria or max. timesteps
-  while it runs. It warns when the decay will not reach the end criteria
+  shows it in a window: the progress, and in tabs the openEMS output, the
+  energy decay against the end criteria and the port voltages and currents
+  (any time domain probe) as they are written, with Stop (the results so
+  far are written), Kill, "Dump FD now", and new end criteria or max.
+  timesteps while it runs. It warns when the decay will not reach the end criteria
   in time, and offers more timesteps. Without a display it runs in the
   console, where Ctrl-C stops and a second Ctrl-C kills, and a line typed
   such as `end-criteria -40` is a command; `--json` writes the progress as
@@ -114,11 +115,17 @@ to what a user notices, in a few lines; the details belong in the commit.
   `Run(control='window')` or `'process'` (also the environment variable
   `OPENEMS_RUN_CONTROL`) runs its simulation this way and returns when it
   ends; a killed run raises `RuntimeError`, and `SetAbort()` and
-  `RequestFDDump()` from another thread still reach it.
+  `RequestFDDump()` from another thread still reach it. With
+  `Run(viewer=v)` (`control='viewer'`) the run shows in a dock of the window
+  of the viewer `v`, next to the structure, and the window stays open for
+  the results the script adds to it, `Results.Show(viewer=v)` for the
+  figures, and after a kill or an error until it is closed; the metal edges
+  of `debug_PEC=True` show up there as soon as they are written.
 - `openems-view <sim_path> --run` runs the simulation first, in a dock of the
-  viewer window, and shows its field dumps and figures when it ends. After
-  "Dump FD now" the frequency domain field dumps already show up while it
-  runs.
+  viewer window as `Run(viewer=)` does (the metal edges of `--debug-PEC` as
+  soon as they are written), and shows its field dumps and figures when it
+  ends. After "Dump FD now" the frequency domain field dumps already show up
+  while it runs.
 - Octave/Matlab: `RunOpenEMS` runs the simulation with `openems-run` (from
   the Python interface) with `Settings.RunControl = 'window'`, in its window,
   which closes when the run ends, or `'process'` in the console; the

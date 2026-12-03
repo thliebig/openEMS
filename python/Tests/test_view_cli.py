@@ -79,23 +79,31 @@ class Test_ViewCLI(unittest.TestCase):
         fdtd.ReadSetup(os.path.join(self.dir, 'openEMS_setup.json'))
         self.assertEqual(fdtd.GetPort(7).U_filenames, self.port.U_filenames)
 
+    @unittest.skipUnless(HAS_VTK, 'vtk not available')
     def test_results_stored(self):
-        # shown figures are stored next to that setup, the setup kept
-        res = self._results()
-        res.Show(block=False)
-        with open(res.SetupFile()) as f:
-            data = json.load(f)
-        self.assertEqual([f['name'] for f in data['results']['figures']], ['Feed point'])
-        self.assertEqual(len(data['ports']), 1)
-        # without a setup of Run() nothing is written
-        other = tempfile.mkdtemp()
+        # shown figures are stored next to that setup, the setup kept; shown in a
+        # viewer of the structure, here its output mode: images
+        out = tempfile.mkdtemp()
+        os.environ['CSXCAD_VIEWER_OUTPUT'] = out
         try:
-            Results(self.fdtd, other, f=res.f).Show(block=False)
-            self.assertEqual(os.listdir(other), [])
+            res = self._results()
+            state = res.Show()
+            self.assertIn('figures/Feed point', state['visible'])
+            self.assertTrue(any(fn.endswith('_Feed_point.png') for fn in os.listdir(out)), os.listdir(out))
+            with open(res.SetupFile()) as f:
+                data = json.load(f)
+            self.assertEqual([f['name'] for f in data['results']['figures']], ['Feed point'])
+            self.assertEqual(len(data['ports']), 1)
+            # without a setup of Run() nothing is written
+            other = tempfile.mkdtemp()
+            try:
+                Results(self.fdtd, other, f=res.f).Show()
+                self.assertEqual(os.listdir(other), [])
+            finally:
+                shutil.rmtree(other)
         finally:
-            shutil.rmtree(other)
-        import matplotlib.pyplot as plt
-        plt.close('all')
+            os.environ.pop('CSXCAD_VIEWER_OUTPUT', None)
+            shutil.rmtree(out)
 
     @unittest.skipUnless(HAS_VTK, 'vtk not available')
     def test_openems_view(self):
@@ -148,7 +156,7 @@ class Test_ViewCLI(unittest.TestCase):
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 self.assertEqual(CLI.Main([empty, '--describe']), 1)
-            self.assertIn('no openEMS_setup.xml; Run() writes it', err.getvalue())
+            self.assertIn('no openEMS_setup.xml in it (Run() writes it)', err.getvalue())
         finally:
             shutil.rmtree(empty)
 
@@ -177,6 +185,16 @@ class Test_ViewCLI(unittest.TestCase):
         v = Viewer(fdtd.GetCSX(), offscreen=True)
         item = v.AddFile(CLI.DebugFiles(sim)[0])
         np.testing.assert_allclose(item.GetBounds(), v._scene.Entry('msl').GetBounds(), atol=1e-5)
+        # added again: shown, or as the one it replaces (visible=None), hidden if new
+        path = 'results/debug/PEC_dump.vtp'
+        CLI.ShowDebugFiles(v, sim)
+        self.assertTrue(v.GetVisible(path))
+        CLI.ShowDebugFiles(v, sim, visible=None)
+        self.assertTrue(v.GetVisible(path))
+        v.RemoveItem(path)
+        CLI.ShowDebugFiles(v, sim, visible=None)
+        self.assertFalse(v.GetVisible(path))
+        self.assertEqual(CLI.FieldDumps(fdtd.GetCSX(), sim, fd_only=True), [])
 
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
