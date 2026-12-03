@@ -27,6 +27,7 @@
 #include <ctime>
 #include <vector>
 #include <climits>
+#include <atomic>
 
 #include "openems_global.h"
 
@@ -108,6 +109,11 @@ public:
 	//! Check for abort conditions
 	bool CheckAbortCond();
 
+	//! Write the frequency domain field dumps with the sums so far at the next timestep the running simulation reaches, e.g. from another thread; they are written again at the end. The file "DUMP_FD" in the simulation directory asks for it as well, and is removed once they are written.
+	void RequestFDDump() {m_FDDumpRequest=true;}
+	//! A requested dump is not written yet
+	bool FDDumpPending() const {return m_FDDumpRequest;}
+
 	void SetGaussExcite(double f0, double fc, bool dcFree=false);
 	void SetSinusExcite(double f0);
 	void SetDiracExcite(double f_max);
@@ -153,6 +159,7 @@ protected:
 	bool m_DumpStats;
 	bool m_debugBox, m_debugPEC, m_no_simulation;
 	bool m_exactEndCriteria;
+	bool m_MemoryCheck;   //!< see CheckMemory(), off with --no-memory-check
 
 	double endCrit;
 	int m_OverSampling;
@@ -165,6 +172,10 @@ protected:
 	Excitation* m_Exc;
 
 	bool m_Abort;
+	std::atomic<bool> m_FDDumpRequest;
+	bool m_FDDumpFile;   //!< whether to look for the file DUMP_FD (no more after it could not be removed)
+	//! Write the frequency domain dumps if asked for, see RequestFDDump()
+	void DumpFDOnRequest();
 
 	enum EngineType {EngineType_Basic, EngineType_SSE, EngineType_GPU, EngineType_GPU_Reference, EngineType_CPU};
 	EngineType m_engine;
@@ -172,6 +183,8 @@ protected:
 
 	//! Setup an operator matching the requested engine
 	virtual bool SetupOperator();
+	//! Whether the free memory (AvailableMemory()) can hold what the engine needs at least for the mesh: false with an error message
+	bool CheckMemory() const;
 
 	//! Read boundary conditions from xml element and apply to FDTD operator
 	bool SetupBoundaryConditions();

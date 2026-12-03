@@ -252,7 +252,29 @@ IF(ENABLE_HIP AND OPENEMS_HIP_AS_CUDA)
   IF(ENABLE_FLUSH_TO_ZERO)
     set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --ftz=true")
   ENDIF()
-  message(STATUS "HIP GPU backend enabled as CUDA sources, architectures: ${CMAKE_CUDA_ARCHITECTURES}")
+  # The HIP headers have to be complete and fit the CUDA version: a distribution's HIP
+  # package can lack hip/nvidia_detail, a minimal CUDA install cuda_profiler_api.h, and
+  # HIP headers before 7.2 do not compile with CUDA 13. Found here, not in the build.
+  include(CheckSourceCompiles)
+  IF(NOT HIP_HEADERS_COMPILE_AS_CUDA)
+    # a failure is checked again on the next configure, e.g. after installing other headers
+    unset(HIP_HEADERS_COMPILE_AS_CUDA CACHE)
+  ENDIF()
+  set(CMAKE_REQUIRED_INCLUDES ${HIP_INCLUDE_DIR})
+  set(CMAKE_REQUIRED_DEFINITIONS -D__HIP_PLATFORM_NVIDIA__=1)
+  check_source_compiles(CUDA "#include <hip/hip_runtime.h>
+int main() { return 0; }" HIP_HEADERS_COMPILE_AS_CUDA)
+  unset(CMAKE_REQUIRED_INCLUDES)
+  unset(CMAKE_REQUIRED_DEFINITIONS)
+  IF(HIP_HEADERS_COMPILE_AS_CUDA)
+    message(STATUS "HIP GPU backend enabled as CUDA sources, architectures: ${CMAKE_CUDA_ARCHITECTURES}")
+  ELSE()
+    message(WARNING "The HIP headers in ${HIP_INCLUDE_DIR} do not compile with ${CMAKE_CUDA_COMPILER} "
+      "(CUDA ${CMAKE_CUDA_COMPILER_VERSION}), building without the HIP GPU backend. They need "
+      "hip/nvidia_detail (in the hip-dev package of AMD), cuda_profiler_api.h of CUDA, and for "
+      "CUDA 13 the HIP headers of ROCm 7.2 or newer; CMakeFiles/CMakeConfigureLog.yaml has the error.")
+    set(ENABLE_HIP OFF)
+  ENDIF()
 ELSEIF(ENABLE_HIP)
   set(_hip_nvidia OFF)
   IF((CMAKE_HIP_PLATFORM STREQUAL "nvidia") OR ("$ENV{HIP_PLATFORM}" STREQUAL "nvidia"))
@@ -287,7 +309,7 @@ ELSEIF(ENABLE_HIP)
   enable_language(HIP)
   set(CMAKE_HIP_STANDARD 17)
   # No fused multiply-add and the same denormal handling, so the kernels round like the
-  # CPU engines (python/Tests/Engine_Compare.py compares them value by value). The flags are
+  # reference backend (python/Tests/Engine_Compare.py compares them value by value). The flags are
   # those of the compiler behind hipcc: hipcc on the NVIDIA platform, clang on AMD, and
   # the clang spelling would only reach the host compiler under hipcc.
   IF(CMAKE_HIP_PLATFORM STREQUAL "nvidia")
@@ -391,6 +413,19 @@ IF(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")
   IF(OPENEMS_CPU_AVX2)
     set(SOURCES ${SOURCES} ${CPU_AVX2_SOURCE})
   ENDIF()
+ENDIF()
+
+# Without fused multiply-add, whatever the target offers: the reference backend of the GPU
+# engine computes as a device (HIP below), and the CPU engine's generic kernels and engine
+# extensions (which the reference runs as kernels/ext_ops.h) as both;
+# python/Tests/Engine_Compare.py compares HIP with the reference bit for bit and the reference
+# with the CPU engine (Clang contracts by default, e.g. on ARM). The AVX2 kernels keep their FMA.
+IF(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM" AND NOT MSVC)
+  file(GLOB ENGINE_EXT_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/FDTD/extensions/engine_ext_*.cpp)
+  set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/FDTD/gpu_backend_reference.cpp
+                              ${CMAKE_CURRENT_SOURCE_DIR}/FDTD/engine_cpu_kernels.cpp
+                              ${ENGINE_EXT_SOURCES}
+                              PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 ENDIF()
 
 add_library( openEMS SHARED ${SOURCES})
