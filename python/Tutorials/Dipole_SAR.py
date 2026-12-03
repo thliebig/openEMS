@@ -84,11 +84,12 @@ brain.radius = [65, 85, 85] # ellipsoide
 brain.center = [100, 0, 0]
 
 ### FDTD setup
-## * Limit the simulation to 30k timesteps
+## * Limit the simulation to 6k timesteps, about 3x what it needs; raise it when you
+##   change the setup, e.g. a finer mesh (openEMS warns when it stops short)
 ## * Define a reduced end criteria of -40dB
 ## * Disabled advanced material cell interpolation and make sure to use an unaveraged constant cell material
 ## * This is less accurate but is required for SAR averaging according to IEC/IEEE 62704-1
-FDTD = openEMS(NrTS=30000, EndCriteria=1e-4, CellConstantMaterial=True)
+FDTD = openEMS(NrTS=6000, EndCriteria=1e-4, CellConstantMaterial=True)
 FDTD.SetGaussExcite( 0, f_stop )
 FDTD.SetBoundaryCond( ['PML_8']*6 )
 

@@ -110,7 +110,9 @@ if __name__ == '__main__':
 
     ### Setup FDTD parameters & excitation function
     CSX  = ContinuousStructure()
-    FDTD = openEMS(EndCriteria=1e-5)
+    # max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+    # it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+    FDTD = openEMS(NrTS=30000, EndCriteria=1e-5)
     FDTD.SetCSX(CSX)
     mesh = CSX.GetGrid()
     mesh.SetDeltaUnit(unit)

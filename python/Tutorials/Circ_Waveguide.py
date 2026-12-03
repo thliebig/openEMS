@@ -57,7 +57,9 @@ mesh_res = [10, 2*np.pi/49.999, 10]
 ## that fraction of the peak, keeping runtime short while ensuring the
 ## impulse has decayed completely. PML layers on both z-faces absorb
 ## outgoing energy without spurious reflections.
-FDTD = openEMS(EndCriteria=1e-4, CoordSystem=1)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=80000, EndCriteria=1e-4, CoordSystem=1)
 FDTD.SetGaussExcite(0.5*(f_start+f_stop), 0.5*(f_stop-f_start))
 
 # boundary conditions: pml in pos. and neg. z-direction

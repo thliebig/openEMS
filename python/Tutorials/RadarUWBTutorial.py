@@ -79,7 +79,9 @@ coarseResolution = C0/(f_0 + f_c)/unit/20
 ### FDTD Configuration
 ## OverSampling raises the time-domain sample rate well above Nyquist, which
 ## is what sets the delay resolution of DelayFidelity. All six faces are PML.
-FDTD = openEMS(NrTS=30000, EndCriteria=1e-5, OverSampling=20)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=20000, EndCriteria=1e-5, OverSampling=20)
 FDTD.SetGaussExcite(f_0, f_c)
 FDTD.SetBoundaryCond(['PML_8']*6)
 

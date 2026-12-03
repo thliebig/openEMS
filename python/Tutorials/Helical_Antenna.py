@@ -56,7 +56,9 @@ feed_R = 120    #feed impedance
 SimBox = np.array([1, 1, 1.5])*2.0*lambda0
 
 ### Setup FDTD parameter & excitation function
-FDTD = openEMS(EndCriteria=1e-4)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=8000, EndCriteria=1e-4)
 FDTD.SetGaussExcite( f0, fc )
 FDTD.SetBoundaryCond( ['MUR', 'MUR', 'MUR', 'MUR', 'MUR', 'PML_8'] )
 

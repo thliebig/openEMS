@@ -57,7 +57,9 @@ feed_shift  = 2500
 meas_shift  = 5000
 
 ### Setup FDTD parameters & excitation
-FDTD = openEMS(EndCriteria=1e-4)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=40000, EndCriteria=1e-4)
 FDTD.SetGaussExcite(f_max/2, f_max/2)
 FDTD.SetBoundaryCond(['PML_8', 'PML_8', 'MUR', 'MUR', 'PEC', 'MUR'])
 

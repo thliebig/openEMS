@@ -94,7 +94,9 @@ if not use_body_model:
 ### FDTD Setup
 ## * Disabled advanced material cell interpolation and make sure to use an unaveraged constant cell material
 ## * This is less accurate but is required for SAR averaging according to IEC/IEEE 62704-1
-FDTD = openEMS(EndCriteria=1e-4, CellConstantMaterial=True)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=250000, EndCriteria=1e-4, CellConstantMaterial=True)
 FDTD.SetGaussExcite(f0, fc)
 FDTD.SetBoundaryCond(['MUR'] * 6)
 

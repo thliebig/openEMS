@@ -64,7 +64,9 @@ f0 = 15e9
 ## covers the full frequency range of interest in a single simulation run.
 ## PML absorbing boundaries on all six faces prevent reflections from the
 ## simulation box edges and emulate an open radiating environment.
-FDTD = openEMS(NrTS=30000, EndCriteria=1e-4)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=5000, EndCriteria=1e-4)
 FDTD.SetGaussExcite(0.5*(f_start+f_stop), 0.5*(f_stop-f_start))
 FDTD.SetBoundaryCond(['PML_8']*6)
 

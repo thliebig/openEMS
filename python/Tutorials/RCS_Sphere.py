@@ -42,7 +42,9 @@ SimBox = 1200
 PW_Box = 750
 
 ### Setup FDTD parameters & excitation function
-FDTD = openEMS(EndCriteria=1e-5)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=2500, EndCriteria=1e-5)
 
 f_start =  50e6 # start frequency
 f_stop  = 1000e6 # stop  frequency

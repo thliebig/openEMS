@@ -59,9 +59,10 @@ f0 = 2e9 # center frequency
 fc = 1e9 # 20 dB corner frequency
 
 ### FDTD setup
-## * Limit the simulation to 30k timesteps
+## * Limit the simulation to 40k timesteps, about 3x what it needs; raise it when you
+##   change the setup, e.g. a finer mesh (openEMS warns when it stops short)
 ## * Define a reduced end criteria of -40dB
-FDTD = openEMS(NrTS=30000, EndCriteria=1e-4)
+FDTD = openEMS(NrTS=40000, EndCriteria=1e-4)
 FDTD.SetGaussExcite( f0, fc )
 FDTD.SetBoundaryCond( ['MUR', 'MUR', 'MUR', 'MUR', 'MUR', 'MUR'] )
 
