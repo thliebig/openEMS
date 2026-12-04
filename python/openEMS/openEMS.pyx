@@ -658,8 +658,9 @@ cdef class openEMS:
     def _cleanup_sim_path(self, sim_path, verbose=False):
         utilities.CleanupSimPath(sim_path, verbose=verbose)
 
-    def Run(self, sim_path, cleanup=False, setup_only=False, control=None, viewer=None, **kw):
-        """ Run(sim_path, cleanup=False, setup_only=False, control=None, viewer=None, verbose=None)
+    def Run(self, sim_path, cleanup=False, setup_only=False, control=None, viewer=None, verbose=None,
+            **options):
+        """ Run(sim_path, cleanup=False, setup_only=False, control=None, viewer=None, verbose=None, **options)
 
         Run the openEMS FDTD simulation.
 
@@ -694,18 +695,19 @@ cdef class openEMS:
             dock that is killed or fails keeps the window open until it is
             closed; then ``Run()`` raises (or returns the setup error code) as
             without a viewer.
+        :param verbose: int -- the openEMS verbosity level 0..3
+        :param options: the openEMS options, see below
 
         Once the setup succeeded, the structure, ports and NF2FF boxes are
         written to `sim_path` (``openEMS_setup.xml`` and ``.json``, see
         :meth:`Write2XML`), so that ``openems-view sim_path`` shows the
         simulation without the script.
 
-        One can also pass almost all command-line options supported by the main
-        openEMS executable via keyword parameters (replace dashes with
+        `options` are almost all command-line options supported by the main
+        openEMS executable, as keyword parameters (replace dashes with
         underscores). Supported options may vary from versions to versions,
         see `./openEMS --help`). Examples are:
 
-        * verbose (int) -- set the openEMS verbosity level 0..3
         * numThreads (int) -- set the number of threads (default 0 --> max)
         * engine (str) -- e.g. 'gpu' for the GPU engine; without it the
           environment variable ``OPENEMS_ENGINE``, if set (``run_testsuite.py
@@ -730,6 +732,9 @@ cdef class openEMS:
         * nativeFieldDumps (bool) - dump all fields using the native field
           components
         """
+        kw = dict(options)
+        if verbose is not None:
+            kw['verbose'] = verbose
         # an unknown value fails before anything is removed
         mode = run.ControlMode(control)
         if viewer is not None and control is None and not os.environ.get(run.CONTROL_ENV):
