@@ -26,6 +26,7 @@ import io
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -38,7 +39,7 @@ import numpy as np
 
 from CSXCAD import ContinuousStructure
 from openEMS.openEMS import openEMS
-from openEMS import run, setup_file
+from openEMS import run, setup_file, utilities
 
 # long enough to be still running when a test sends its commands
 RUNNING = 10**7
@@ -72,6 +73,31 @@ def _Binary():
 
 def _Lines(*records, text=()):
     return list(text) + [run.MARKER + json.dumps(r) for r in records]
+
+
+def _StatusFile(sim, *records, **runner):
+    """ The status file of a run in `sim`: its runner (this process, unless
+    `runner` says otherwise), then `records`. Returns the runner record. """
+    os.makedirs(sim, exist_ok=True)
+    rec = dict(rec='runner', protocol=1, pid=os.getpid(), host=socket.gethostname(), started=time.time(),
+               xml=os.path.join(sim, 'model.xml'), sim_path=sim, args=[], command=['openems-run'])
+    rec.update(runner)
+    with open(os.path.join(sim, run.STATUS_FILE), 'w') as f:
+        for r in (rec,) + records:
+            f.write(json.dumps(r) + '\n')
+    return rec
+
+
+def _DeadPid():
+    p = subprocess.Popen([sys.executable, '-c', 'pass'])
+    p.wait()
+    return p.pid
+
+
+def _Append(sim, name, *lines):
+    with open(os.path.join(sim, name), 'a') as f:
+        for line in lines:
+            f.write((line if isinstance(line, str) else json.dumps(line)) + '\n')
 
 
 class Test_RunState(unittest.TestCase):
@@ -247,6 +273,111 @@ class Test_Options(unittest.TestCase):
             self.assertEqual(sorted(os.listdir(tmp)), ['model.json', 'model.npz', 'model.xml'])
 
 
+class Test_RunFiles(unittest.TestCase):
+    """ The files of a run in its simulation path, without processes. """
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_files(self):
+        files = run.RunFiles(self.dir)
+        files.Record(dict(rec='progress', ts=1))
+        files.Record(dict(rec='progress', ts=2))                      # too soon after the last: left out
+        files.Record(dict(rec='progress', ts=3, decay=[[3, -1.0]]))   # an energy estimate: kept
+        files.ForceProgress()
+        files.Record(dict(rec='progress', ts=4))                      # asked for with status
+        files.Record(dict(rec='ack', cmd='end-criteria', value=-3.0))
+        files.Text('some output')
+        _Append(self.dir, run.COMMAND_FILE, 'stop', '', 'end-criteria -3')
+        with open(os.path.join(self.dir, run.COMMAND_FILE), 'a') as f:
+            f.write('max-')   # a line still being written waits
+        self.assertEqual(files.Commands(), ['stop', 'end-criteria -3'])
+        _Append(self.dir, run.COMMAND_FILE, 'timesteps 5')
+        self.assertEqual(files.Commands(), ['max-timesteps 5'])
+        self.assertEqual(files.Commands(), [])
+        files.Close()
+        with open(os.path.join(self.dir, run.STATUS_FILE)) as f:
+            recs = [json.loads(line) for line in f]
+        self.assertEqual([r.get('ts') for r in recs if r['rec'] == 'progress'], [1, 3, 4])
+        self.assertEqual(recs[-1]['rec'], 'ack')
+        with open(os.path.join(self.dir, run.LOG_FILE)) as f:
+            self.assertEqual(f.read(), 'some output\n')
+        # a new run starts them anew
+        run.RunFiles(self.dir).Close()
+        self.assertEqual(os.path.getsize(os.path.join(self.dir, run.STATUS_FILE)), 0)
+
+    def test_live_run(self):
+        sim = self.dir
+        self.assertIsNone(run.LiveRun(sim))
+        runner = _StatusFile(sim)
+        self.assertEqual(run.LiveRun(sim), runner)
+        with self.assertRaisesRegex(RuntimeError, 'a run is going on in .*openems-run --attach'):
+            run.CheckNoLiveRun(sim)
+        # a cleanup keeps its hands off its results
+        _Append(sim, 'port_ut_1', '0 0')
+        with self.assertRaisesRegex(RuntimeError, 'a run is going on'):
+            utilities.CleanupSimPath(sim)
+        self.assertTrue(os.path.isfile(os.path.join(sim, 'port_ut_1')))
+        # ended, with the exit record: cleaned up with the rest
+        _Append(sim, run.STATUS_FILE, dict(rec='exit', exit_code=0, killed=False))
+        self.assertIsNone(run.LiveRun(sim))
+        utilities.CleanupSimPath(sim)
+        self.assertEqual(os.listdir(sim), [])
+        # a runner that stopped touching its file, or whose process is gone
+        _StatusFile(sim)
+        old = time.time() - 2 * run.STALE_AFTER
+        os.utime(os.path.join(sim, run.STATUS_FILE), (old, old))
+        self.assertIsNone(run.LiveRun(sim))
+        dead = _DeadPid()
+        _StatusFile(sim, pid=dead)
+        self.assertIsNone(run.LiveRun(sim))
+        # on another computer only the touches tell
+        _StatusFile(sim, pid=dead, host='elsewhere')
+        self.assertIsNotNone(run.LiveRun(sim))
+
+    def test_attached(self):
+        sim = os.path.join(self.dir, 'sim')
+        self.assertFalse(run.AttachedRun(sim).Found())
+        _StatusFile(sim, dict(rec='hello', protocol=1, pid=1), dict(rec='phase', phase='run'),
+                    dict(rec='setup', cells=100, max_timesteps=1000, end_criteria_dB=-50.0),
+                    dict(rec='progress', t=1.0, ts=100, ts_per_s=100.0, max_timesteps=1000,
+                         end_criteria_dB=-50.0, decay=[[100, -10.0]]))
+        _Append(sim, run.LOG_FILE, 'line 1', 'line 2')
+        texts, records = [], []
+        ar = run.AttachedRun(sim, on_text=lambda line, stream: texts.append(line), on_record=records.append)
+        self.assertTrue(ar.Found())
+        self.assertTrue(ar.Poll())
+        self.assertEqual(texts, ['line 1', 'line 2'])
+        self.assertEqual([r['rec'] for r in records], ['runner', 'hello', 'phase', 'setup', 'progress'])
+        status = ar.GetStatus()
+        self.assertEqual((status['outcome'], status['ts'], status['runner']['pid']), ('running', 100, os.getpid()))
+        self.assertEqual(status['log_tail'], ['line 1', 'line 2'])
+        self.assertEqual(json.loads(json.dumps(status, default=float))['ts'], 100)
+        self.assertIn('timestep 100 of 1,000', run.StatusText(status))
+        # the commands go into the command file, Kill as kill, for the runner
+        self.assertTrue(ar.SetEndCriteria(-40))
+        ar.Kill()
+        with open(os.path.join(sim, run.COMMAND_FILE)) as f:
+            self.assertEqual(f.read(), 'end-criteria -40.0\nkill\n')
+        # the end, as the runner writes it
+        _Append(sim, run.STATUS_FILE, dict(rec='end', reason='end_criteria', ts=500, t=5.0, decay_dB=-50.0),
+                dict(rec='exit', exit_code=0, killed=False, outcome='ok', t=time.time()))
+        self.assertFalse(ar.Poll())
+        self.assertEqual(ar.state.Outcome(), 'ok')
+        self.assertIn('end criteria reached after 500 timesteps', ar.state.EndText())
+        self.assertEqual(records[-1]['rec'], 'exit')
+        self.assertFalse(ar.SetEndCriteria(-40))   # nothing to send to
+        # a runner gone without its exit record, e.g. the computer was switched off
+        gone = os.path.join(self.dir, 'gone')
+        _StatusFile(gone, dict(rec='phase', phase='run'), pid=_DeadPid())
+        ar = run.AttachedRun(gone)
+        self.assertFalse(ar.Poll())
+        self.assertEqual(ar.state.Outcome(), 'error')
+        self.assertIn('ended without saying how the run ended', ar.state.ErrorMessage())
+
+
 class Test_RunControl(unittest.TestCase):
     """ Real child processes, with the Python bindings and the binary. """
     def setUp(self):
@@ -394,6 +525,87 @@ class Test_RunControl(unittest.TestCase):
         # ... and its end does not stop the run
         xml = self._Xml('eof', nts=500)
         self.assertEqual(openems_run(xml, ''), (run.EXIT_OK, 'max_timesteps'))
+
+    def test_run_files(self):
+        # the run writes its status and output into the simulation path, and takes commands from there
+        xml = self._Xml(nts=RUNNING, end_criteria=0)
+        sim = os.path.dirname(xml)
+        seen = {}
+
+        def on_running(rc):
+            seen['live'] = run.LiveRun(sim)
+            try:
+                run.RunControl(xml).Start()   # a second run there
+            except RuntimeError as err:
+                seen['second'] = str(err)
+            _Append(sim, run.COMMAND_FILE, 'end-criteria -3')
+        rc, _ = self._Run(xml, on_running)
+        self.assertEqual(rc.state.Outcome(), 'ok', rc.state.ErrorMessage())
+        self.assertEqual(rc.state.end['reason'], 'end_criteria')
+        self.assertEqual(seen['live']['pid'], os.getpid())
+        self.assertIn('a run is going on in', seen['second'])
+        self.assertIsNone(run.LiveRun(sim))
+        with open(os.path.join(sim, run.STATUS_FILE)) as f:
+            recs = [json.loads(line) for line in f]
+        self.assertEqual((recs[0]['rec'], recs[-1]['rec']), ('runner', 'exit'))
+        self.assertEqual((recs[-1]['outcome'], recs[-1]['status']), ('ok', run.EXIT_OK))
+        self.assertIn('ack', [r['rec'] for r in recs])
+        self.assertGreater(os.path.getsize(os.path.join(sim, run.LOG_FILE)), 0)
+        # followed afterwards, from the files alone
+        ar = run.AttachedRun(sim)
+        self.assertFalse(ar.Poll())
+        self.assertEqual((ar.state.Outcome(), ar.state.end['reason']), ('ok', 'end_criteria'))
+        # a kill through the command file
+        rc, _ = self._Run(xml, lambda rc: _Append(sim, run.COMMAND_FILE, 'kill'))
+        self.assertEqual(rc.state.Outcome(), 'killed')
+        self.assertTrue(run.ReadRunner(sim)[1]['killed'])
+
+    def test_detach(self):
+        # openems-run in the background, followed and controlled by its commands
+        xml = self._Xml(nts=RUNNING, end_criteria=0)
+        sim = os.path.dirname(xml)
+
+        def cli(*args):
+            p = subprocess.run([sys.executable, '-m', 'openEMS.run'] + list(args), stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True,
+                               timeout=120)
+            return p.returncode, p.stdout, p.stderr
+        try:
+            code, out, err = cli('--detach', '--json', xml)
+            self.assertEqual(code, run.EXIT_OK, err)
+            self.assertEqual(json.loads(out)['rec'], 'runner')
+            code, out, err = cli('--status', '--json', sim)
+            self.assertEqual(code, run.EXIT_OK, err)
+            self.assertEqual(json.loads(out)['outcome'], 'running')
+            code, _, err = cli('--no-gui', xml)   # a second run there
+            self.assertEqual(code, run.EXIT_USAGE)
+            self.assertIn('a run is going on in', err)
+            code, out, err = cli('--send', 'end-criteria -3', '--json', sim)
+            self.assertEqual(code, run.EXIT_OK, err)
+            self.assertNotEqual(json.loads(out).get('rec'), 'error', out)   # ack, or no answer yet
+            code, out, err = cli('--attach', '--no-gui', '--json', sim)
+            self.assertEqual(code, run.EXIT_OK, err)
+            recs = [json.loads(line) for line in out.splitlines()]
+            self.assertEqual(recs[-1]['rec'], 'exit')
+            self.assertEqual([r['reason'] for r in recs if r['rec'] == 'end'], ['end_criteria'])
+            code, out, err = cli('--status', sim)
+            self.assertEqual(code, run.EXIT_OK, err)
+            self.assertIn('end criteria reached', out)
+            code, _, err = cli('--send', 'stop', sim)
+            self.assertEqual(code, run.EXIT_USAGE)
+            self.assertIn('has ended', err)
+            code, _, err = cli('--send', 'halt', sim)
+            self.assertEqual(code, run.EXIT_USAGE)
+            self.assertIn('valid: stop, kill, dump-fd', err)
+            code, _, err = cli('--status', os.path.join(self.dir, 'nothing'))
+            self.assertEqual(code, run.EXIT_USAGE)
+            self.assertIn('no run in', err)
+        finally:
+            if run.LiveRun(sim) is not None:
+                _Append(sim, run.COMMAND_FILE, 'kill')
+                deadline = time.time() + 30
+                while run.LiveRun(sim) is not None and time.time() < deadline:
+                    time.sleep(0.2)
 
     @unittest.skipIf(_Binary() is None, 'no openEMS binary (set OPENEMS_INSTALL_PATH)')
     def test_binary(self):
@@ -550,6 +762,35 @@ class Test_RunPanel(unittest.TestCase):
                           dict(rec='setup', cells=100, max_timesteps=1000, end_criteria_dB=-50.0,
                                excitation=0, engine='e', threads=2),
                           dict(rec='phase', phase='run'))
+
+    def test_attached(self):
+        # a run started elsewhere: commands through its files, closing leaves it running
+        from openEMS.Viewer.RunPanel import RunPanel
+        sim = tempfile.mkdtemp()
+        try:
+            _StatusFile(sim, dict(rec='hello', protocol=1, pid=1),
+                        dict(rec='setup', cells=100, max_timesteps=1000, end_criteria_dB=-50.0, excitation=0,
+                             engine='e', threads=2),
+                        dict(rec='phase', phase='run'))
+            panel = RunPanel(run.AttachedRun(sim))
+            outcomes = []
+            panel.finished.connect(outcomes.append)
+            panel.Start()
+            panel._Tick()
+            self.assertTrue(panel.Attached())
+            self.assertIn('Watching a run started by pid {}'.format(os.getpid()), panel.message.text())
+            self.assertTrue(panel.AskClose())   # no question: it goes on
+            self.assertTrue(panel.stop_btn.isEnabled())
+            panel.Stop()
+            with open(os.path.join(sim, run.COMMAND_FILE)) as f:
+                self.assertEqual(f.read(), 'stop\n')
+            _Append(sim, run.STATUS_FILE, dict(rec='end', reason='stopped', ts=500, t=1.0),
+                    dict(rec='exit', exit_code=0, killed=False, outcome='ok', t=time.time()))
+            panel._Tick()
+            self.assertEqual(outcomes, ['ok'])
+            panel.timer.stop()
+        finally:
+            shutil.rmtree(sim, ignore_errors=True)
 
     @staticmethod
     def _End(rc):
@@ -805,6 +1046,80 @@ class Test_ViewRun(unittest.TestCase):
         self.assertEqual(code, run.EXIT_OK)
         self.assertIsNone(GUI.OpenWindow(v))
 
+    def test_view_attached(self):
+        """ openems-view on a run going on: it follows the run in the dock, and closing the
+        window leaves it running; Stop reaches it through its command file. """
+        from PySide6.QtCore import QTimer, QSettings
+        from PySide6.QtWidgets import QWidget
+        from CSXCAD.Viewer import Viewer, GUI
+        from CSXCAD.Viewer.GUI.MainWindow import MainWindow
+        from openEMS.Viewer import CLI
+        GUI.GetApp()
+        for fmt in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
+            QSettings.setPath(fmt, QSettings.Scope.UserScope, self.dir)
+        sim = os.path.join(self.dir, 'sim')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(_Model(nts=RUNNING, end_criteria=0).Run(sim, setup_only=True), 0)
+        # the run, started elsewhere: here, polled by a timer as its runner does
+        rc = run.RunControl(os.path.join(sim, setup_file.RUN_SETUP), sim, on_text=lambda *a: None)
+        rc.Start()
+        runner = QTimer()
+        runner.timeout.connect(lambda: rc.Poll(0))
+        runner.start(50)
+
+        def view(drive):
+            FDTD, results, sim_dir = CLI.Load(sim)
+            v = Viewer(FDTD.GetCSX(), offscreen=True)
+            GUI.ShowGUI(v, block=False, window_class=lambda viewer: MainWindow(viewer, render_widget=QWidget()))
+            win = GUI.OpenWindow(v)
+
+            def tick():
+                dock = getattr(win, 'dock_simulation', None)
+                if dock is not None and dock.widget() is not None:
+                    drive(dock.widget(), win)
+            timer = QTimer()
+            timer.timeout.connect(tick)
+            guard = QTimer()
+            guard.setSingleShot(True)
+            guard.timeout.connect(win.close)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                timer.start(50)
+                guard.start(60000)
+                code = CLI.RunAndShow(v, FDTD, results, sim_dir, CLI._Parser().parse_args([sim]),
+                                      rc=run.AttachedRun(sim))
+                timer.stop()
+                guard.stop()
+            return code
+        try:
+            # openems-view itself: no second run there; images with a warning
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                self.assertEqual(CLI.Main([sim, '--run']), 2)
+                self.assertEqual(CLI.Main([sim, '--describe', 'json']), 0)
+            self.assertIn('a run is going on in', err.getvalue())
+            self.assertIn('its results may be incomplete', err.getvalue())
+            # closed while it runs: the run goes on
+            self.assertEqual(view(lambda panel, win: panel.rc.state.progress and win.close()), 0)
+            self.assertTrue(rc.Running())
+            # Stop in the dock reaches the run; the dock follows it to its end
+            events = []
+
+            def stop(panel, win):
+                if panel.rc.state.progress and not events:
+                    events.append('stop')
+                    panel.Stop()
+                elif panel.rc.state.Finished() and events == ['stop']:
+                    events.append('end')
+                    win.close()
+            self.assertEqual(view(stop), run.EXIT_OK)
+            self.assertEqual(events, ['stop', 'end'])
+            self.assertEqual((rc.state.Outcome(), rc.state.end['reason']), ('ok', 'stopped'))
+        finally:
+            runner.stop()
+            rc.Kill()
+            while rc.Poll(0.1):
+                pass
+
     def test_run_in_viewer(self):
         """ Run(viewer=v): the run in a dock of the viewer's window, which stays open for
         the results; closing it during the run asks, Stop closes it once written. """
@@ -998,6 +1313,16 @@ class Test_Run(unittest.TestCase):
             timer.cancel()
         self.assertLess(time.time() - t0, 60)
         self.assertTrue(os.path.isfile(os.path.join(sim, 'port_ut_1')))
+
+    def test_busy(self):
+        # a run going on in the simulation path: Run() and its cleanup keep away
+        sim = os.path.join(self.dir, 'sim')
+        _StatusFile(sim)
+        fdtd = _Model()
+        for kw in ({}, {'cleanup': True}, {'control': 'process'}):
+            with self.assertRaisesRegex(RuntimeError, 'a run is going on in'):
+                fdtd.Run(sim, **kw)
+        self.assertEqual(os.listdir(sim), [run.STATUS_FILE])
 
     def test_unknown_control(self):
         fdtd = _Model()

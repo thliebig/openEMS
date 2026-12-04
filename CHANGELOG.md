@@ -129,6 +129,20 @@ to what a user notices, in a few lines; the details belong in the commit.
   soon as they are written), and shows its field dumps and figures when it
   ends. After "Dump FD now" the frequency domain field dumps already show up
   while it runs.
+- **Runs in the background**, e.g. for scripts and agents:
+  `openems-run --detach <file.xml>` starts a run and returns at once;
+  `openems-run --status SIM` prints its state (`--json` as data),
+  `--send 'end-criteria -40' SIM` sends it a command (also `stop`, `kill`,
+  `dump-fd`, `max-timesteps <n>`) and reports openEMS's answer, and
+  `--attach SIM` follows it to its end, in the window or the console
+  (`--timeout S` stops following). `openems-view SIM` shows a run going on
+  there in its dock, and the results once it ends; closing the window leaves
+  it running. Every run of `openems-run`, `openems-view --run` and
+  `Run(control=...)` writes its status records (`openEMS_run.jsonl`) and its
+  output (`openEMS_run.log`) into the simulation path and takes the commands
+  appended to `openEMS_run.cmd` there, so it can be followed and controlled
+  this way too. While it runs, a second run in that path, and `Run()` or its
+  cleanup there, stop with an error that says so.
 - `openems-view --figures DIR` writes the values of each figure's curves and
   maps as JSON next to its PNG, as plotted.
 - Octave/Matlab: `RunOpenEMS` runs the simulation with `openems-run` (from

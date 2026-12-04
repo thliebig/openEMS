@@ -607,12 +607,22 @@ class RunPanel(QWidget):
         """ Start the run (unless started already) and follow it. """
         self.rc.on_text = self._OnText
         self.rc.on_record = self._OnRecord
-        if self.rc._proc is None:
+        if not self.rc.Started():
             self.rc.Start()
+        if self.Attached():
+            runner = getattr(self.rc, 'runner', None) or {}
+            self._Message('Watching a run started by pid {} on {} at {}: closing leaves it running.'.format(
+                runner.get('pid'), runner.get('host'),
+                time.strftime('%H:%M:%S', time.localtime(runner.get('started') or 0))))
         self.timer.start()
 
     def Running(self):
         return not self.rc.state.Finished()
+
+    def Attached(self):
+        """ Whether the run was started elsewhere (:class:`openEMS.run.AttachedRun`):
+        closing the panel's window leaves it running. """
+        return bool(getattr(self.rc, 'attached', False))
 
     #: the names of the tabs, for :meth:`SetTab`
     TABS = ('output', 'decay', 'probes')
@@ -729,7 +739,7 @@ class RunPanel(QWidget):
         with it, or stays, e.g. with Keep open). """
         if self._asking == 'close':
             return False   # asked already, that answer decides
-        if not self.Running():
+        if not self.Running() or self.Attached():
             return True
         box = QMessageBox(self)
         box.setWindowTitle('The simulation is running')
@@ -868,8 +878,8 @@ class RunPanel(QWidget):
     def _Enable(self):
         running = self.Running()
         loop = self._InLoop()
-        self.stop_btn.setEnabled(running and self.rc._proc is not None)
-        self.kill_btn.setEnabled(running and self.rc._proc is not None)
+        self.stop_btn.setEnabled(running and self.rc.Started())
+        self.kill_btn.setEnabled(running and self.rc.Started())
         self.dump_btn.setEnabled(loop)
         self.crit_none.setEnabled(loop)
         self.crit_spin.setEnabled(loop and not self.crit_none.isChecked())
@@ -1074,7 +1084,7 @@ class RunWindow(QMainWindow):
         if not self.panel.AskClose():
             event.ignore()
             return
-        if self.panel.Running():
+        if self.panel.Running() and not self.panel.Attached():
             # Stop chosen: close once the results are written
             event.ignore()
             return
@@ -1090,11 +1100,15 @@ def StopOnCtrlC(panel):
 
     Ctrl-C in the terminal stops the run of `panel`, a second one kills it,
     while the Qt event loop runs (the poll timer gives Python the chance).
-    Returns the previous handler for :func:`signal.signal`, or None.
+    A run started elsewhere goes on: Ctrl-C closes the window. Returns the
+    previous handler for :func:`signal.signal`, or None.
     """
     interrupts = []
 
     def on_sigint(signum, frame):
+        if panel.Attached():
+            panel.window().close()
+            return
         interrupts.append(1)
         if len(interrupts) == 1:
             sys.stderr.write('\nStopping the simulation; Ctrl-C again kills it\n')
@@ -1169,7 +1183,8 @@ class _CloseGuard(QObject):
 
     def eventFilter(self, obj, event):
         if obj is self.win and event.type() == QEvent.Type.Close:
-            if self.panel.Running() and (not self.panel.AskClose() or self.panel.Running()):
+            if self.panel.Running() and not self.panel.Attached() \
+                    and (not self.panel.AskClose() or self.panel.Running()):
                 event.ignore()   # Cancel, or Stop: closes once the results are written
                 return True
             self.win._settings.setValue('run_tab', self.panel.Tab())
@@ -1251,6 +1266,8 @@ def RunInViewer(rc, viewer, echo=True, name='Run', on_fd_dump=None):
             pass
     _Drain(rc, echo, name)
     outcome = rc.state.Outcome()
+    if outcome == 'running':   # watched only, and the window closed
+        return run.ExitStatus(rc.state)
     if outcome == 'ok' and not panel.message.text():
         panel._Message('The run has ended; its results are added to this window.')
     if outcome in ('killed', 'error') and win.isVisible():
@@ -1315,10 +1332,15 @@ def RunWindowed(rc, close=False, echo=True, name='openems-run'):
 def _Drain(rc, echo, name):
     """ After the event loop of a run: let a process killed or closed early
     end, collect the rest of its output; with `echo` the line "`name`: how
-    it ended" in the terminal. """
-    if rc._proc is not None:
+    it ended" in the terminal. A run started elsewhere goes on. """
+    if rc.attached:
+        rc.Poll()
+    elif rc.Started():
         deadline = time.time() + 30
         while rc.Poll(0.1) and time.time() < deadline:
             pass
     if echo:
-        sys.stderr.write('{}: {}\n'.format(name, rc.state.EndText()))
+        if rc.state.Finished():
+            sys.stderr.write('{}: {}\n'.format(name, rc.state.EndText()))
+        else:
+            sys.stderr.write('{}: stopped watching, the run goes on in {}\n'.format(name, rc.sim_path))

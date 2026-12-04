@@ -93,7 +93,8 @@ file:
     openems-run --json sim/model.xml                   # the progress as JSON lines
 
 Its exit status is 0 when the results are written (also after Stop), 1 when
-openEMS failed, 2 for wrong arguments and 3 when killed. In the console, a
+openEMS failed, 2 for wrong arguments, 3 when killed and 4 when a run it
+follows goes on (``--attach`` below). In the console, a
 line typed, or written to its stdin by a program, goes to openEMS as a
 command (see below), e.g. ``end-criteria -40``; the end of its stdin does not
 stop the run.
@@ -105,6 +106,53 @@ the frequency domain dumps show up while it runs. In Octave or Matlab,
 ``RunOpenEMS`` uses ``openems-run`` with ``Settings.RunControl = 'window'``
 (or ``'process'``), or with ``OPENEMS_RUN_CONTROL`` (``viewer`` runs as
 ``window`` there).
+
+In the background
+^^^^^^^^^^^^^^^^^
+
+Every run with run control (``openems-run``, ``openems-view --run``,
+``Run(control=...)``) writes three files into its simulation path, so that it
+can be followed and controlled from anywhere else, e.g. a second terminal, a
+script, or an AI agent whose commands may not block for long:
+
+========================= =====================================================
+file                      content
+========================= =====================================================
+``openEMS_run.jsonl``     the status records, one JSON object per line: first
+                          ``runner`` (``pid``, ``host``, ``started``,
+                          ``xml``, ``command``), then those of the protocol
+                          below (the progress at most once a second, and
+                          every one with an energy estimate), last ``exit``
+                          (``exit_code``, ``killed``, ``outcome``: ``ok``,
+                          ``error`` or ``killed``, ``status``: the exit
+                          status of ``openems-run``, ``message``)
+``openEMS_run.log``       the console output of openEMS
+``openEMS_run.cmd``       a line appended to it is a command to the run: those
+                          of the protocol, and ``kill``
+========================= =====================================================
+
+``openems-run`` uses them:
+
+.. code-block:: bash
+
+    openems-run --detach sim/model.xml --engine=cpu   # start it, return at once
+    openems-run --status sim                          # its state now; --json: as data
+    openems-run --send 'end-criteria -40' sim         # a command, with openEMS's answer
+    openems-run --send stop sim                       # stop it, the results are written
+    openems-run --attach sim                          # follow it to its end, in the window
+    openems-run --attach --no-gui --timeout 600 sim   # ... or the console, for 10 minutes
+
+``--attach`` ends with the exit status of the run, or 4 if it still runs
+(after ``--timeout``, Ctrl-C or closing the window, none of which stops it).
+``openems-view sim`` shows a run going on there in its dock, as with
+``--run``, and its results once it has ended; closing the window leaves it
+running. A script started with ``OPENEMS_RUN_CONTROL=process`` can be
+followed the same way.
+
+While a run goes on, a second one in the same simulation path is refused,
+and so are ``Run()`` and its cleanup there. A runner that is gone without
+saying so (killed, the computer switched off) no longer counts after 30
+seconds: it touches its status file every few seconds while it runs.
 
 The protocol
 ^^^^^^^^^^^^
@@ -162,7 +210,8 @@ API
 ^^^
 
 .. automodule:: openEMS.run
-    :members: RunControl, RunState, ProbeFile, ControlMode, OptionsToArgs, ArgsToOptions, SetupXML
+    :members: RunControl, AttachedRun, RunState, RunFiles, ProbeFile, LiveRun, CheckNoLiveRun, ControlMode,
+              OptionsToArgs, ArgsToOptions, SetupXML
 
 .. autoclass:: openEMS.Viewer.RunPanel.RunPanel
 

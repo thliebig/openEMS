@@ -61,9 +61,11 @@ def CleanupSimPath(sim_path, verbose=False, keep=()):
     Remove the known openEMS output files from `sim_path`, as
     ``Run(cleanup=True)`` does: only file patterns openEMS writes, and HDF5
     files with its fingerprint. The files `keep` stay, e.g. the setup to run
-    again.
+    again. A run going on in `sim_path` (see :mod:`openEMS.run`) raises
+    :class:`RuntimeError` instead.
     """
-    from openEMS import setup_file
+    from openEMS import run, setup_file
+    run.CheckNoLiveRun(sim_path)
     keep = set(os.path.abspath(k) for k in keep)
     # Whitelist of plain glob patterns — always deleted when matched.
     # Extend this list as new output file types are added to openEMS.
@@ -76,7 +78,7 @@ def CleanupSimPath(sim_path, verbose=False, keep=()):
         'openEMS_stats.txt',
         'debugCSX.xml',
         # the setup Run() writes, with the stored results
-    ] + setup_file.SetupFiles(setup_file.RUN_SETUP)
+    ] + setup_file.SetupFiles(setup_file.RUN_SETUP) + list(run.RUN_FILES)
     for pattern in _ALWAYS_DELETE:
         for f in glob.glob(os.path.join(sim_path, pattern)):
             if os.path.isfile(f) and os.path.abspath(f) not in keep:

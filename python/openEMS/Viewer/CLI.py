@@ -29,6 +29,8 @@ outputs, with the view and output options of ``csxcad-view``.
 
 With ``--run`` it runs the simulation first, in the dock "Simulation" of
 the window (see :mod:`openEMS.run`), and adds the results when the run ends.
+A run going on in the simulation path, started elsewhere, shows in that
+dock the same way (:class:`openEMS.run.AttachedRun`).
 """
 
 import argparse
@@ -47,6 +49,9 @@ below results/fields, hidden at first; --describe lists them with their
 settings.
 The metal edges of a run with debug_PEC=True (PEC_dump.vtp) are the hidden
 item results/debug/PEC_dump.vtp.
+A run going on in SIM_PATH (openems-run --detach, Run(control=...) of a
+script) shows in the dock "Simulation", and its results once it has ended;
+closing the window leaves it running.
 The view options are those of csxcad-view (--list-view-keys explains them).
 
 examples:
@@ -76,6 +81,11 @@ def _Parser():
                    help='run the simulation first, in a dock of the window, and show its results when it '
                         'ends; the rest of the command line are openEMS options, e.g. --run --engine=gpu')
     return p
+
+
+def _SimDir(sim_path):
+    """ The simulation path of `sim_path`, a simulation path or an XML file in one. """
+    return sim_path if os.path.isdir(sim_path) else os.path.dirname(os.path.abspath(sim_path))
 
 
 def Load(sim_path):
@@ -195,8 +205,8 @@ def AddResults(v, FDTD, results, sim_dir, args, visible=None):
     return wrong.errors + UnknownPaths(v, ViewFromArgs(args))
 
 
-def RunAndShow(v, FDTD, results, sim_dir, args):
-    """ RunAndShow(v, FDTD, results, sim_dir, args)
+def RunAndShow(v, FDTD, results, sim_dir, args, rc=None):
+    """ RunAndShow(v, FDTD, results, sim_dir, args, rc=None)
 
     ``openems-view --run``: run the simulation in the dock "Simulation" of
     the window of the viewer `v` (see
@@ -204,7 +214,9 @@ def RunAndShow(v, FDTD, results, sim_dir, args):
     then add its results to `v` and show them there until the window is
     closed. Returns the exit status of ``openems-run``. After "Dump FD now"
     the frequency domain dumps show up from copies: openEMS writes them again
-    at the end, which an open file could keep it from.
+    at the end, which an open file could keep it from. With `rc`, an
+    :class:`openEMS.run.AttachedRun`, it follows a run going on in `sim_dir`
+    instead; closing the window leaves that run going on.
     """
     import shutil
     import tempfile
@@ -212,10 +224,11 @@ def RunAndShow(v, FDTD, results, sim_dir, args):
     from openEMS.Viewer import FieldSlices
     from openEMS.Viewer.RunPanel import RunInViewer
     from CSXCAD.Viewer import GUI
-    xml = run.SetupXML(args.sim_path)
-    if args.cleanup:
-        run.CleanupForRun(sim_dir, xml)
-    rc = run.RunControl(xml, sim_dir, args.run)
+    if rc is None:
+        xml = run.SetupXML(args.sim_path)
+        if args.cleanup:
+            run.CleanupForRun(sim_dir, xml)
+        rc = run.RunControl(xml, sim_dir, args.run)
     snapshots = {}   # tree path -> item from a copy
     snapshot_dir = []
 
@@ -258,6 +271,8 @@ def RunAndShow(v, FDTD, results, sim_dir, args):
     finally:
         for d in snapshot_dir:
             shutil.rmtree(d, ignore_errors=True)
+    if rc.attached and status == run.EXIT_RUNNING:
+        return 0   # closed while watching: the run goes on
     return status
 
 
@@ -292,6 +307,12 @@ def Main(argv=None):
     elif args.cleanup:
         print('openems-view: --cleanup only goes with --run', file=sys.stderr)
         return 2
+    from openEMS import run
+    live = run.LiveRun(_SimDir(args.sim_path))
+    if live is not None and args.run is not None:
+        print('openems-view: {}; openems-view {} shows it'.format(
+            run.BusyText(_SimDir(args.sim_path), live), args.sim_path), file=sys.stderr)
+        return 2
     try:
         FDTD, results, sim_dir = Load(args.sim_path)
         from CSXCAD.Viewer import Viewer
@@ -305,6 +326,12 @@ def Main(argv=None):
         return 1
     if args.run is not None:
         return RunAndShow(v, FDTD, results, sim_dir, args)
+    if live is not None:
+        if want_window and run.HaveDisplay():
+            # the run in the dock, its results once it has ended
+            return RunAndShow(v, FDTD, results, sim_dir, args, rc=run.AttachedRun(sim_dir))
+        print('openems-view: a run is going on in {}, its results may be incomplete '
+              '(openems-run --status {})'.format(sim_dir, sim_dir), file=sys.stderr)
     errors = AddResults(v, FDTD, results, sim_dir, args)
     if errors:
         for e in errors:
