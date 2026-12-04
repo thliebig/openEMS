@@ -22,7 +22,7 @@ import numpy as np
 from CSXCAD import ContinuousStructure
 from CSXCAD.CSProperties import CSPropExcitation, CSPropProbeBox
 from CSXCAD.CSRectGrid import CoordinateSystem
-from openEMS.ports import (LumpedPort, RectWGPort, WaveguidePort,
+from openEMS.ports import (Port, LumpedPort, RectWGPort, WaveguidePort,
                             CircWGPort, CoaxialPort, StripLinePort, CPWPort, CurvePort)
 
 C0 = 299792458.0  # speed of light
@@ -90,6 +90,42 @@ def _make_csx_tl():
     grid.SetLines('y', np.linspace(-8, 8, 20))
     grid.SetLines('z', np.linspace(-10, 10, 20))
     return csx
+
+
+class Test_PortCalcPort(unittest.TestCase):
+    class SyntheticPort(Port):
+        def ReadUIData(self, sim_path, freq, signal_type='pulse'):
+            self.uf_tot = np.array([2.0 + 1j, 1.0 - 2j])
+            self.if_tot = np.array([0.02 + 0.01j, 0.04 + 0.01j])
+            self.ut_tot = np.array([2.0, 4.0, 6.0])
+            self.it_tot = np.array([0.02, 0.04, 0.06])
+
+    def _calculate(self, impedance):
+        port = self.SyntheticPort(None, 1, [0, 0, 0], [1, 1, 1], 0)
+        port.CalcPort(None, np.array([1e9, 2e9]), ref_impedance=impedance)
+        return port
+
+    def test_numpy_scalars_match_builtin_float(self):
+        reference = self._calculate(50.0)
+        # Allow float32 relative precision and rounding near zero.
+        for dtype in (np.float32, np.float64, np.int32, np.int64):
+            with self.subTest(dtype=dtype):
+                port = self._calculate(dtype(50))
+                for attr in ('ut_inc', 'ut_ref', 'it_inc', 'it_ref',
+                             'uf_inc', 'uf_ref', 'if_inc', 'if_ref'):
+                    np.testing.assert_allclose(
+                        getattr(port, attr), getattr(reference, attr), rtol=1e-7, atol=1e-12
+                    )
+
+    def test_array_reference_only_separates_frequency_domain_waves(self):
+        reference = self._calculate(50.0)
+        port = self._calculate(np.full(2, 50.0))
+        for attr in ('uf_inc', 'uf_ref', 'if_inc', 'if_ref'):
+            np.testing.assert_allclose(
+                getattr(port, attr), getattr(reference, attr), rtol=1e-7, atol=1e-12
+            )
+        for attr in ('ut_inc', 'ut_ref', 'it_inc', 'it_ref'):
+            self.assertFalse(hasattr(port, attr))
 
 
 class Test_LumpedPort(unittest.TestCase):
