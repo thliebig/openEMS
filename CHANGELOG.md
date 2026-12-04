@@ -129,6 +129,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   soon as they are written), and shows its field dumps and figures when it
   ends. After "Dump FD now" the frequency domain field dumps already show up
   while it runs.
+- `openems-view --figures DIR` writes the values of each figure's curves and
+  maps as JSON next to its PNG, as plotted.
 - Octave/Matlab: `RunOpenEMS` runs the simulation with `openems-run` (from
   the Python interface) with `Settings.RunControl = 'window'`, in its window,
   which closes when the run ends, or `'process'` in the console; the

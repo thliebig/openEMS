@@ -67,7 +67,8 @@ def _Parser():
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('sim_path', nargs='?', help='simulation path, or an XML file written by Write2XML')
     AddViewArguments(p)
-    p.add_argument('--figures', metavar='DIR', help='write every figure as PNG into DIR')
+    p.add_argument('--figures', metavar='DIR', help='write every figure as PNG into DIR, and the data of '
+                                                    'its curves and maps as JSON next to it')
     p.add_argument('--no-fields', action='store_true', help='do not add the field dumps')
     p.add_argument('--cleanup', action='store_true',
                    help='with --run: remove the known openEMS output files from the simulation path first')
@@ -311,7 +312,7 @@ def Main(argv=None):
         return 1
     try:
         if args.figures:
-            v.SaveFigures(args.figures)
+            v.SaveFigures(args.figures, data=True)
         WriteOutputs(v, args, prog='openems-view')
     except (ValueError, KeyError) as err:
         print('openems-view: {}'.format(ErrorText(err)), file=sys.stderr)

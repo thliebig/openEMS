@@ -154,7 +154,17 @@ class Test_ViewCLI(unittest.TestCase):
 
         figs = os.path.join(self.dir, 'figs')
         self.assertEqual(run('--figures', figs)[0], 0)
-        self.assertEqual(os.listdir(figs), ['Feed_point.png'])
+        self.assertEqual(sorted(os.listdir(figs)), ['Feed_point.json', 'Feed_point.png'])
+        # the values of the curves next to the image, as plotted
+        with open(os.path.join(figs, 'Feed_point.json')) as f:
+            data = json.load(f)
+        self.assertEqual(data['name'], 'Feed point')
+        lines = [c for c in data['curves'] if c['kind'] == 'line']
+        self.assertTrue(lines)
+        self.assertTrue(all(len(c['x']) == len(c['y']) > 1 for c in lines))
+        self.assertEqual(len(data['axes']), 2)
+        self.assertTrue(data['axes'][1]['xlabel'])   # shared: at the bottom only
+        self.assertEqual(sorted(set(c['axes'] for c in lines)), [0, 1])
 
         # mistakes stop it, naming what is valid
         code, _, err = run('--print-view', '--set', 'items={"results/fields/Et": {"quantity": "q"}}')
