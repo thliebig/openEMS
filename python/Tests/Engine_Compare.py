@@ -46,6 +46,13 @@
      absorber_x: a local absorber normal to x next to a tile border, which
        the GPU engine does not block (its tiles split x)
 
+   gpu-reference-wavefront, gpu-wavefront: 2.5D on-chip multi-timestep
+   wavefront forced (OPENEMS_GPU_WAVEFRONT=2, OPENEMS_GPU_WAVEFRONT_TILE=8:8:4,
+   OPENEMS_GPU_WAVEFRONT_MAX_PYRAMID=1.0): bit-identical to the same
+   backend's flat sweep on every eligible case (including wavefront_edges,
+   which merges nearby pyramids across tile borders, writes on the last
+   CM_SKIP line, and ends on an odd timestep count)
+
    gpu (skipped without a GPU device)
      max. deviation < 1e-4 of the peak value, per probe file and per field dump
      on the cell model: within 1e-5 of gpu-reference, probes and field dumps;
@@ -673,6 +680,72 @@ def case_coax_resonator():
     return FDTD, CSX
 
 
+def case_wavefront_edges():
+    """ forced wavefront edge cases: tile-border-straddling excitations whose
+        2K-dilated footprints merge into one pyramid, a separate excitation on
+        the last x-line (CM_SKIP for currents), dispersive blocks straddling
+        tile borders, and an odd NrTS triggering the K=1 fused remainder """
+    FDTD = openEMS(NrTS=151, EndCriteria=0)
+    FDTD.SetGaussExcite(5.5e9, 4.5e9)
+    FDTD.SetBoundaryCond(['PML_8', 'PMC', 'PML_8', 'PML_8', 'PML_8', 'PML_8'])
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(unit)
+    mesh.AddLine('x', np.arange(0, 25.0, 1.0))
+    mesh.AddLine('y', np.arange(0, 25.0, 1.0))
+    mesh.AddLine('z', np.arange(0, 25.0, 1.0))
+    # two nearby excitations straddling the 8:8:4 owned tile borders (x=12, y=10, z=10)
+    # separated by 2 cells so their 2K=4 dilated boxes merge into one pyramid
+    CSX.AddExcitation('exc1', exc_type=0, exc_val=[0, 0, 1]).AddBox([9, 10, 10], [10, 12, 12])
+    CSX.AddExcitation('exc2', exc_type=0, exc_val=[0, 0, 0.5]).AddBox([12, 10, 10], [13, 12, 12])
+    # separate E and H excitations on the last x-line (x=24, PMC wall: tangential E active, I is CM_SKIP)
+    CSX.AddExcitation('exc_wall', exc_type=0, exc_val=[0, 1, 0]).AddBox([24, 10, 10], [24, 12, 12])
+    CSX.AddExcitation('exc_wall_h', exc_type=2, exc_val=[0, 0, 1]).AddBox([24, 10, 10], [24, 12, 12])
+    lor = CSPropLorentzMaterial(CSX.GetParameterSet(), order=1)
+    lor.SetName('lor')
+    lor.SetDispersiveMaterialProperty(0, eps_plasma=4e9, eps_pole_freq=3e9, eps_relax=1e-9)
+    CSX.AddProperty(lor)
+    lor.AddBox([15, 10, 10], [18, 14, 14], priority=10)
+    deb = CSPropDebyeMaterial(CSX.GetParameterSet(), order=1, epsilon=3, kappa=0.05)
+    deb.SetName('deb')
+    deb.SetDispersiveMaterialProperty(0, eps_delta=1.5, eps_relax=5e-11)
+    CSX.AddProperty(deb)
+    deb.AddBox([19, 10, 10], [21, 14, 14], priority=10)
+    CSX.AddProbe('et', p_type=2).AddPoint([14, 12, 12])
+    CSX.AddProbe('ht', p_type=3).AddPoint([14, 12, 12])
+    CSX.AddProbe('ht_wall', p_type=3).AddPoint([24, 11, 11])
+    CSX.AddDump('Et', dump_type=0, file_type=1).AddBox([0, 0, 12], [24, 24, 12])
+    CSX.AddDump('Ef', dump_type=10, file_type=1, frequency=[4e9]).AddBox([8, 8, 12], [24, 16, 12])
+    return FDTD, CSX
+
+
+def case_wavefront_multipole():
+    """ 3-pole Debye (>2 state floats per component): K=2 wavefront must reject
+        and automatically downgrade to K=1 wavefront during auto-trials """
+    FDTD = openEMS(NrTS=120, EndCriteria=0)
+    FDTD.SetGaussExcite(5.5e9, 4.5e9)
+    FDTD.SetBoundaryCond(['PML_8']*6)
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(unit)
+    mesh.AddLine('x', np.arange(0, 25.0, 1.0))
+    mesh.AddLine('y', np.arange(0, 25.0, 1.0))
+    mesh.AddLine('z', np.arange(0, 25.0, 1.0))
+    CSX.AddExcitation('exc', exc_type=0, exc_val=[0, 0, 1]).AddBox([10, 12, 11], [10, 12, 13])
+    deb3 = CSPropDebyeMaterial(CSX.GetParameterSet(), order=3, epsilon=2.2)
+    deb3.SetName('deb3')
+    deb3.SetDispersiveMaterialProperty(0, eps_delta=0.4, eps_relax=2e-11)
+    deb3.SetDispersiveMaterialProperty(1, eps_delta=0.3, eps_relax=5e-11)
+    deb3.SetDispersiveMaterialProperty(2, eps_delta=0.2, eps_relax=1e-10)
+    CSX.AddProperty(deb3)
+    deb3.AddBox([12, 10, 10], [15, 14, 14], priority=10)
+    CSX.AddProbe('et', p_type=2).AddPoint([14, 12, 12])
+    CSX.AddProbe('ht', p_type=3).AddPoint([14, 12, 12])
+    return FDTD, CSX
+
+
 # (name, case)
 cases = [('excitation',             case_excitation),
          ('pml',                    case_pml),
@@ -699,7 +772,9 @@ cases = [('excitation',             case_excitation),
          ('graded_mesh',            case_graded_mesh),
          ('pml_graded',             case_pml_graded),
          ('dumps_snapshot_host_dft', case_dumps_snapshot),
-         ('sar',                    case_sar)]
+         ('sar',                    case_sar),
+         ('wavefront_multipole',    case_wavefront_multipole),
+         ('wavefront_edges',        case_wavefront_edges)]
 
 # environment of a case: the frequency domain dumps of dumps_snapshot without device sums,
 # summed on the host from the snapshots
@@ -720,8 +795,8 @@ DEVICE_DFT_BACKENDS = ('HIP',)
 FUSED_BACKENDS = ('HIP',)
 # the engines compared with basic: all of them, or those of OPENEMS_ENGINE (run_testsuite.py --engine)
 ENGINE_SETS = {'cpu': ('cpu', 'cpu-blocked'),
-               'gpu': ('cpu-ref', 'gpu-reference', 'gpu-reference-blocked', 'gpu', 'gpu-blocked'),
-               'gpu-reference': ('cpu-ref', 'gpu-reference', 'gpu-reference-blocked', 'gpu', 'gpu-blocked'),
+               'gpu': ('cpu-ref', 'gpu-reference', 'gpu-reference-blocked', 'gpu-reference-wavefront', 'gpu', 'gpu-blocked', 'gpu-wavefront'),
+               'gpu-reference': ('cpu-ref', 'gpu-reference', 'gpu-reference-blocked', 'gpu-reference-wavefront', 'gpu', 'gpu-blocked', 'gpu-wavefront'),
                'multithreaded': ('multithreaded',), 'sse': ('multithreaded',),
                'sse-compressed': ('multithreaded',), 'fastest': ('multithreaded',),
                'basic': ()}
@@ -740,14 +815,27 @@ gpu_tiled_cases = []   # blocked across tile borders: more than one tile
 gpu_tiled2_cases = []   # blocked across tile borders along both axes the GPU engine tiles
 cpu_tiled_cases = []   # blocked across tile borders along both axes the CPU engine tiles
 gpu_fused_cases = []   # the gpu run with the fused step
+gpu_ref_wf_cases = []  # the reference backend run with wavefront K=2
+gpu_wf_cases = []      # the device backend run with wavefront K=2
 for name, case in cases:
     print(f'Testing case: {name}')
     if only:
         engines = ('basic',) + ENGINE_SETS[only]
     else:
-        engines = ('basic', 'cpu-ref', 'gpu-reference', 'gpu-reference-blocked', 'gpu', 'gpu-blocked', 'cpu', 'cpu-blocked')
+        engines = ('basic', 'cpu-ref', 'gpu-reference', 'gpu-reference-blocked', 'gpu-reference-wavefront',
+                   'gpu', 'gpu-blocked', 'gpu-wavefront', 'cpu', 'cpu-blocked')
         if name.startswith(('cylinder', 'multigrid')):
             engines += ('multithreaded',)   # the basic engine on a cylindrical mesh against the default one
+    if name in ('materials', 'wavefront_edges'):
+        if 'gpu-reference-wavefront' in engines:
+            engines += ('gpu-reference-wf1', 'gpu-reference-wf-trial')
+        if 'gpu-wavefront' in engines:
+            engines += ('gpu-wf1', 'gpu-wf-trial')
+    elif name in ('steady_state', 'wavefront_multipole'):
+        if 'gpu-reference-wavefront' in engines:
+            engines += ('gpu-reference-wf-trial',)
+        if 'gpu-wavefront' in engines:
+            engines += ('gpu-wf-trial',)
     paths = {engine: os.path.join(tempfile.gettempdir(), f'Engine_Compare_{name}_{engine}') for engine in engines}
     os.environ.update(CASE_ENV.get(name, {}))
     try:
@@ -757,12 +845,32 @@ for name, case in cases:
             # tiles and the flat sweep tried for a tiny time each, so the engine switches between them
             # on every call at the start, then keeps one
             os.environ['OPENEMS_CPU_TBLOCK'] = '2:5,3:7' if engine=='cpu-blocked' else '0'
-            # the GPU engine flat, and blocked in tiles of 5 lines and 2 timesteps
-            os.environ['OPENEMS_GPU_TBLOCK'] = '2:5' if engine.endswith('-blocked') else '0'
+            # the GPU engine flat, blocked in tiles of 5 lines and 2 timesteps, wavefront K=1/2, or deferred auto-trials
+            if engine.endswith('-wf-trial'):
+                os.environ.pop('OPENEMS_GPU_TBLOCK', None)
+                os.environ.pop('OPENEMS_GPU_WAVEFRONT', None)
+                os.environ['OPENEMS_GPU_WAVEFRONT_TILE'] = '8:8:4'
+                os.environ['OPENEMS_GPU_WAVEFRONT_MAX_PYRAMID'] = '1.0'
+                os.environ['OPENEMS_GPU_TRIAL'] = '1e-9'
+            else:
+                os.environ['OPENEMS_GPU_TBLOCK'] = '2:5' if engine.endswith('-blocked') else '0'
+                if engine.endswith('-wavefront'):
+                    os.environ['OPENEMS_GPU_WAVEFRONT'] = '2'
+                    # use larger (still multi-tile) tiles on CPU for the 100k-step coax_resonator
+                    os.environ['OPENEMS_GPU_WAVEFRONT_TILE'] = '16:12:8' if (engine=='gpu-reference-wavefront' and name=='coax_resonator') else '8:8:4'
+                    os.environ['OPENEMS_GPU_WAVEFRONT_MAX_PYRAMID'] = '1.0'
+                elif engine.endswith('-wf1'):
+                    os.environ['OPENEMS_GPU_WAVEFRONT'] = '1'
+                    os.environ.pop('OPENEMS_GPU_WAVEFRONT_TILE', None)
+                    os.environ['OPENEMS_GPU_WAVEFRONT_MAX_PYRAMID'] = '1.0'
+                else:
+                    os.environ['OPENEMS_GPU_WAVEFRONT'] = '0'
+                    os.environ.pop('OPENEMS_GPU_WAVEFRONT_TILE', None)
+                    os.environ.pop('OPENEMS_GPU_WAVEFRONT_MAX_PYRAMID', None)
+                # the flat GPU run: the fused step and the two updates tried for a tiny time each, so it switches between
+                # them; the blocked and wavefront runs keep their configured mode
+                os.environ['OPENEMS_GPU_TRIAL'] = '0' if engine.endswith(('-blocked', '-wavefront', '-wf1')) else '1e-9'
             os.environ['OPENEMS_CPU_TRIAL'] = '1e-9'
-            # the flat GPU run: the fused step and the two updates tried for a tiny time each, so it switches between
-            # them; the blocked one keeps its tile
-            os.environ['OPENEMS_GPU_TRIAL'] = '0' if engine.endswith('-blocked') else '1e-9'
             # the CPU engine as the GPU kernels compute: generic kernels (no FMA), the runs along z
             for var, val in (('OPENEMS_CPU_ISA', 'generic'), ('OPENEMS_CPU_FAST_AXIS', 'z')):
                 if engine=='cpu-ref':
@@ -770,10 +878,17 @@ for name, case in cases:
                 else:
                     os.environ.pop(var, None)
             logs[engine] = run_captured(case, paths[engine], {'cpu-blocked': 'cpu', 'cpu-ref': 'cpu', 'gpu-blocked': 'gpu',
-                                                              'gpu-reference-blocked': 'gpu-reference'}.get(engine, engine))
+                                                              'gpu-wavefront': 'gpu', 'gpu-wf1': 'gpu', 'gpu-wf-trial': 'gpu',
+                                                              'gpu-reference-blocked': 'gpu-reference',
+                                                              'gpu-reference-wavefront': 'gpu-reference',
+                                                              'gpu-reference-wf1': 'gpu-reference',
+                                                              'gpu-reference-wf-trial': 'gpu-reference'}.get(engine, engine))
     finally:
         del os.environ['OPENEMS_CPU_TBLOCK']
-        del os.environ['OPENEMS_GPU_TBLOCK']
+        os.environ.pop('OPENEMS_GPU_TBLOCK', None)
+        os.environ.pop('OPENEMS_GPU_WAVEFRONT', None)
+        os.environ.pop('OPENEMS_GPU_WAVEFRONT_TILE', None)
+        os.environ.pop('OPENEMS_GPU_WAVEFRONT_MAX_PYRAMID', None)
         del os.environ['OPENEMS_CPU_TRIAL']
         del os.environ['OPENEMS_GPU_TRIAL']
         os.environ.pop('OPENEMS_CPU_ISA', None)
@@ -810,6 +925,39 @@ for name, case in cases:
             diff, _, _, _ = compare_outputs(paths['gpu-reference'], paths['gpu-reference-blocked'])
             assert not diff, f'FAIL [{name}]: the blocked reference backend differs from its flat sweep in: {", ".join(n for n, _ in diff)}'
             print('  reference backend blocked: bit-identical to its flat sweep')
+        if 'gpu-reference-wavefront' in engines:
+            if name in ('cylinder_closed', 'wavefront_multipole'):
+                assert 'Engine_GPU: wavefront K=2' not in logs['gpu-reference-wavefront'], \
+                    f'FAIL [{name}]: wavefront K=2 should not activate on {name}'
+            if 'Engine_GPU: wavefront K=2' in logs['gpu-reference-wavefront']:
+                gpu_ref_wf_cases.append(name)
+                if name=='wavefront_edges':
+                    assert '2 disjoint pyramid(s)' in logs['gpu-reference-wavefront'], \
+                        f'FAIL [{name}]: expected nearby excitations to merge into 2 disjoint pyramids'
+                if name=='steady_state':
+                    assert '1 disjoint pyramid(s)' in logs['gpu-reference-wavefront'], \
+                        f'FAIL [{name}]: read-only SteadyState probes should not create extra pyramids'
+                diff, _, _, _ = compare_outputs(paths['gpu-reference'], paths['gpu-reference-wavefront'])
+                assert not diff, f'FAIL [{name}]: the wavefront reference backend differs from its flat sweep in: {", ".join(n for n, _ in diff)}'
+                print('  reference backend wavefront: bit-identical to its flat sweep')
+            elif name in ('excitation', 'pml', 'materials', 'absorbers', 'absorber_x', 'steady_state', 'wavefront_edges'):
+                assert False, f'FAIL [{name}]: reference backend did not run wavefront K=2'
+        if 'gpu-reference-wf1' in engines:
+            assert 'Engine_GPU: wavefront K=1' in logs['gpu-reference-wf1'], \
+                f'FAIL [{name}]: reference backend did not run wavefront K=1'
+            diff, _, _, _ = compare_outputs(paths['gpu-reference'], paths['gpu-reference-wf1'])
+            assert not diff, f'FAIL [{name}]: the K=1 wavefront reference backend differs from its flat sweep in: {", ".join(n for n, _ in diff)}'
+            print('  reference backend wavefront K=1: bit-identical to its flat sweep')
+        if 'gpu-reference-wf-trial' in engines:
+            if name=='wavefront_multipole':
+                assert 'Engine_GPU: wavefront K=1' in logs['gpu-reference-wf-trial'] and 'Engine_GPU: wavefront K=2' not in logs['gpu-reference-wf-trial'], \
+                    f'FAIL [{name}]: reference backend auto-trial did not downgrade K=2 -> K=1'
+            else:
+                assert 'Engine_GPU: wavefront K=2' in logs['gpu-reference-wf-trial'] and 'Engine_GPU: tried' in logs['gpu-reference-wf-trial'], \
+                    f'FAIL [{name}]: reference backend auto-trial did not trial wavefront K=2'
+            diff, _, _, _ = compare_outputs(paths['gpu-reference'], paths['gpu-reference-wf-trial'])
+            assert not diff, f'FAIL [{name}]: reference backend wavefront auto-trial differs from its flat sweep in: {", ".join(n for n, _ in diff)}'
+            print('  reference backend wavefront trials: bit-identical to its flat sweep')
 
     if 'cpu' in engines:
         assert 'Create FDTD engine (CPU' in logs['cpu'], f'FAIL [{name}]: engine=cpu did not create the CPU engine'
@@ -866,6 +1014,46 @@ for name, case in cases:
                 diff, _, _, _ = compare_outputs(paths['gpu'], paths['gpu-blocked'])
                 assert not diff, f'FAIL [{name}]: the blocked {backend} backend differs from its flat sweep in: {", ".join(n for n, _ in diff)}'
                 print(f'  {backend} backend blocked: bit-identical to its flat sweep')
+            if 'gpu-wavefront' in engines:
+                if name in ('cylinder_closed', 'wavefront_multipole'):
+                    assert 'Engine_GPU: wavefront K=2' not in logs['gpu-wavefront'], \
+                        f'FAIL [{name}]: {backend} backend should not run wavefront K=2 on {name}'
+                if 'Engine_GPU: wavefront K=2' in logs['gpu-wavefront']:
+                    gpu_wf_cases.append(name)
+                    if name=='wavefront_edges':
+                        assert '2 disjoint pyramid(s)' in logs['gpu-wavefront'], \
+                            f'FAIL [{name}]: {backend} expected 2 disjoint pyramids'
+                    if name=='steady_state':
+                        assert '1 disjoint pyramid(s)' in logs['gpu-wavefront'], \
+                            f'FAIL [{name}]: {backend} read-only SteadyState probes should not create extra pyramids'
+                    diff, _, _, _ = compare_outputs(paths['gpu'], paths['gpu-wavefront'])
+                    assert not diff, f'FAIL [{name}]: the wavefront {backend} backend differs from its flat sweep in: {", ".join(n for n, _ in diff)}'
+                    print(f'  {backend} backend wavefront: bit-identical to its flat sweep')
+                elif name in ('excitation', 'pml', 'materials', 'absorbers', 'absorber_x', 'steady_state', 'wavefront_edges'):
+                    assert False, f'FAIL [{name}]: the {backend} backend did not run wavefront K=2'
+            if 'gpu-wf1' in engines:
+                assert 'Engine_GPU: wavefront K=1' in logs['gpu-wf1'], \
+                    f'FAIL [{name}]: the {backend} backend did not run wavefront K=1'
+                diff, _, _, _ = compare_outputs(paths['gpu'], paths['gpu-wf1'])
+                assert not diff, f'FAIL [{name}]: the K=1 wavefront {backend} backend differs from its flat sweep in: {", ".join(n for n, _ in diff)}'
+                print(f'  {backend} backend wavefront K=1: bit-identical to its flat sweep')
+            if 'gpu-wf-trial' in engines:
+                if name=='wavefront_multipole':
+                    if backend in FUSED_BACKENDS:
+                        assert 'Engine_GPU: wavefront K=2' not in logs['gpu-wf-trial'] and 'Engine_GPU: wavefront K=1' not in logs['gpu-wf-trial'] and 'Engine_GPU: fused step' in logs['gpu-wf-trial'], \
+                            f'FAIL [{name}]: {backend} auto-trial did not fall back from rejected K=2 to fused step'
+                    else:
+                        assert 'Engine_GPU: wavefront K=1' in logs['gpu-wf-trial'] and 'Engine_GPU: wavefront K=2' not in logs['gpu-wf-trial'], \
+                            f'FAIL [{name}]: {backend} auto-trial did not downgrade K=2 -> K=1'
+                else:
+                    assert 'Engine_GPU: wavefront K=2' in logs['gpu-wf-trial'] and 'Engine_GPU: tried' in logs['gpu-wf-trial'], \
+                        f'FAIL [{name}]: {backend} auto-trial did not trial wavefront K=2'
+                    if backend in FUSED_BACKENDS:
+                        assert 'Engine_GPU: wavefront K=1' not in logs['gpu-wf-trial'], \
+                            f'FAIL [{name}]: {backend} auto-trial should not run standalone wavefront K=1'
+                diff, _, _, _ = compare_outputs(paths['gpu'], paths['gpu-wf-trial'])
+                assert not diff, f'FAIL [{name}]: {backend} wavefront auto-trial differs from its flat sweep in: {", ".join(n for n, _ in diff)}'
+                print(f'  {backend} backend wavefront trials: bit-identical to its flat sweep')
             # the kernels of the reference backend on the same data
             if 'gpu-reference' in engines:
                 diff, _, _, worst = compare_outputs(paths['gpu-reference'], paths['gpu'])
@@ -896,6 +1084,10 @@ if not only or 'gpu-reference' in ENGINE_SETS[only]:
     print(f'  across tile borders along both axes in {len(gpu_tiled2_cases)}: {", ".join(gpu_tiled2_cases)}')
     assert gpu_tiled2_cases, 'FAIL: the GPU engine blocked in no case across tile borders along both axes'
     assert 'absorbers' in gpu_tiled_cases, 'FAIL: the GPU engine did not block the absorbers case across tile borders'
+    assert gpu_ref_wf_cases, 'FAIL: the reference backend ran wavefront in no case'
+    print(f'GPU reference backend wavefront in {len(gpu_ref_wf_cases)} cases: {", ".join(gpu_ref_wf_cases)}')
+if gpu_wf_cases:
+    print(f'GPU device backend wavefront in {len(gpu_wf_cases)} cases: {", ".join(gpu_wf_cases)}')
 if gpu_fused_cases:
     print(f'GPU engine fused in {len(gpu_fused_cases)} cases: {", ".join(gpu_fused_cases)}')
 print('PASS')
