@@ -305,6 +305,16 @@ jobs:
             exit 1
           fi
 
+          # The CSXCAD Python module needs Cython 3.0 or newer; older
+          # distributions (Debian oldstable, AlmaLinux 8 and 9) ship 0.29 or older.
+          if ! python3 -c "import sys, Cython; sys.exit(int(Cython.__version__.split('.')[0]) < 3)"; then
+            pip_break=""
+            if pip3 install --help | grep -q break-system-packages; then
+              pip_break="--break-system-packages"
+            fi
+            pip3 install --user $pip_break "cython>=3.0"
+          fi
+
       - name: Install ROCm (AMD's Python wheels)
         if: matrix.os.gpu == 'rocm'
         run: |
