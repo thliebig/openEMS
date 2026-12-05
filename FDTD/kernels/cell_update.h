@@ -234,6 +234,162 @@ CM_FN float cm_component_value(CM_GLOBAL const CM_Combo& cb, CM_PRIVATE const CM
 	return cm_apply_component(cb, F, n, line, z, x, curl, slot, store, sout);
 }
 
+//! Multi-step wavefront component update carrying up to \a MAX_CF (0, 1 or 2) state floats in scalar registers (s0, s1).
+//! LOAD reads initial state from F.state; \a store writes updated state to sout. Bit-identical to cm_component_value().
+template <bool HAS_DISP, int MAX_CF, bool LOAD>
+CM_FN float cm_component_reg(CM_GLOBAL const CM_Combo& cb, CM_PRIVATE const CM_Field& F, int n, uint64_t line, unsigned int z,
+                             float x, float curl, uint32_t slot, CM_PRIVATE float& s0, CM_PRIVATE float& s1, bool store, CM_GLOBAL float* sout)
+{
+	const uint8_t cls = cb.cls[n];
+	if (cls==CM_SKIP)
+		return x;
+	if (cls==CM_ZERO)
+		return 0.0f;
+	const float a = CM_FACTOR(cb, F, n, line);
+	const float gf = F.gz[n][z];
+	if (cls==CM_LOSSLESS)
+		return x + a*gf*curl;
+	if (cls==CM_LOSSY)
+		return cb.vv[n]*x + a*gf*curl;
+	if (MAX_CF==0)
+		return x;
+	CM_GLOBAL const CM_Comp& c = cb.c[n];
+	if (cls==CM_UPML)
+	{
+		const uint64_t o = c.state*F.numSlots + slot;
+		const float fl = LOAD ? F.state[o] : s0;
+		const float Fn = cb.vv[n]*fl + a*gf*curl;
+		s0 = Fn;
+		if (store)
+			sout[o] = Fn;
+		return c.uvv*x - c.ufo*fl + c.ufn*Fn;
+	}
+	if (cls==CM_UPML_PROFILE)
+	{
+		const int64_t p = (int64_t)c.p0 + z;
+		const uint64_t o = c.state*F.numSlots + slot;
+		const float fl = LOAD ? F.state[o] : s0;
+		const float Fn = F.profile[1][p]*fl + a*F.profile[0][p]*gf*curl;
+		s0 = Fn;
+		if (store)
+			sout[o] = Fn;
+		return F.profile[2][p]*x - F.profile[3][p]*fl + F.profile[4][p]*Fn;
+	}
+	if (HAS_DISP && (cls==CM_DISP))
+	{
+		if (c.nl + c.nd == 0)
+			return cb.vv[n]*x + a*gf*curl;
+		CM_GLOBAL const CM_Pole* P = F.poles + c.p0;
+		CM_GLOBAL const CM_Pole* D = P + c.nl;
+		const uint64_t ns = F.numSlots;
+		const uint64_t o0 = c.state*ns + slot;
+		if (MAX_CF==1)
+		{
+			const float fl = LOAD ? F.state[o0] : s0;
+			if (c.nl==1)
+			{
+				const float jn = fl*P[0].k_int + P[0].k_ext*x;
+				s0 = jn;
+				if (store)
+					sout[o0] = jn;
+				float X0 = cb.vv[n]*x + a*gf*curl;
+				X0 -= jn;
+				return X0;
+			}
+			const float w = D[0].k_int*fl + D[0].k_ext*x;
+			float pre = 0.0f;
+			pre += w - fl;
+			float X0 = cb.vv[n]*x + a*gf*curl;
+			X0 = (X0 - pre)*c.solve;
+			const float wn = w + D[0].k_ext*X0;
+			s0 = wn;
+			if (store)
+				sout[o0] = wn;
+			return X0;
+		}
+		else
+		{
+			const uint64_t o1 = o0 + ns;
+			const float f0 = LOAD ? F.state[o0] : s0;
+			if ((c.nl==1) && (c.nd==0) && (P[0].k_lor!=0.0f))
+			{
+				const float f1 = LOAD ? F.state[o1] : s1;
+				const float l = f1 + P[0].k_lor*f0;
+				const float jn = f0*P[0].k_int + P[0].k_ext*(x - l);
+				s0 = jn;
+				s1 = l;
+				if (store)
+				{
+					sout[o0] = jn;
+					sout[o1] = l;
+				}
+				float X0 = cb.vv[n]*x + a*gf*curl;
+				X0 -= jn;
+				return X0;
+			}
+			const bool has2 = (c.nl + c.nd) >= 2;
+			const float f1 = (LOAD && has2) ? F.state[o1] : s1;
+			float j0 = 0.0f, j1 = 0.0f;
+			float w0 = 0.0f, w1 = 0.0f;
+			float pre = 0.0f;
+			if (c.nl>=1)
+			{
+				j0 = f0*P[0].k_int + P[0].k_ext*x;
+				if (c.nl>=2)
+					j1 = f1*P[1].k_int + P[1].k_ext*x;
+			}
+			if (c.nd>=1)
+			{
+				if (c.nl==0)
+				{
+					w0 = D[0].k_int*f0 + D[0].k_ext*x;
+					pre += w0 - f0;
+					if (c.nd>=2)
+					{
+						w1 = D[1].k_int*f1 + D[1].k_ext*x;
+						pre += w1 - f1;
+					}
+				}
+				else
+				{
+					w1 = D[0].k_int*f1 + D[0].k_ext*x;
+					pre += w1 - f1;
+				}
+			}
+			float X0 = cb.vv[n]*x + a*gf*curl;
+			if (c.nd>0)
+			{
+				X0 = (X0 - pre)*c.solve;
+				if (c.nl==0)
+				{
+					w0 += D[0].k_ext*X0;
+					if (c.nd>=2)
+						w1 += D[1].k_ext*X0;
+				}
+				else
+					w1 += D[0].k_ext*X0;
+			}
+			if (c.nl>=1)
+			{
+				X0 -= j0;
+				if (c.nl>=2)
+					X0 -= j1;
+			}
+			s0 = (c.nl>=1) ? j0 : w0;
+			if (store)
+				sout[o0] = s0;
+			if (has2)
+			{
+				s1 = (c.nl>=2) ? j1 : w1;
+				if (store)
+					sout[o1] = s1;
+			}
+			return X0;
+		}
+	}
+	return x;
+}
+
 //! Update component \a n of field \a X at node \a i (line z), from the curl of \a A (component nPP) and \a B (nP) with neighbour offsets \a dA, \a dB
 CM_FN void cm_update_component(CM_GLOBAL const CM_Combo& cb, CM_PRIVATE const CM_Field& F, int n, uint64_t i, uint64_t sN, uint64_t line, unsigned int z,
                                CM_GLOBAL float* CM_RESTRICT X, CM_GLOBAL const float* CM_RESTRICT A, CM_GLOBAL const float* CM_RESTRICT B, int64_t dA, int64_t dB, uint32_t slot)
