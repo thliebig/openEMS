@@ -394,6 +394,8 @@ GPU_Backend_HIP* GPU_Backend_HIP::New(int device)
 	hipDeviceProp_t prop;
 	HIP_Check(hipGetDeviceProperties(&prop, impl->ctx->device), "hipGetDeviceProperties");
 	impl->ctx->name = prop.name;
+	impl->ctx->shared_mem_bytes = (prop.sharedMemPerBlock>0) ? (size_t)prop.sharedMemPerBlock : 0;
+	impl->ctx->compute_units = (prop.multiProcessorCount>0) ? (unsigned int)prop.multiProcessorCount : 0;
 	// the last-level cache: NVIDIA's L2 is; on AMD the Infinity Cache behind it (RDNA 2 on, CDNA 3) is not in
 	// the properties, only in the driver's topology on Linux: else unknown
 #if defined(__HIP_PLATFORM_AMD__)
@@ -468,6 +470,16 @@ size_t GPU_Backend_HIP::CacheBytes(std::string& source) const
 {
 	source = d->ctx->cache_bytes ? d->ctx->cache_source : std::string();
 	return d->ctx->cache_bytes;
+}
+
+size_t GPU_Backend_HIP::SharedMemBytes() const
+{
+	return d->ctx->shared_mem_bytes;
+}
+
+unsigned int GPU_Backend_HIP::ComputeUnits() const
+{
+	return d->ctx->compute_units;
 }
 
 bool GPU_Backend_HIP::InitFields(const Operator* op)

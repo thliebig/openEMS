@@ -51,6 +51,8 @@ public:
 
 	virtual std::string GetName() const;
 	virtual size_t CacheBytes(std::string& source) const;
+	virtual size_t SharedMemBytes() const;
+	virtual unsigned int ComputeUnits() const;
 
 	virtual bool Init(const Operator* op, const GPU_CellModel& model);
 	virtual void* DeviceAlloc(size_t bytes, const void* host=NULL);
@@ -60,10 +62,17 @@ public:
 
 	virtual void UpdateVoltages(const Engine_Box& box);
 	virtual void UpdateCurrents(const Engine_Box& box);
+	virtual bool HasFused() const {return true;}
 	virtual bool PrepareFused(const std::vector<uint64_t>& late);
 	virtual void ReleaseFused();
 	virtual void FusedUpdate();
 	virtual void SeamUpdate();
+	virtual bool PrepareWavefront(const GPU_WavefrontPlan& plan);
+	virtual void ReleaseWavefront();
+	virtual void WavefrontStep(unsigned int k);
+	virtual void WavefrontPyramidUpdate(bool currents, unsigned int substep);
+	virtual void CopyWavefrontPyramids();
+	virtual void SwapWavefrontBuffers();
 
 	virtual void Download(bool currents, ArrayLib::ArrayNIJK<FDTD_FLOAT>& field);
 

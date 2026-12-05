@@ -79,6 +79,8 @@ struct HIP_Context
 	std::string name;
 	size_t cache_bytes = 0;      //!< the last-level cache, 0 unknown (see GPU_Backend_HIP::CacheBytes())
 	std::string cache_source;
+	size_t shared_mem_bytes = 0;
+	unsigned int compute_units = 0;
 
 	HIP_Context();
 	~HIP_Context();
@@ -102,6 +104,9 @@ struct GPU_Backend_HIP::Impl
 	void* cm_index[2] = {NULL, NULL};
 	CM_Field cm_field[2];
 	size_t cm_state_size[2] = {0, 0};   //!< floats of cm_field[f].state
+	unsigned int cm_slot_floats[2] = {0, 0};   //!< floats per state slot of cm_field[f]
+	uint8_t cm_max_cf[2] = {0, 0};      //!< max state floats per component of cm_field[f] (host-scanned in Init)
+	bool cm_has_disp = false;           //!< true if any combo in either field has CM_DISP
 	//! The fused step (see GPU_Backend_HIP::PrepareFused(), hip_cell_model.hip): blocks of TZ x TY threads, through XC lines along x
 	struct Fused
 	{
@@ -113,6 +118,41 @@ struct GPU_Backend_HIP::Impl
 		uint64_t* list = NULL;   //!< and their list
 		size_t count = 0;
 	} fused;
+
+	//! Portable multi-step on-chip wavefront (K = 1/2, uniform/stateless + stateful UPML and 1-2 float DISP)
+	struct WFTile
+	{
+		uint32_t xs, ys, zs;
+		float mv0, mv1, mv2;
+		float mi0, mi1, mi2;
+	};
+	struct WFBoxBlock
+	{
+		uint32_t x, y0, y1, z0, z1;
+	};
+	struct Wavefront
+	{
+		unsigned int K = 0, TZ = 0, TY = 0, XC = 0;
+		float* volt = NULL;
+		float* curr = NULL;
+		float* vstate = NULL;
+		float* istate = NULL;
+		WFTile* uniform_tiles = NULL;
+		WFTile* stateless_tiles = NULL;
+		WFTile* stateful_tiles = NULL;
+		uint32_t num_uniform = 0;
+		uint32_t num_stateless = 0;
+		uint32_t num_stateful = 0;
+		uint8_t max_vf = 0;
+		uint8_t max_if = 0;
+		bool has_disp = false;
+		std::vector<WFBoxBlock*> pyr_v;
+		std::vector<WFBoxBlock*> pyr_i;
+		std::vector<uint32_t> pyr_v_count;
+		std::vector<uint32_t> pyr_i_count;
+		WFBoxBlock* pyr_copy = NULL;
+		uint32_t pyr_copy_count = 0;
+	} wf;
 
 	//! Field snapshots (see GPU_Backend_HIP::SnapshotFields()): the raw values the dumps read, copied on
 	//! the device (gather_region) and downloaded on the copy stream into a page-locked host buffer
@@ -172,6 +212,25 @@ struct GPU_Backend_HIP::Impl
 			return NULL;
 		}
 		m_Allocations.push_back(ptr);
+		return ptr;
+	}
+
+	//! Device buffer of \a count elements for an optional optimization, initialized from \a host or zero; NULL on OOM
+	template <typename T>
+	T* TryAllocInit(size_t count, const T* host=NULL)
+	{
+		T* ptr = TryAlloc<T>(count);
+		if (!ptr)
+			return NULL;
+		hipError_t err = (host && count)
+			? hipMemcpyAsync(ptr, host, count*sizeof(T), hipMemcpyHostToDevice, Stream())
+			: hipMemsetAsync(ptr, 0, std::max(count, (size_t)1)*sizeof(T), Stream());
+		if (err!=hipSuccess)
+		{
+			(void)hipGetLastError();
+			Free(ptr);
+			return NULL;
+		}
 		return ptr;
 	}
 

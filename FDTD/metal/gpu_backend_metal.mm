@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -128,22 +129,35 @@ void Metal_Context::Flush()
 	}
 }
 
-id<MTLBuffer> GPU_Backend_Metal::Impl::NewBuffer(size_t bytes, const void* data)
+id<MTLBuffer> GPU_Backend_Metal::Impl::TryNewBuffer(size_t bytes, const void* data)
 {
-	// shared storage: the host and the kernels work on the same pages, so the fields never
-	// have to be transferred. Metal rejects a zero length buffer, empty arrays get the minimum.
 	id<MTLBuffer> buf = [device newBufferWithLength:std::max(bytes, (size_t)4) options:MTLResourceStorageModeShared];
 	if (!buf)
-		throw std::runtime_error("GPU_Backend_Metal: buffer allocation failed");
+		return nil;
 	std::memset([buf contents], 0, [buf length]);
 	if (data && bytes)
 		std::memcpy([buf contents], data, bytes);
 	return buf;
 }
 
-uint64_t GPU_Backend_Metal::Impl::NewResource(size_t bytes, const void* data)
+id<MTLBuffer> GPU_Backend_Metal::Impl::NewBuffer(size_t bytes, const void* data)
 {
-	id<MTLBuffer> buf = NewBuffer(bytes, data);
+	// shared storage: the host and the kernels work on the same pages, so the fields never
+	// have to be transferred. Metal rejects a zero length buffer, empty arrays get the minimum.
+	id<MTLBuffer> buf = TryNewBuffer(bytes, data);
+	if (!buf)
+		throw std::runtime_error("GPU_Backend_Metal: buffer allocation failed");
+	return buf;
+}
+
+static_assert(sizeof(GPU_Backend_Metal::Impl::WFTile) == 36, "WF_Tile MSL layout mismatch");
+static_assert(sizeof(GPU_Backend_Metal::Impl::WFBoxBlock) == 20, "WF_BoxBlock MSL layout mismatch");
+static_assert(sizeof(GPU_Backend_Metal::Impl::WFParams) == 28, "WF_Params MSL layout mismatch");
+static_assert(sizeof(GPU_Backend_Metal::Impl::WFClassifyParams) == 36, "WF_ClassifyParams MSL layout mismatch");
+static_assert(sizeof(GPU_Backend_Metal::Impl::WFCopyParams) == 48, "WF_CopyParams MSL layout mismatch");
+
+uint64_t GPU_Backend_Metal::Impl::RegisterResource(id<MTLBuffer> buf)
+{
 	ctx->resources.push_back(buf);
 	if (ctx->enc)   // an encoder already open declares it too
 		[ctx->enc useResource:buf usage:(MTLResourceUsageRead | MTLResourceUsageWrite)];
@@ -152,6 +166,20 @@ uint64_t GPU_Backend_Metal::Impl::NewResource(size_t bytes, const void* data)
 		address = buf.gpuAddress;
 	ctx->addresses[address] = buf;
 	return address;
+}
+
+uint64_t GPU_Backend_Metal::Impl::NewResource(size_t bytes, const void* data)
+{
+	return RegisterResource(NewBuffer(bytes, data));
+}
+
+void GPU_Backend_Metal::Impl::ReleaseResource(id<MTLBuffer> buf)
+{
+	if (!buf)
+		return;
+	ctx->resources.erase(std::remove(ctx->resources.begin(), ctx->resources.end(), buf), ctx->resources.end());
+	if (@available(macOS 13.0, *))
+		ctx->addresses.erase(buf.gpuAddress);
 }
 
 void GPU_Backend_Metal::Impl::Dispatch(id<MTLComputePipelineState> pso, size_t ni, size_t nj, size_t nk)
@@ -240,6 +268,7 @@ GPU_Backend_Metal::~GPU_Backend_Metal()
 	// before ARC releases the buffers; a device error was reported already, do not throw here
 	try
 	{
+		ReleaseWavefront();
 		d->Flush();
 	}
 	catch (const std::exception& e)
@@ -252,6 +281,40 @@ GPU_Backend_Metal::~GPU_Backend_Metal()
 std::string GPU_Backend_Metal::GetName() const
 {
 	return std::string("Metal (") + [[d->device name] UTF8String] + ")";
+}
+
+size_t GPU_Backend_Metal::SharedMemBytes() const
+{
+	return (size_t)[d->device maxThreadgroupMemoryLength];
+}
+
+static void Metal_HostScanState(const GPU_CellModel::Field& src, uint8_t& max_cf, bool& has_disp)
+{
+	uint8_t m = 0;
+	for (const CM_Combo& cb : src.combos)
+	{
+		if (!(cb.state & CM_STATE))
+			continue;
+		for (int n=0; n<3; ++n)
+		{
+			const uint8_t cls = cb.cls[n];
+			if ((cls==CM_UPML) || (cls==CM_UPML_PROFILE))
+			{
+				if (m<1u) m = 1u;
+			}
+			else if (cls==CM_DISP)
+			{
+				has_disp = true;
+				const CM_Comp& c = cb.c[n];
+				unsigned int f = c.nd;
+				const CM_Pole* P = src.poles.data() + c.p0;
+				for (unsigned int p=0; p<c.nl; ++p)
+					f += (P[p].k_lor!=0.0f) ? 2u : 1u;
+				if (f>m) m = (uint8_t)std::min(f, 255u);
+			}
+		}
+	}
+	max_cf = m;
 }
 
 bool GPU_Backend_Metal::Init(const Operator* op, const GPU_CellModel& m)
@@ -285,10 +348,12 @@ bool GPU_Backend_Metal::Init(const Operator* op, const GPU_CellModel& m)
 	}
 
 	d->cm_index16 = m.Index16();
+	d->cm_has_disp = false;
 	size_t total = 0;
 	for (int f=0; f<2; ++f)
 	{
 		const GPU_CellModel::Field& src = m.field[f];
+		Metal_HostScanState(src, d->cm_max_cf[f], d->cm_has_disp);
 		CM_Field& F = d->cm_field[f];
 		std::memset(&F, 0, sizeof(F));
 		if (d->cm_index16)
@@ -303,8 +368,11 @@ bool GPU_Backend_Metal::Init(const Operator* op, const GPU_CellModel& m)
 		F.combos = (const CM_Combo*)res(src.combos);
 		F.slot = (const uint32_t*)res(src.slot);
 		F.numSlots = src.numSlots;
-		F.state = (float*)d->NewResource(src.numSlots*src.slotFloats*sizeof(float));   // zero
-		total += src.numSlots*src.slotFloats*sizeof(float);
+		d->cm_state_size[f] = src.numSlots*src.slotFloats;
+		d->cm_slot_floats[f] = src.slotFloats;
+		d->cm_state_buf[f] = d->NewBuffer(d->cm_state_size[f]*sizeof(float));   // zero
+		F.state = (float*)d->RegisterResource(d->cm_state_buf[f]);
+		total += d->cm_state_size[f]*sizeof(float);
 		F.poles = (const CM_Pole*)res(src.poles);
 		for (int q=0; q<5; ++q)
 			F.profile[q] = (const float*)res(src.profile[q]);
@@ -317,6 +385,7 @@ bool GPU_Backend_Metal::Init(const Operator* op, const GPU_CellModel& m)
 			std::cout << "GPU_Backend_Metal: cell model, " << (f ? "currents" : "voltages") << ": " << src.combos.size() << " combinations, "
 			          << src.numSlots << " state slots of " << src.slotFloats << " floats, " << src.poles.size() << " poles" << std::endl;
 	}
+	d->base_mem_bytes = 2*bytes + total + 2*d->numCells*(d->cm_index16 ? 2 : 4);
 	if (g_settings.GetVerboseLevel()>0)
 		std::cout << "GPU_Backend_Metal: cell model on the device, " << (total + 2*d->numCells*(d->cm_index16 ? 2 : 4))/1048576
 		          << " MiB, " << (d->cm_index16 ? 16 : 32) << " bit node index" << std::endl;
@@ -349,9 +418,527 @@ void GPU_Backend_Metal::Update(bool voltages, const Engine_Box& box)
 void GPU_Backend_Metal::UpdateVoltages(const Engine_Box& box) {Update(true, box);}
 void GPU_Backend_Metal::UpdateCurrents(const Engine_Box& box) {Update(false, box);}
 
+static size_t MetalWF2SharedBytes(unsigned int TZ, unsigned int TY)
+{
+	const unsigned int s0 = ((TZ & 31u)==0u) ? (TZ + 1u) : TZ;
+	const unsigned int sI_st = (((TZ - 1u) & 31u)==0u) ? TZ : (TZ - 1u);
+	const unsigned int s1 = (((TZ - 2u) & 31u)==0u) ? (TZ - 1u) : (TZ - 2u);
+	const size_t bytes = (size_t)3u*(TY*s0 + (TY - 1u)*sI_st + (TY - 2u)*s1)*sizeof(float);
+	// Metal requires setThreadgroupMemoryLength: to be a multiple of 16 bytes
+	return (bytes + 15u) & ~size_t(15);
+}
+
+static std::vector<GPU_Backend_Metal::Impl::WFBoxBlock> MetalBuildBoxBlocks(const std::vector<Engine_Box>& boxes, unsigned int nx, unsigned int ny, unsigned int nz)
+{
+	std::vector<GPU_Backend_Metal::Impl::WFBoxBlock> out;
+	for (const Engine_Box& eb : boxes)
+	{
+		CM_Box b;
+		if (!GPU_UpdateBox(eb, nx, ny, nz, b))
+			continue;
+		for (uint32_t x=b.x0; x<b.x1; ++x)
+			for (uint32_t y0=b.y0; y0<b.y1; y0+=8u)
+				for (uint32_t z0=b.z0; z0<b.z1; z0+=32u)
+					out.push_back({x, y0, std::min(y0 + 8u, b.y1), z0, std::min(z0 + 32u, b.z1)});
+	}
+	return out;
+}
+
+static const char* MetalWF2StatefulKernelName(bool index16, bool has_disp, uint8_t max_vf, uint8_t max_if)
+{
+	if (!has_disp && (max_vf==1) && (max_if==1))
+		return index16 ? "cm_wf2_upml16" : "cm_wf2_upml32";
+	if ((max_vf==1) && (max_if==1))
+		return index16 ? "cm_wf2_disp1_16" : "cm_wf2_disp1_32";
+	if ((max_vf==2) && (max_if==0))
+		return index16 ? "cm_wf2_disp2v_16" : "cm_wf2_disp2v_32";
+	return index16 ? "cm_wf2_disp2vi_16" : "cm_wf2_disp2vi_32";
+}
+
+bool GPU_Backend_Metal::PrepareWavefront(const GPU_WavefrontPlan& plan)
+{
+	Impl::Wavefront& w = d->wf;
+	ReleaseWavefront();
+	if ((plan.k!=1) && (plan.k!=2))
+		return false;
+	if ((plan.k==2) && ((d->cm_max_cf[0]>2u) || (d->cm_max_cf[1]>2u)))
+	{
+		if (g_settings.GetVerboseLevel()>0)
+			std::cout << "GPU_Backend_Metal: no wavefront K=2: multi-pole dispersive component needs "
+			          << (unsigned int)std::max(d->cm_max_cf[0], d->cm_max_cf[1]) << " state floats (>2)" << std::endl;
+		return false;
+	}
+	uint8_t norm_vf = d->cm_max_cf[0], norm_if = d->cm_max_cf[1];
+	if ((norm_vf>0) || (norm_if>0))
+	{
+		if ((norm_vf<=1) && (norm_if<=1))      { norm_vf = 1; norm_if = 1; }
+		else if ((norm_vf<=2) && (norm_if==0)) { norm_vf = 2; norm_if = 0; }
+		else                                   { norm_vf = 2; norm_if = 2; }
+	}
+	const bool has_state = (norm_vf>0) || (norm_if>0);
+	const bool heavy_state = (norm_vf>=2) || (norm_if>=2);
+	const size_t smem_limit = SharedMemBytes() ? SharedMemBytes() : (size_t)32*1024;
+	// Metal exposes no public GPU core-count API; default to 16 for balanced tile occupancy
+	const unsigned int cu = ComputeUnits() ? ComputeUnits() : 16u;
+	int split_mode = -1;
+	if (plan.k==2)
+	{
+		if (const char* env = getenv("OPENEMS_GPU_WAVEFRONT_SPLIT"))
+		{
+			if (env[0]!='\0')
+			{
+				if (std::string(env)=="0")
+					split_mode = 0;
+				else if (std::string(env)=="1")
+					split_mode = 1;
+				else
+					throw std::invalid_argument("GPU_Backend_Metal: OPENEMS_GPU_WAVEFRONT_SPLIT must be 0 or 1");
+			}
+		}
+	}
+
+	auto pso_max_threads = [&](const char* fn) -> unsigned int {
+		id<MTLComputePipelineState> pso = d->Pipeline(fn);
+		return (unsigned int)[pso maxTotalThreadsPerThreadgroup];
+	};
+	if (pso_max_threads(d->cm_index16 ? "cm_wf1_fused16" : "cm_wf1_fused32") < 32u*8u)
+		return false;
+	if ((plan.k==2) && (pso_max_threads(d->cm_index16 ? "cm_wf2_classify16" : "cm_wf2_classify32") < 256u))
+		return false;
+	if (!plan.pyramids.empty() || !plan.extraVolt0.empty())
+	{
+		if (pso_max_threads(d->cm_index16 ? "cm_voltages_boxes16" : "cm_voltages_boxes32") < 32u*8u)
+			return false;
+	}
+	if (!plan.pyramids.empty())
+	{
+		if ((pso_max_threads(d->cm_index16 ? "cm_currents_boxes16" : "cm_currents_boxes32") < 32u*8u) ||
+		    (pso_max_threads("cm_copy_boxes") < 32u*8u))
+			return false;
+	}
+
+	w.K = plan.k;
+	w.max_vf = norm_vf;
+	w.max_if = norm_if;
+	w.has_disp = d->cm_has_disp;
+	if (plan.k==1)
+	{
+		w.TZ = 32;
+		w.TY = 8;
+		w.XC = 8;
+		if ((((size_t)3u*w.TY*w.TZ*sizeof(float) + 15u) & ~size_t(15)) > smem_limit)
+		{
+			ReleaseWavefront();
+			return false;
+		}
+	}
+	else
+	{
+		// Query K=2 pipeline threadgroup limits upfront so w.TY and w.XC clamp cleanly before allocation/classification
+		unsigned int max_th = std::min(
+			pso_max_threads(d->cm_index16 ? "cm_wf2_uniform16" : "cm_wf2_uniform32"),
+			pso_max_threads(d->cm_index16 ? "cm_wf2_stateless16" : "cm_wf2_stateless32"));
+		if (has_state)
+			max_th = std::min(max_th, pso_max_threads(MetalWF2StatefulKernelName(d->cm_index16, w.has_disp, norm_vf, norm_if)));
+		w.TZ = 32;
+		// 32x14 (14.3 KiB) fits 2 threadgroups in Metal's 32 KiB threadgroup memory limit; 32x12 for 2-float dispersive
+		w.TY = heavy_state ? 12u : ((smem_limit <= 32768u || has_state) ? 14u : 16u);
+		w.XC = 25;
+		const char* env = getenv("OPENEMS_GPU_WAVEFRONT_TILE");
+		if (env && (env[0]!='\0'))
+		{
+			unsigned int v[3] = {0, 0, 0};
+			int consumed = 0;
+			if ((sscanf(env, "%u:%u:%u%n", &v[0], &v[1], &v[2], &consumed)!=3) || (env[consumed]!='\0') || (v[0]<4) || (v[1]<4) || (v[0]*v[1]>512) || (v[2]<1))
+				throw std::invalid_argument("GPU_Backend_Metal: OPENEMS_GPU_WAVEFRONT_TILE must be TZ:TY:XC (TZ,TY>=4, TZ*TY<=512, XC>=1)");
+			w.TZ = v[0];
+			w.TY = v[1];
+			w.XC = v[2];
+		}
+		else
+		{
+			if (w.TZ*w.TY > max_th)
+				w.TY = max_th / w.TZ;
+			while ((w.TY>=4u) && (MetalWF2SharedBytes(w.TZ, w.TY) > smem_limit))
+				--w.TY;
+			if (w.TY>=4u)
+			{
+				const unsigned int nz_t = (d->dim.nz + (w.TZ - 3u) - 1u)/(w.TZ - 3u);
+				const unsigned int ny_t = (d->dim.ny + (w.TY - 3u) - 1u)/(w.TY - 3u);
+				const unsigned int yz_t = nz_t*ny_t;
+				const unsigned int target_nx = std::max(1u, (16u*cu + yz_t - 1u)/yz_t);
+				const unsigned int min_nx = (d->dim.nx + 28u - 1u)/28u;
+				const unsigned int max_nx = std::max(1u, d->dim.nx/8u);
+				unsigned int nx_t = std::min(max_nx, std::max(target_nx, min_nx));
+				w.XC = (d->dim.nx + nx_t - 1u)/nx_t;
+				if ((d->dim.nx > w.XC) && ((d->dim.nx % w.XC)!=0u) && ((d->dim.nx % w.XC) < w.XC/2u))
+				{
+					nx_t = std::max(1u, d->dim.nx/w.XC);
+					w.XC = (d->dim.nx + nx_t - 1u)/nx_t;
+				}
+			}
+		}
+		if ((w.TY<4u) || (w.TZ*w.TY > max_th) || (MetalWF2SharedBytes(w.TZ, w.TY) > smem_limit))
+		{
+			if (g_settings.GetVerboseLevel()>0)
+				std::cout << "GPU_Backend_Metal: no wavefront K=2: tile " << w.TZ << "x" << w.TY
+				          << " exceeds limit (" << max_th << " threads, " << smem_limit << " B smem)" << std::endl;
+			ReleaseWavefront();
+			return false;
+		}
+	}
+
+	const size_t field_bytes = 3*d->numCells*sizeof(float);
+	const size_t need = 2*field_bytes + (d->cm_state_size[0] + d->cm_state_size[1])*sizeof(float);
+	const size_t rec = (size_t)[d->device recommendedMaxWorkingSetSize];
+	if ((rec>0) && (d->base_mem_bytes + need > (rec*3)/4))
+	{
+		ReleaseWavefront();
+		return false;
+	}
+	w.volt = d->TryNewBuffer(field_bytes);
+	w.curr = w.volt ? d->TryNewBuffer(field_bytes) : nil;
+	if (w.curr && (d->cm_state_size[0]>0))
+		w.vstate = d->TryNewBuffer(d->cm_state_size[0]*sizeof(float));
+	if (w.curr && (d->cm_state_size[1]>0))
+		w.istate = d->TryNewBuffer(d->cm_state_size[1]*sizeof(float));
+	if (!w.curr || ((d->cm_state_size[0]>0) && !w.vstate) || ((d->cm_state_size[1]>0) && !w.istate))
+	{
+		ReleaseWavefront();
+		return false;
+	}
+	d->RegisterResource(w.volt);
+	d->RegisterResource(w.curr);
+	if (w.vstate)
+		w.vstate_ptr = (float*)d->RegisterResource(w.vstate);
+	if (w.istate)
+		w.istate_ptr = (float*)d->RegisterResource(w.istate);
+
+	uint32_t total_tiles = 0;
+	unsigned int WZ = 0, WY = 0;
+	if (plan.k==2)
+	{
+		WZ = w.TZ - 3u;
+		WY = w.TY - 3u;
+		const unsigned int nz_t = (d->dim.nz + WZ - 1u)/WZ;
+		const unsigned int ny_t = (d->dim.ny + WY - 1u)/WY;
+		const unsigned int nx_t = (d->dim.nx + w.XC - 1u)/w.XC;
+		total_tiles = nx_t*ny_t*nz_t;
+
+		id<MTLBuffer> cls_buf = d->TryNewBuffer(total_tiles*sizeof(uint8_t));
+		id<MTLBuffer> all_buf = cls_buf ? d->TryNewBuffer(total_tiles*sizeof(Impl::WFTile)) : nil;
+		if (!all_buf)
+		{
+			ReleaseWavefront();
+			return false;
+		}
+		Impl::WFClassifyParams cp = { d->dim.nx, d->dim.ny, d->dim.nz, WZ, WY, w.XC, nz_t, ny_t, nx_t };
+		id<MTLComputePipelineState> pso_cls = d->Pipeline(d->cm_index16 ? "cm_wf2_classify16" : "cm_wf2_classify32");
+		id<MTLComputeCommandEncoder> enc = d->Encoder();
+		[enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+		[enc setComputePipelineState:pso_cls];
+		[enc setBuffer:d->cm_index[0] offset:0 atIndex:0];
+		[enc setBuffer:d->cm_index[1] offset:0 atIndex:1];
+		[enc setBytes:&d->cm_field[0] length:sizeof(CM_Field) atIndex:2];
+		[enc setBytes:&d->cm_field[1] length:sizeof(CM_Field) atIndex:3];
+		[enc setBytes:&cp length:sizeof(cp) atIndex:4];
+		[enc setBuffer:cls_buf offset:0 atIndex:5];
+		[enc setBuffer:all_buf offset:0 atIndex:6];
+		[enc dispatchThreadgroups:MTLSizeMake(total_tiles, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+		d->Flush();
+
+		const uint8_t* h_cls = static_cast<const uint8_t*>([cls_buf contents]);
+		const Impl::WFTile* h_all = static_cast<const Impl::WFTile*>([all_buf contents]);
+		uint32_t n_unif_raw = 0, n_stat_raw = 0, n_state_raw = 0;
+		for (uint32_t i=0; i<total_tiles; ++i)
+		{
+			if (h_cls[i]==0) ++n_unif_raw;
+			else if (h_cls[i]==1) ++n_stat_raw;
+			else ++n_state_raw;
+		}
+		const uint32_t min_blk = 2u*cu;
+		std::vector<Impl::WFTile> unif, stat, state;
+		if (n_state_raw>0)
+		{
+			const bool split_unif = (split_mode==1) ? (n_unif_raw>0)
+			                      : ((split_mode!=0) && (n_unif_raw>=min_blk) && (n_unif_raw*10u>=total_tiles));
+			const uint32_t n_stat_eff = n_stat_raw + (split_unif ? 0u : n_unif_raw);
+			const bool split_stat = (split_mode==1) ? (n_stat_eff>0)
+			                      : ((split_mode!=0) && (n_stat_eff>=min_blk) && (n_stat_eff*10u>=total_tiles));
+			for (uint32_t i=0; i<total_tiles; ++i)
+			{
+				if ((h_cls[i]==0) && split_unif)
+					unif.push_back(h_all[i]);
+				else if ((h_cls[i]!=2) && split_stat)
+					stat.push_back(h_all[i]);
+				else
+					state.push_back(h_all[i]);
+			}
+		}
+		else
+		{
+			const bool split_unif = (split_mode==1) ? (n_unif_raw>0)
+			                      : ((split_mode!=0) && (n_unif_raw>0) && (n_stat_raw>0) && (n_unif_raw>=min_blk) && (n_stat_raw>=min_blk) && (n_unif_raw*5u>=total_tiles));
+			for (uint32_t i=0; i<total_tiles; ++i)
+				((split_unif && (h_cls[i]==0)) ? unif : stat).push_back(h_all[i]);
+		}
+		if (!unif.empty())
+		{
+			w.uniform_tiles = d->TryNewBuffer(unif.size()*sizeof(Impl::WFTile), unif.data());
+			if (!w.uniform_tiles) { ReleaseWavefront(); return false; }
+			w.num_uniform = (uint32_t)unif.size();
+		}
+		if (!stat.empty())
+		{
+			w.stateless_tiles = d->TryNewBuffer(stat.size()*sizeof(Impl::WFTile), stat.data());
+			if (!w.stateless_tiles) { ReleaseWavefront(); return false; }
+			w.num_stateless = (uint32_t)stat.size();
+		}
+		if (!state.empty())
+		{
+			w.stateful_tiles = d->TryNewBuffer(state.size()*sizeof(Impl::WFTile), state.data());
+			if (!w.stateful_tiles) { ReleaseWavefront(); return false; }
+			w.num_stateful = (uint32_t)state.size();
+		}
+	}
+
+	w.pyr_v.assign(w.K, nil);
+	w.pyr_i.assign(w.K, nil);
+	w.pyr_v_count.assign(w.K, 0);
+	w.pyr_i_count.assign(w.K, 0);
+	if (!plan.pyramids.empty() || !plan.extraVolt0.empty())
+	{
+		const unsigned int lim[3] = {d->dim.nx, d->dim.ny, d->dim.nz};
+		for (unsigned int t=0; t<w.K; ++t)
+		{
+			std::vector<Engine_Box> bv_list, bi_list;
+			bv_list.reserve(plan.pyramids.size() + ((t==0) ? plan.extraVolt0.size() : 0));
+			bi_list.reserve(plan.pyramids.size());
+			for (const Engine_Box& core : plan.pyramids)
+			{
+				const Engine_Box bv = Engine_WavefrontPlan::SubstepBox(core, lim, w.K, t, false);
+				const Engine_Box bi = Engine_WavefrontPlan::SubstepBox(core, lim, w.K, t, true);
+				if (!bv.Empty()) bv_list.push_back(bv);
+				if (!bi.Empty()) bi_list.push_back(bi);
+			}
+			if ((t==0) && !plan.extraVolt0.empty())
+				bv_list.insert(bv_list.end(), plan.extraVolt0.begin(), plan.extraVolt0.end());
+			std::vector<Impl::WFBoxBlock> vb = MetalBuildBoxBlocks(bv_list, d->dim.nx, d->dim.ny, d->dim.nz);
+			std::vector<Impl::WFBoxBlock> ib = MetalBuildBoxBlocks(bi_list, d->dim.nx, d->dim.ny, d->dim.nz);
+			if (!vb.empty())
+			{
+				w.pyr_v[t] = d->TryNewBuffer(vb.size()*sizeof(Impl::WFBoxBlock), vb.data());
+				if (!w.pyr_v[t]) { ReleaseWavefront(); return false; }
+				w.pyr_v_count[t] = (uint32_t)vb.size();
+			}
+			if (!ib.empty())
+			{
+				w.pyr_i[t] = d->TryNewBuffer(ib.size()*sizeof(Impl::WFBoxBlock), ib.data());
+				if (!w.pyr_i[t]) { ReleaseWavefront(); return false; }
+				w.pyr_i_count[t] = (uint32_t)ib.size();
+			}
+		}
+		if (!plan.pyramids.empty())
+		{
+			std::vector<Impl::WFBoxBlock> cb = MetalBuildBoxBlocks(plan.pyramids, d->dim.nx, d->dim.ny, d->dim.nz);
+			if (!cb.empty())
+			{
+				w.pyr_copy = d->TryNewBuffer(cb.size()*sizeof(Impl::WFBoxBlock), cb.data());
+				if (!w.pyr_copy) { ReleaseWavefront(); return false; }
+				w.pyr_copy_count = (uint32_t)cb.size();
+			}
+		}
+	}
+	if (g_settings.GetVerboseLevel()>0)
+	{
+		if (plan.k==1)
+			std::cout << "GPU_Backend_Metal: wavefront K=1, block 32x8 (owned 31x7x8)" << std::endl;
+		else
+			std::cout << "GPU_Backend_Metal: wavefront K=2, block " << w.TZ << "x" << w.TY << " (owned " << WZ << "x" << WY << "x" << w.XC
+			          << "), " << total_tiles << " tiles (" << w.num_uniform << " unif + " << w.num_stateless << " stat + " << w.num_stateful << " state), state=("
+			          << (int)w.max_vf << "," << (int)w.max_if << (w.has_disp ? ",disp" : "") << "), "
+			          << MetalWF2SharedBytes(w.TZ, w.TY) << " B smem" << std::endl;
+	}
+	return true;
+}
+
+void GPU_Backend_Metal::ReleaseWavefront()
+{
+	Impl::Wavefront& w = d->wf;
+	if (w.volt || w.curr || w.vstate || w.istate || w.uniform_tiles || w.stateless_tiles || w.stateful_tiles || w.pyr_copy || !w.pyr_v.empty() || !w.pyr_i.empty())
+		d->Flush();
+	d->ReleaseResource(w.volt);
+	d->ReleaseResource(w.curr);
+	d->ReleaseResource(w.vstate);
+	d->ReleaseResource(w.istate);
+	w = Impl::Wavefront();
+}
+
+void GPU_Backend_Metal::WavefrontStep(unsigned int k)
+{
+	Impl::Wavefront& w = d->wf;
+	id<MTLComputeCommandEncoder> enc = d->Encoder();
+	Impl::WFParams P;
+	P.nx = d->dim.nx; P.ny = d->dim.ny; P.nz = d->dim.nz;
+	if (k==1)
+	{
+		P.TZ = 32; P.TY = 8; P.XC = 8; P.num_tiles = 0;
+		id<MTLComputePipelineState> pso = d->Pipeline(d->cm_index16 ? "cm_wf1_fused16" : "cm_wf1_fused32");
+		[enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+		[enc setComputePipelineState:pso];
+		[enc setBuffer:d->volt offset:0 atIndex:0];
+		[enc setBuffer:d->curr offset:0 atIndex:1];
+		[enc setBuffer:w.volt offset:0 atIndex:2];
+		[enc setBuffer:w.curr offset:0 atIndex:3];
+		[enc setBuffer:d->cm_index[0] offset:0 atIndex:4];
+		[enc setBuffer:d->cm_index[1] offset:0 atIndex:5];
+		[enc setBytes:&d->cm_field[0] length:sizeof(CM_Field) atIndex:6];
+		[enc setBytes:&d->cm_field[1] length:sizeof(CM_Field) atIndex:7];
+		[enc setBuffer:(w.vstate ? w.vstate : d->cm_state_buf[0]) offset:0 atIndex:8];
+		[enc setBuffer:(w.istate ? w.istate : d->cm_state_buf[1]) offset:0 atIndex:9];
+		[enc setBytes:&P length:sizeof(P) atIndex:10];
+		[enc setThreadgroupMemoryLength:(((size_t)3u*P.TY*P.TZ*sizeof(float) + 15u) & ~size_t(15)) atIndex:0];
+		MTLSize grid = MTLSizeMake((P.nz + P.TZ - 2u)/(P.TZ - 1u), (P.ny + P.TY - 2u)/(P.TY - 1u), (P.nx + P.XC - 1u)/P.XC);
+		[enc dispatchThreadgroups:grid threadsPerThreadgroup:MTLSizeMake(P.TZ, P.TY, 1)];
+		return;
+	}
+	P.TZ = w.TZ; P.TY = w.TY; P.XC = w.XC;
+	const size_t smem = MetalWF2SharedBytes(w.TZ, w.TY);
+	// One barrier before the three disjoint tile-bucket dispatches so MTLDispatchTypeConcurrent overlaps them
+	if ((w.num_uniform>0) || (w.num_stateless>0) || (w.num_stateful>0))
+		[enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+	if (w.num_uniform>0)
+	{
+		P.num_tiles = w.num_uniform;
+		id<MTLComputePipelineState> pso = d->Pipeline(d->cm_index16 ? "cm_wf2_uniform16" : "cm_wf2_uniform32");
+		[enc setComputePipelineState:pso];
+		[enc setBuffer:d->volt offset:0 atIndex:0];
+		[enc setBuffer:d->curr offset:0 atIndex:1];
+		[enc setBuffer:w.volt offset:0 atIndex:2];
+		[enc setBuffer:w.curr offset:0 atIndex:3];
+		[enc setBuffer:d->cm_index[0] offset:0 atIndex:4];
+		[enc setBuffer:d->cm_index[1] offset:0 atIndex:5];
+		[enc setBytes:&d->cm_field[0] length:sizeof(CM_Field) atIndex:6];
+		[enc setBytes:&d->cm_field[1] length:sizeof(CM_Field) atIndex:7];
+		[enc setBytes:&P length:sizeof(P) atIndex:8];
+		[enc setBuffer:w.uniform_tiles offset:0 atIndex:9];
+		[enc setThreadgroupMemoryLength:smem atIndex:0];
+		[enc dispatchThreadgroups:MTLSizeMake(w.num_uniform, 1, 1) threadsPerThreadgroup:MTLSizeMake(w.TZ, w.TY, 1)];
+	}
+	if (w.num_stateless>0)
+	{
+		P.num_tiles = w.num_stateless;
+		id<MTLComputePipelineState> pso = d->Pipeline(d->cm_index16 ? "cm_wf2_stateless16" : "cm_wf2_stateless32");
+		[enc setComputePipelineState:pso];
+		[enc setBuffer:d->volt offset:0 atIndex:0];
+		[enc setBuffer:d->curr offset:0 atIndex:1];
+		[enc setBuffer:w.volt offset:0 atIndex:2];
+		[enc setBuffer:w.curr offset:0 atIndex:3];
+		[enc setBuffer:d->cm_index[0] offset:0 atIndex:4];
+		[enc setBuffer:d->cm_index[1] offset:0 atIndex:5];
+		[enc setBytes:&d->cm_field[0] length:sizeof(CM_Field) atIndex:6];
+		[enc setBytes:&d->cm_field[1] length:sizeof(CM_Field) atIndex:7];
+		[enc setBytes:&P length:sizeof(P) atIndex:8];
+		[enc setBuffer:w.stateless_tiles offset:0 atIndex:9];
+		[enc setThreadgroupMemoryLength:smem atIndex:0];
+		[enc dispatchThreadgroups:MTLSizeMake(w.num_stateless, 1, 1) threadsPerThreadgroup:MTLSizeMake(w.TZ, w.TY, 1)];
+	}
+	if (w.num_stateful>0)
+	{
+		P.num_tiles = w.num_stateful;
+		const char* name = MetalWF2StatefulKernelName(d->cm_index16, w.has_disp, w.max_vf, w.max_if);
+		id<MTLComputePipelineState> pso = d->Pipeline(name);
+		[enc setComputePipelineState:pso];
+		[enc setBuffer:d->volt offset:0 atIndex:0];
+		[enc setBuffer:d->curr offset:0 atIndex:1];
+		[enc setBuffer:w.volt offset:0 atIndex:2];
+		[enc setBuffer:w.curr offset:0 atIndex:3];
+		[enc setBuffer:d->cm_index[0] offset:0 atIndex:4];
+		[enc setBuffer:d->cm_index[1] offset:0 atIndex:5];
+		[enc setBytes:&d->cm_field[0] length:sizeof(CM_Field) atIndex:6];
+		[enc setBytes:&d->cm_field[1] length:sizeof(CM_Field) atIndex:7];
+		[enc setBuffer:(w.vstate ? w.vstate : d->cm_state_buf[0]) offset:0 atIndex:8];
+		[enc setBuffer:(w.istate ? w.istate : d->cm_state_buf[1]) offset:0 atIndex:9];
+		[enc setBytes:&P length:sizeof(P) atIndex:10];
+		[enc setBuffer:w.stateful_tiles offset:0 atIndex:11];
+		[enc setThreadgroupMemoryLength:smem atIndex:0];
+		[enc dispatchThreadgroups:MTLSizeMake(w.num_stateful, 1, 1) threadsPerThreadgroup:MTLSizeMake(w.TZ, w.TY, 1)];
+	}
+}
+
+void GPU_Backend_Metal::WavefrontPyramidUpdate(bool currents, unsigned int substep)
+{
+	const Impl::Wavefront& w = d->wf;
+	const uint32_t count = currents ? w.pyr_i_count[substep] : w.pyr_v_count[substep];
+	if (!count)
+		return;
+	const char* name = currents ? (d->cm_index16 ? "cm_currents_boxes16" : "cm_currents_boxes32")
+	                            : (d->cm_index16 ? "cm_voltages_boxes16" : "cm_voltages_boxes32");
+	id<MTLComputePipelineState> pso = d->Pipeline(name);
+	id<MTLComputeCommandEncoder> enc = d->Encoder();
+	[enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+	[enc setComputePipelineState:pso];
+	[enc setBuffer:(currents ? d->curr : d->volt) offset:0 atIndex:0];
+	[enc setBuffer:(currents ? d->volt : d->curr) offset:0 atIndex:1];
+	[enc setBuffer:d->cm_index[currents ? 1 : 0] offset:0 atIndex:2];
+	[enc setBytes:&d->cm_field[currents ? 1 : 0] length:sizeof(CM_Field) atIndex:3];
+	const uint32_t grid[3] = {d->dim.nx, d->dim.ny, d->dim.nz};
+	[enc setBytes:grid length:sizeof(grid) atIndex:4];
+	[enc setBuffer:(currents ? w.pyr_i[substep] : w.pyr_v[substep]) offset:0 atIndex:5];
+	[enc setBytes:&count length:sizeof(count) atIndex:6];
+	[enc dispatchThreadgroups:MTLSizeMake(count, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 8, 1)];
+}
+
+void GPU_Backend_Metal::CopyWavefrontPyramids()
+{
+	const Impl::Wavefront& w = d->wf;
+	if (!w.pyr_copy_count)
+		return;
+	Impl::WFCopyParams P = {
+		d->dim.nx, d->dim.ny, d->dim.nz, w.pyr_copy_count,
+		d->cm_field[0].numSlots, d->cm_field[1].numSlots,
+		d->cm_slot_floats[0], d->cm_slot_floats[1],
+		w.vstate ? 1u : 0u, w.istate ? 1u : 0u
+	};
+	id<MTLComputePipelineState> pso = d->Pipeline("cm_copy_boxes");
+	id<MTLComputeCommandEncoder> enc = d->Encoder();
+	[enc memoryBarrierWithScope:MTLBarrierScopeBuffers];
+	[enc setComputePipelineState:pso];
+	[enc setBuffer:d->volt offset:0 atIndex:0];
+	[enc setBuffer:d->curr offset:0 atIndex:1];
+	[enc setBuffer:w.volt offset:0 atIndex:2];
+	[enc setBuffer:w.curr offset:0 atIndex:3];
+	[enc setBytes:&d->cm_field[0] length:sizeof(CM_Field) atIndex:4];
+	[enc setBytes:&d->cm_field[1] length:sizeof(CM_Field) atIndex:5];
+	[enc setBuffer:(w.vstate ? w.vstate : d->cm_state_buf[0]) offset:0 atIndex:6];
+	[enc setBuffer:(w.istate ? w.istate : d->cm_state_buf[1]) offset:0 atIndex:7];
+	[enc setBytes:&P length:sizeof(P) atIndex:8];
+	[enc setBuffer:w.pyr_copy offset:0 atIndex:9];
+	[enc dispatchThreadgroups:MTLSizeMake(w.pyr_copy_count, 1, 1) threadsPerThreadgroup:MTLSizeMake(32, 8, 1)];
+}
+
+void GPU_Backend_Metal::SwapWavefrontBuffers()
+{
+	Impl::Wavefront& w = d->wf;
+	std::swap(d->volt, w.volt);
+	std::swap(d->curr, w.curr);
+	if (w.vstate)
+	{
+		std::swap(d->cm_state_buf[0], w.vstate);
+		std::swap(d->cm_field[0].state, w.vstate_ptr);
+	}
+	if (w.istate)
+	{
+		std::swap(d->cm_state_buf[1], w.istate);
+		std::swap(d->cm_field[1].state, w.istate_ptr);
+	}
+}
+
 void* GPU_Backend_Metal::DeviceAlloc(size_t bytes, const void* host)
 {
-	return (void*)d->NewResource(bytes, host);
+	void* p = (void*)d->NewResource(bytes, host);
+	d->base_mem_bytes += bytes;
+	return p;
 }
 
 //! the buffer of DeviceAlloc() that holds the device address \a dev, and the offset in it
@@ -449,6 +1036,7 @@ bool GPU_Backend_Metal::SnapshotFields(const FDTD_FLOAT* &volt, const FDTD_FLOAT
 			std::cout << "GPU_Backend_Metal: not enough memory for field snapshots, the dumps read the fields" << std::endl;
 			return false;
 		}
+		d->base_mem_bytes += 2*bytes;
 	}
 	id<MTLComputePipelineState> pso = d->Pipeline("copy_fields");
 	id<MTLComputeCommandEncoder> enc = d->Encoder();
