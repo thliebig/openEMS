@@ -299,7 +299,9 @@ bool nf2ff_calc::AddMirrorPlane(int n, float **lines, unsigned int* numLines, Ar
 
 bool nf2ff_calc::AddPlane(float **lines, unsigned int* numLines, ArrayLib::ArrayNIJK<std::complex<float>> &E_field, ArrayLib::ArrayNIJK<std::complex<float>> &H_field, int MeshType)
 {
-	this->AddSinglePlane(lines, numLines, E_field, H_field, MeshType);
+	// the mirrored planes have the same shape, so only this one can fail
+	if (!this->AddSinglePlane(lines, numLines, E_field, H_field, MeshType))
+		return false;
 
 	for (int n=0;n<3;++n)
 	{
