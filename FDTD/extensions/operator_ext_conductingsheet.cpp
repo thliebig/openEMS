@@ -22,6 +22,8 @@
 
 #include "CSPropConductingSheet.h"
 
+#include <set>
+
 using std::cerr;
 using std::endl;
 
@@ -58,6 +60,9 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 	int nP, nPP;
 	bool b_pos_on;
 	bool disable_pos;
+	// fallbacks to PEC, reported once each after the scan instead of once per edge
+	std::set<unsigned int> notPlanar;  // primitive IDs
+	std::set<unsigned int> zeroValue;  // property IDs
 	for (pos[0]=0; pos[0]<numLines[0]; ++pos[0])
 	{
 		for (pos[1]=0; pos[1]<numLines[1]; ++pos[1])
@@ -101,7 +106,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 							return false; //sanity check, this should never happen
 						if (cs_sheet->GetDimension()!=2)
 						{
-							cerr << "Operator_Ext_ConductingSheet::BuildExtension: A conducting sheet primitive (ID: " << cs_sheet->GetID() << ") with dimension: " << cs_sheet->GetDimension() << " found, fallback to PEC!" << endl;
+							notPlanar.insert(cs_sheet->GetID());
 							m_Op->SetVV(n,pos[0],pos[1],pos[2], 0 );
 							m_Op->SetVI(n,pos[0],pos[1],pos[2], 0 );
 							++m_Op->m_Nr_PEC[n];
@@ -122,7 +127,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 
 						if ((Conductivity(n, pos[0], pos[1], pos[2])<=0) || (Thickness(n, pos[0], pos[1], pos[2])<=0))
 						{
-							cerr << "Operator_Ext_ConductingSheet::BuildExtension: Warning: Zero conductivity or thickness detected... fallback to PEC!" << endl;
+							zeroValue.insert(cs_prop->GetID());
 							m_Op->SetVV(n,pos[0],pos[1],pos[2], 0 );
 							m_Op->SetVI(n,pos[0],pos[1],pos[2], 0 );
 							++m_Op->m_Nr_PEC[n];
@@ -145,6 +150,11 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 			}
 		}
 	}
+
+	for (unsigned int id : notPlanar)
+		cerr << "Operator_Ext_ConductingSheet::BuildExtension: A conducting sheet primitive (ID: " << id << ") with dimension: " << m_Op->GetGeometryCSX()->GetPrimitiveByID(id)->GetDimension() << " found, fallback to PEC!" << endl;
+	for (unsigned int id : zeroValue)
+		cerr << "Operator_Ext_ConductingSheet::BuildExtension: Warning: Zero conductivity or thickness in conducting sheet \"" << m_Op->GetGeometryCSX()->GetProperty(id)->GetName() << "\"... fallback to PEC!" << endl;
 
 	size_t numCS = v_pos[0].size();
 	if (numCS==0)

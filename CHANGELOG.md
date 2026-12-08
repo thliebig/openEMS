@@ -116,6 +116,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - On a closed cylindrical mesh including r=0, E_z on the axis took one alpha
   current twice: a field that has no E_z there, e.g. of two opposite sources,
   put up to about 0.5 % of its source voltage on the axis.
+- A conducting sheet with a zero conductivity or thickness, or with a 3D
+  primitive, reports its fallback to PEC once, not once for every mesh edge.
 
 ### Build
 
