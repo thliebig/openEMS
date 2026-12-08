@@ -92,7 +92,6 @@ openEMS::openEMS()
 	m_debugBox = m_debugPEC = m_no_simulation = false;
 	m_DumpStats = false;
 	m_exactEndCriteria = false;
-	m_MemoryCheck = true;
 
 	m_engine = EngineType_SSE; //default engine type
 	m_engine_numThreads = 0;
@@ -334,8 +333,7 @@ void openEMS::collectCommandLineArguments()
 			po::bool_switch()->notifier(
 				[&](bool val)
 				{
-					if (val)
-						m_MemoryCheck = false;
+					g_settings.SetMemoryCheck(!val);
 				}
 			),
 			"set up the simulation also if the free memory cannot hold what the engine needs at least for the mesh"
@@ -1396,7 +1394,7 @@ int openEMS::SetupFDTD()
 		return(2);
 	}
 	// before the build, which can take long on a mesh too large by mistake
-	if (m_MemoryCheck && !CheckMemory())
+	if (g_settings.GetMemoryCheck() && !CheckMemory())
 		return 2;
 
 	SetupBoundaryConditions();

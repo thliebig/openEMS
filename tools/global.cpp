@@ -35,6 +35,7 @@ Global::Global()
 	m_VerboseLevel = 0;
 	m_SavedVerboseLevel = 0;
 	m_GPUDevice = -1;
+	m_MemoryCheck = true;
 	m_optionDesc = NULL;
 }
 

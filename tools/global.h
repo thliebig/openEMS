@@ -54,6 +54,10 @@ public:
 	void SetGPUDevice(int device) {m_GPUDevice=device;}
 	int GetGPUDevice() const {return m_GPUDevice;}
 
+	//! Check the free memory before the setup (off with --no-memory-check)
+	void SetMemoryCheck(bool val) {m_MemoryCheck=val;}
+	bool GetMemoryCheck() const {return m_MemoryCheck;}
+
 	//! Set a new verbose level temporarily, restore it with RestoreVerboseLevel()
 	void SetTempVerboseLevel(int level) {m_SavedVerboseLevel=m_VerboseLevel;m_VerboseLevel=level;}
 	//! Restore the temporarily overwritten verbose level
@@ -137,6 +141,7 @@ protected:
 	int m_VerboseLevel;
 	int m_SavedVerboseLevel;
 	int m_GPUDevice;
+	bool m_MemoryCheck;
 
 	boost::program_options::variables_map m_options;
 	boost::program_options::options_description* m_optionDesc;
