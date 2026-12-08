@@ -40,6 +40,35 @@ const unsigned int MAX_GROUPS_X = 65535;
 
 bool GPU_Backend_SYCL::Init(const Operator* op, const GPU_CellModel& m)
 {
+	// the fields and the cell model against the free device memory, less the spare the fused step
+	// leaves (PrepareFused()): an Intel driver gives out more than the device holds instead of
+	// failing the allocation, and a model past what the card can give does not run slower, it
+	// loses the device (on a B580 the driver moved 5 GiB of the fields to host memory at a time and
+	// the compute engine was reset, at times the whole GPU with the desktop on it). Refused, unless
+	// --no-memory-check; an integrated GPU shares the host memory, which the setup checked
+	size_t free_bytes = 0;
+	if (g_settings.GetMemoryCheck() && !d->ctx->integrated && d->ctx->FreeMemory(free_bytes))
+	{
+		const size_t cells = (size_t)m.numLines[0]*m.numLines[1]*m.numLines[2];
+		size_t need = 2*3*cells*sizeof(float);
+		for (int f=0; f<2; ++f)
+		{
+			const GPU_CellModel::Field& src = m.field[f];
+			need += src.index.size()*(m.Index16() ? 2 : 4) + src.combos.size()*sizeof(CM_Combo) + src.slot.size()*4
+			      + src.numSlots*src.slotFloats*sizeof(float) + src.poles.size()*sizeof(CM_Pole);
+		}
+		const size_t total = d->ctx->device.get_info<sycl::info::device::global_mem_size>();
+		const size_t spare = std::max<size_t>((size_t)256 << 20, total/20);
+		const size_t usable = (free_bytes > spare) ? free_bytes - spare : 0;
+		if (need > usable)
+		{
+			std::cerr << "GPU_Backend_SYCL: Error, the fields and the cell model need " << need/1048576 << " MiB of device memory, "
+			          << d->ctx->name << " has " << free_bytes/1048576 << " MiB free, of which " << spare/1048576
+			          << " MiB stay free. Check the mesh, or run anyway with --no-memory-check (the driver then spills"
+			          << " to host memory, which can stall the run or lose the device)." << std::endl;
+			return false;
+		}
+	}
 	if (!InitFields(op))
 		return false;
 	if ((m.numLines[0]!=d->dim.nx) || (m.numLines[1]!=d->dim.ny) || (m.numLines[2]!=d->dim.nz))
@@ -212,11 +241,34 @@ bool GPU_Backend_SYCL::PrepareFused(const std::vector<uint64_t>& late)
 		return false;
 	}
 	// the second buffers: only a speed-up, without the memory the main updates stay separate. They
-	// leave some memory free (256 MiB or 5 %), for what is allocated later (energy sums, snapshots):
-	// SYCL does not tell the free memory, so that much is held while they are allocated
+	// leave some memory free (256 MiB or 5 %), for what is allocated later (energy sums, snapshots).
+	// An Intel GPU tells its free memory, and is asked: its driver gives out more than the card
+	// holds and spills to host memory instead of failing the allocation. A device that does not
+	// tell it holds that much while they are allocated
+	const size_t need = (2*3*d->numCells + d->cm_state_size[0])*sizeof(float) + (late.empty() ? 0 : d->numCells/8 + 8*late.size());
 	const size_t total = d->ctx->device.get_info<sycl::info::device::global_mem_size>();
-	void* reserve = d->TryAlloc<char>(std::min<size_t>(std::max<size_t>((size_t)256 << 20, total/20), d->ctx->max_alloc));
-	f.volt = reserve ? d->TryAlloc<float>(3*d->numCells) : NULL;
+	const size_t spare = std::max<size_t>((size_t)256 << 20, total/20);
+	void* reserve = NULL;
+	bool room = true;
+	if (d->ctx->device.has(sycl::aspect::ext_intel_free_memory))
+	{
+		// a failing query is ignored, as a failing hipMemGetInfo on HIP (the reserve would not
+		// help on xe, which gives it out anyway)
+		size_t free_bytes = 0;
+		if (d->ctx->FreeMemory(free_bytes) && (free_bytes < need + spare))
+		{
+			if (g_settings.GetVerboseLevel()>0)
+				std::cout << "GPU_Backend_SYCL: no fused step: " << need/1048576 << " MiB for the second field buffers, "
+				          << free_bytes/1048576 << " MiB free" << std::endl;
+			return false;
+		}
+	}
+	else
+	{
+		reserve = d->TryAlloc<char>(std::min<size_t>(spare, d->ctx->max_alloc));
+		room = (reserve!=NULL);
+	}
+	f.volt = room ? d->TryAlloc<float>(3*d->numCells) : NULL;
 	f.curr = f.volt ? d->TryAlloc<float>(3*d->numCells) : NULL;
 	f.vstate = f.curr ? d->TryAlloc<float>(std::max<size_t>(d->cm_state_size[0], 1)) : NULL;
 	d->Free(reserve);

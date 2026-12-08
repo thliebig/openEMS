@@ -101,13 +101,16 @@ struct SYCL_Context
 	size_t cache_bytes = 0;   //!< the last-level cache, 0 unknown (see GPU_Backend_SYCL::CacheBytes())
 	size_t max_alloc = 0;     //!< the largest allocation the device allows
 	size_t max_group = 0;     //!< the most work-items of a work-group
+	bool integrated = false;  //!< shares the host memory (see GPU_Backend_SYCL::DeviceInfo())
 
 	//! Both queues in order, on one context of \a dev; the asynchronous errors are kept (see ThrowAsyncError())
 	explicit SYCL_Context(const sycl::device& dev);
 	~SYCL_Context();
 
-	//! Throw a std::runtime_error if the device reported an asynchronous error
+	//! Throw a std::runtime_error if the device reported an asynchronous error (once per error)
 	void ThrowAsyncError();
+	//! The free device memory; false if the device does not tell it (no Intel GPU, or the query failed)
+	bool FreeMemory(size_t& bytes) const;
 
 protected:
 	std::mutex m_ErrorMutex;
