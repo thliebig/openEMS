@@ -336,7 +336,7 @@ void openEMS::collectCommandLineArguments()
 					g_settings.SetMemoryCheck(!val);
 				}
 			),
-			"set up the simulation also if the free memory cannot hold what the engine needs at least for the mesh"
+			"set up the simulation also if the free memory cannot hold what the engine needs at least for the mesh, and run it on a GPU also if its free memory cannot hold the fields and the cell model"
 		)
 		(
 			"dump-statistics",

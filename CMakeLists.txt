@@ -29,6 +29,21 @@ IF(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|IntelLLVM")
   SET(CMAKE_CXX_FLAGS_DEBUG "${CMAKE_CXX_FLAGS_DEBUG} -ffp-contract=off")
 ENDIF()
 
+# The Intel compiler (icpx, icx) defaults to fast math. Its fast model assumes there are
+# no NaNs, and the setup tests for NaN (e.g. a lumped element's value not given,
+# operator_ext_lumpedRLC.cpp), so std::isnan can fold to false. It also reassociates and
+# uses reciprocal and approximate math, which rounds the setup and the reference GPU
+# backend, the oracle of Engine_Compare, unlike the other compilers. Precise math for a
+# build with it; the SYCL plugin sets its own flags (FDTD/sycl).
+IF(CMAKE_CXX_COMPILER_ID STREQUAL "IntelLLVM")
+  # C++ only: a HIP or CUDA compiler of the same tree does not take them
+  IF(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+    SET(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /fp:precise")
+  ELSE()
+    SET(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fno-fast-math")
+  ENDIF()
+ENDIF()
+
 # default
 set(LIB_VERSION_MAJOR 0)
 set(LIB_VERSION_MINOR 37)

@@ -54,6 +54,11 @@ SYCL_Context::SYCL_Context(const sycl::device& dev) : device(dev)
 	cache_bytes = device.get_info<sycl::info::device::global_mem_cache_size>();
 	max_alloc = device.get_info<sycl::info::device::max_mem_alloc_size>();
 	max_group = device.get_info<sycl::info::device::max_work_group_size>();
+	// deprecated in SYCL 2020 without a replacement that says the same (see DeviceInfo())
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	integrated = device.get_info<sycl::info::device::host_unified_memory>();
+#pragma clang diagnostic pop
 }
 
 SYCL_Context::~SYCL_Context()
@@ -62,17 +67,45 @@ SYCL_Context::~SYCL_Context()
 	{
 		queue.wait();
 		copy_queue.wait();
+		// an asynchronous error still pending (raised after the last Flush()) would be lost: the
+		// runtime does not deliver it from the queue destructors, and one that did would reach
+		// the handler after the members it writes are gone. Delivered here, and reported
+		queue.throw_asynchronous();
+		copy_queue.throw_asynchronous();
 	}
 	catch (...)
 	{
 	}
+	if (!m_AsyncError.empty())
+		std::cerr << "GPU_Backend_SYCL: device error at teardown: " << m_AsyncError << std::endl;
 }
 
 void SYCL_Context::ThrowAsyncError()
 {
-	std::lock_guard<std::mutex> lock(m_ErrorMutex);
-	if (!m_AsyncError.empty())
-		throw std::runtime_error("GPU_Backend_SYCL: device error: " + m_AsyncError);
+	std::string error;
+	{
+		std::lock_guard<std::mutex> lock(m_ErrorMutex);
+		error.swap(m_AsyncError);   // reported once
+	}
+	if (!error.empty())
+		throw std::runtime_error("GPU_Backend_SYCL: device error: " + error);
+}
+
+bool SYCL_Context::FreeMemory(size_t& bytes) const
+{
+	// Intel GPUs tell it; Level Zero answers through sysman, which can fail: then no figure, as
+	// a failing hipMemGetInfo on HIP
+	if (!device.has(sycl::aspect::ext_intel_free_memory))
+		return false;
+	try
+	{
+		bytes = device.get_info<sycl::ext::intel::info::device::free_memory>();
+	}
+	catch (const sycl::exception&)
+	{
+		return false;
+	}
+	return true;
 }
 
 GPU_Backend_SYCL::Impl::Impl()
@@ -186,17 +219,9 @@ const std::vector<sycl::device>& Devices()
 	// never freed: the SYCL runtime may be torn down before the static destructors run
 	static const std::vector<sycl::device>* devices = []()
 	{
-		// the kernels are compiled for the device when the GPU engine starts (SPIR-V), seconds on
-		// a GPU: keep them in SYCL's cache on disk, unless the user decided otherwise. Before the
-		// first call into the runtime, which reads its configuration once.
-		if (getenv("SYCL_CACHE_PERSISTENT")==NULL)
-		{
-#ifdef _WIN32
-			_putenv_s("SYCL_CACHE_PERSISTENT", "1");
-#else
-			setenv("SYCL_CACHE_PERSISTENT", "1", 0);
-#endif
-		}
+		// the kernels are compiled for the device at the first run (SPIR-V), about a second on a
+		// GPU, and the driver's own cache on disk keeps them (on by default); SYCL's persistent
+		// cache would be a second one, left to the user (SYCL_CACHE_PERSISTENT=1)
 		std::vector<sycl::device>* list = new std::vector<sycl::device>();
 		try
 		{
@@ -330,7 +355,8 @@ bool GPU_Backend_SYCL::InitFields(const Operator* op)
 	d->dim.ny = numLines[1];
 	d->dim.nz = numLines[2];
 	d->numCells = (size_t)numLines[0]*numLines[1]*numLines[2];
-	// one allocation per field: Intel GPUs allow 4 GiB per allocation by default
+	// one allocation per field, up to the device's limit: 4 GiB on many Intel GPUs, the
+	// whole memory on a B580, whose driver addresses larger buffers (tested past 4 GiB)
 	if (3*d->numCells*sizeof(float) > d->ctx->max_alloc)
 	{
 		std::cerr << "GPU_Backend_SYCL: a field of " << 3*d->numCells*sizeof(float)/1048576 << " MiB is more than the largest allocation of "
