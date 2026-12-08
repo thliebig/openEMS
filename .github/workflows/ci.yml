@@ -1294,8 +1294,8 @@ jobs:
           $exe = "$env:RUNNER_TEMP\oneapi.exe"
           curl.exe --fail --output $exe --url "https://registrationcenter-download.intel.com/akdlm/IRC_NAS/728c4418-1b40-47a9-ad51-31530fb27c94/intel-oneapi-toolkit-2026.2.0.661_offline.exe" --retry 5 --retry-delay 5
           if ($LASTEXITCODE -ne 0) { throw "oneAPI download failed" }
+          # the installer is not removed: it can still be in use after the extraction returned
           Start-Process -FilePath $exe -ArgumentList "-s", "-x", "-f", "$env:RUNNER_TEMP\oneapi", "--log", "$env:RUNNER_TEMP\extract.log" -Wait
-          Remove-Item $exe
           $p = Start-Process -FilePath "$env:RUNNER_TEMP\oneapi\bootstrapper.exe" -Wait -PassThru -ArgumentList "-s", "--action", "install",
                  "--components=intel.oneapi.win.cpp-dpcpp-common", "--eula=accept", "-p=NEED_VS2017_INTEGRATION=0",
                  "-p=NEED_VS2019_INTEGRATION=0", "-p=NEED_VS2022_INTEGRATION=0", "--log-dir=$env:RUNNER_TEMP"
