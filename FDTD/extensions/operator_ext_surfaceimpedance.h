@@ -47,7 +47,10 @@ class CSPropConductingSheet;
   is a sheet with both faces open, with the thickness taken from the body, or from the
   property for a 2D primitive.
 
-  Without a max. frequency, and on a cylindrical mesh, its edges are PEC.
+  On a cylindrical mesh a distance along alpha is the arc at the radius of the edge, see Arc().
+  Ez on the axis stays PEC, as in Operator_Ext_ConductingSheet.
+
+  Without a max. frequency its edges are PEC.
   */
 class Operator_Ext_SurfaceImpedance : public Operator_Ext_LorentzMaterial
 {
@@ -58,7 +61,6 @@ public:
 
 	virtual bool BuildExtension();
 
-	// on a cylindrical mesh it only sets its edges to PEC
 	virtual bool IsCylinderCoordsSave(bool closedAlpha, bool R0_included) const {UNUSED(closedAlpha); UNUSED(R0_included); return true;}
 	virtual bool IsCylindricalMultiGridSave(bool child) const {UNUSED(child); return true;}
 
@@ -71,7 +73,7 @@ public:
 
 	//! Whether the edges of the ConductingSheet primitive \a prim get the surface impedance of this extension, else the sheet model of Operator_Ext_ConductingSheet
 	//! \a sheets: the 2D ConductingSheet primitives, see SheetPrimitives
-	static bool UsesSurfaceImpedance(CSPropConductingSheet* prop, CSPrimitives* prim, const std::set<CSPrimitives*>& sheets, bool cylindrical);
+	static bool UsesSurfaceImpedance(CSPropConductingSheet* prop, CSPrimitives* prim, const std::set<CSPrimitives*>& sheets);
 
 	//! The 2D ConductingSheet primitives. Read this before the build threads start: GetBoundBox() of a
 	//! primitive, which the primitive lookups call, rewrites its dimension while another thread may read it
@@ -132,6 +134,9 @@ protected:
 	double Extent(int n, const unsigned int* pos, const double* coord, int dir, int s, ThreadScan& ts) const;
 	//! The priority sorted primitives along the line through \a coord in direction \a dir, cached per line
 	const std::vector<CSPrimitives*>& LinePrimitives(int n, const unsigned int* pos, const double* coord, int dir, ThreadScan& ts) const;
+
+	//! The length (drawing units) of the mesh distance  d along  dir at  coord: on a cylindrical mesh, the arc r*d along alpha
+	double Arc(int dir, const double* coord, double d) const {return (m_Cylindrical && (dir==1)) ? coord[0]*d : d;}
 
 	//! The fit for this property and face thickness (m)
 	FitKey GetFitKey(CSPropConductingSheet* prop, double thickness) const;

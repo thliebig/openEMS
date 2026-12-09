@@ -65,21 +65,21 @@ std::set<CSPrimitives*> Operator_Ext_SurfaceImpedance::SheetPrimitives(Continuou
 	return sheets;
 }
 
-bool Operator_Ext_SurfaceImpedance::UsesSurfaceImpedance(CSPropConductingSheet* prop, CSPrimitives* prim, const std::set<CSPrimitives*>& sheets, bool cylindrical)
+bool Operator_Ext_SurfaceImpedance::UsesSurfaceImpedance(CSPropConductingSheet* prop, CSPrimitives* prim, const std::set<CSPrimitives*>& sheets)
 {
 	if ((prop==NULL) || (prim==NULL))
 		return false;
 	if (sheets.count(prim)==0)
 		return true; // a body
-	// a sheet only for its roughness: on a cylindrical mesh, where this extension cannot run, the sheet model takes it without
-	return !cylindrical && (prop->GetRoughness()>0);
+	// a sheet only for its roughness
+	return prop->GetRoughness()>0;
 }
 
 bool Operator_Ext_SurfaceImpedance::IsConductor(const double* coord, const std::vector<CSPrimitives*>& prims) const
 {
 	CSPrimitives* prim = NULL;
 	CSProperties* prop = m_Op->GetGeometryCSX()->GetPropertyByCoordPriority(coord, prims, false, &prim);
-	return UsesSurfaceImpedance(dynamic_cast<CSPropConductingSheet*>(prop), prim, m_Sheets, m_Cylindrical);
+	return UsesSurfaceImpedance(dynamic_cast<CSPropConductingSheet*>(prop), prim, m_Sheets);
 }
 
 bool Operator_Ext_SurfaceImpedance::IsMetal(const double* coord, const std::vector<CSPrimitives*>& prims) const
@@ -181,7 +181,7 @@ bool Operator_Ext_SurfaceImpedance::AddContributions(int n, const unsigned int* 
 	double delta = m_Op->GetGridDelta();
 	double tol = m_Op->GetGeometryCSX()->GetDrawingTolerance();
 
-	// half cell sizes towards the neighbouring cell centres: h[d][0] backwards, h[d][1] forwards,
+	// half cell sizes towards the neighbouring cell centres, in mesh units (radians along alpha): h[d][0] backwards, h[d][1] forwards,
 	// zero on a (PMC) boundary plane
 	double h[3][2];
 	// probe offsets towards the quarter cells, on a boundary plane mirrored to the inside
@@ -229,7 +229,7 @@ bool Operator_Ext_SurfaceImpedance::AddContributions(int n, const unsigned int* 
 		int e = dirs[1-m]; // the other direction, normal of a face lying along the segment
 		for (int s=0; s<2; ++s)
 		{
-			double Lin = InsideLength(coord, d, 2*s-1, h[d][s], prims);
+			double Lin = Arc(d, coord, InsideLength(coord, d, 2*s-1, h[d][s], prims));
 			if (Lin<=0)
 				continue;
 			if (thin[1-m])
@@ -237,7 +237,7 @@ bool Operator_Ext_SurfaceImpedance::AddContributions(int n, const unsigned int* 
 				// a sheet: both faces open, thickness of the body along e
 				// the drawing tolerance makes a body appear larger by tol on either side
 				if (thick[1-m]<0)
-					thick[1-m] = std::max(0.0, InsideLength(coord, e, -1, h[e][0], prims) + InsideLength(coord, e, +1, h[e][1], prims) - 2*tol)*delta;
+					thick[1-m] = std::max(0.0, Arc(e, coord, InsideLength(coord, e, -1, h[e][0], prims) + InsideLength(coord, e, +1, h[e][1], prims)) - 2*tol)*delta;
 				double t = thick[1-m];
 				if (t <= tol*delta)
 					t = prop->GetThickness(); // a 2D primitive
@@ -258,7 +258,7 @@ bool Operator_Ext_SurfaceImpedance::AddContributions(int n, const unsigned int* 
 			if (q0==q1)
 				continue; // inside the metal or in the open, no face here
 			// a face with normal e, the metal is on the side of the metal quarter cell
-			double t = std::max(Extent(n, pos, coord, e, q0 ? -1 : +1, ts) - tol, tol)*delta;
+			double t = std::max(Arc(e, coord, Extent(n, pos, coord, e, q0 ? -1 : +1, ts)) - tol, tol)*delta;
 			Contribution c;
 			c.fit = GetFitKey(prop, t);
 			c.weight = Lin/len;
@@ -314,7 +314,7 @@ void Operator_Ext_SurfaceImpedance::ScanLine(unsigned int x, bool pec_only, Arra
 
 				CSProperties* prop = m_Op->GetGeometryCSX()->GetPropertyByCoordPriority(coord, vPrims, false, &prim);
 				CSPropConductingSheet* cs_prop = dynamic_cast<CSPropConductingSheet*>(prop);
-				if (!UsesSurfaceImpedance(cs_prop, prim, m_Sheets, m_Cylindrical))
+				if (!UsesSurfaceImpedance(cs_prop, prim, m_Sheets))
 					continue;
 				ls.used.insert(prim);
 
@@ -346,8 +346,8 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 	unsigned int pos[] = {0,0,0};
 	unsigned int numLines[3] = {m_Op->GetNumberOfLines(0,true),m_Op->GetNumberOfLines(1,true),m_Op->GetNumberOfLines(2,true)};
 
-	// without a max. frequency there is no fit, on a cylindrical mesh no surface geometry: PEC
-	bool pec_only = (m_f_max<=0) || m_Cylindrical;
+	// without a max. frequency there is no fit: PEC
+	bool pec_only = (m_f_max<=0);
 	if (!pec_only)
 		m_w_k = SurfaceImpedance::CornerFrequencies(m_f_max, m_NumBranches);
 	m_Fits.clear();
@@ -401,8 +401,8 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 	if (pec_only)
 	{
 		if (m_numPEC>0)
-			cerr << "Operator_Ext_SurfaceImpedance::BuildExtension: Warning: " << (m_Cylindrical ? "no surface impedance on a cylindrical mesh" : "no max. frequency")
-				 << ", " << m_numPEC << " edges of conducting bodies fall back to PEC!" << endl;
+			cerr << "Operator_Ext_SurfaceImpedance::BuildExtension: Warning: no max. frequency, "
+				 << m_numPEC << " edges of conducting bodies fall back to PEC!" << endl;
 		m_Order = 0;
 		return false;
 	}

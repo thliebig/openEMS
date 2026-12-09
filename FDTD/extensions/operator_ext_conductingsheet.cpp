@@ -17,7 +17,6 @@
 
 #include "operator_ext_conductingsheet.h"
 #include "operator_ext_surfaceimpedance.h"
-#include "FDTD/operator_cylinder.h"
 #include "tools/arraylib/array_nijk.h"
 #include "tools/constants.h"
 #include "tools/useful.h"
@@ -61,8 +60,6 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 
 	// fallbacks to PEC, reported once each after the scan instead of once per edge
 	std::set<unsigned int> zeroValue;  // property IDs
-	std::set<unsigned int> roughIgnored;  // property IDs
-	bool cylindrical = (dynamic_cast<Operator_Cylinder*>(m_Op)!=NULL);
 
 	// dimensions and bounding boxes of the primitives, read before the threads start: GetBoundBox()
 	// rewrites the dimension of a primitive, and the primitive lookups on the threads call it
@@ -76,7 +73,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 	{
 		std::vector<unsigned int> pos[3];
 		unsigned int numPEC[3] = {0,0,0};
-		std::set<unsigned int> zeroValue, roughIgnored;
+		std::set<unsigned int> zeroValue;
 		std::set<CSPrimitives*> used;
 		bool failed = false;
 	};
@@ -131,10 +128,8 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 							return;
 						}
 						// bodies and rough sheets get the surface impedance of Operator_Ext_SurfaceImpedance
-						if (Operator_Ext_SurfaceImpedance::UsesSurfaceImpedance(cs_prop, cs_sheet, sheets, cylindrical))
+						if (Operator_Ext_SurfaceImpedance::UsesSurfaceImpedance(cs_prop, cs_sheet, sheets))
 							continue;
-						if (cs_prop->GetRoughness()>0)
-							line.roughIgnored.insert(cs_prop->GetID());
 						line.used.insert(cs_sheet);
 
 						if (disable_pos)
@@ -184,14 +179,11 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 			v_pos[n].insert(v_pos[n].end(), ls[x].pos[n].begin(), ls[x].pos[n].end());
 		}
 		zeroValue.insert(ls[x].zeroValue.begin(), ls[x].zeroValue.end());
-		roughIgnored.insert(ls[x].roughIgnored.begin(), ls[x].roughIgnored.end());
 		for (CSPrimitives* prim : ls[x].used)
 			prim->SetPrimitiveUsed(true);
 	}
 	ls.clear();
 
-	for (unsigned int id : roughIgnored)
-		cerr << "Operator_Ext_ConductingSheet::BuildExtension: Warning: the roughness of the conducting sheet \"" << m_Op->GetGeometryCSX()->GetProperty(id)->GetName() << "\" is ignored on a cylindrical mesh!" << endl;
 	for (unsigned int id : zeroValue)
 		cerr << "Operator_Ext_ConductingSheet::BuildExtension: Warning: Zero conductivity or thickness in conducting sheet \"" << m_Op->GetGeometryCSX()->GetProperty(id)->GetName() << "\"... fallback to PEC!" << endl;
 
