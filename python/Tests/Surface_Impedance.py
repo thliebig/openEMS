@@ -22,18 +22,25 @@
     of the gradient model from its 1D solution. The conductivity is lowered
     to keep the ring-down short.
 
- 3. Where the surface impedance cannot be applied, a body is PEC: without a
-    max. frequency (a step with f_max 0) and on a cylindrical mesh, the probes
-    behind a ConductingSheet body equal those behind the same Metal body. A
-    sheet on a cylindrical mesh keeps the sheet model, without its roughness.
+ 3. Without a max. frequency (a step with f_max 0) a body is PEC: the probes
+    behind a ConductingSheet body equal those behind the same Metal body.
+
+ 4. A TM010 pillbox cavity on a cylindrical mesh (closed in alpha, with the
+    axis; also as a multi-grid), the walls ConductingSheet bodies. The wall currents run along r
+    and z, across faces whose widths are arcs along alpha. The Q from the
+    ring-down is compared with the closed form (Pozar, eq. 6.57)
+
+        Qc = eta x01 / (2 Rs (1 + a/d))
+
+    smooth and rough.
 
  Pass criteria
    1: |dB(T_fdtd) - dB(T_analytic)| < 0.4 dB, |arg(T_fdtd / T_analytic)| < 3 deg
       (1 .. 10 GHz); rough sheet and rough body within 0.01 dB, 0.1 deg, and
       0.1 dB or more off the smooth layer
    2: Q within 5 % of the closed form, smooth and rough
-   3: max. deviation from the Metal body below 1e-6 of the peak; rough sheet
-      within 1e-6 of the smooth one, which is 1e-3 or more off PEC
+   3: max. deviation from the Metal body below 1e-6 of the peak
+   4: Q within 5 % of the closed form, smooth and rough
 
  Tested with
   - python 3.12
@@ -142,6 +149,19 @@ def zs_gradient(f, sigma, rq):
     return 1/Y - 1j*w*MUE0*abs(x0)
 
 
+def ringdown(t, sig, f_near):
+    """ resonance frequency near f_near and Q of the ring-down in the probe signal """
+    N, dt = len(t), t[1] - t[0]
+    f = np.fft.rfftfreq(N, dt)
+    S = np.fft.rfft(sig)
+    f_res = f[np.argmax(np.abs(S)*(np.abs(f - f_near) < 2e9))]
+    S[np.abs(f - f_res) > 1e9] = 0          # band pass around the resonance
+    env = np.abs(np.fft.ifft(np.r_[S, np.zeros(N - len(S))]*2))   # analytic signal envelope
+    sel = (t > 0.15*t[-1]) & (t < 0.85*t[-1])
+    tau = -1/np.polyfit(t[sel], np.log(env[sel]), 1)[0]
+    return f_res, np.pi*f_res*tau
+
+
 def run_cavity(name, rq):
     FDTD = openEMS(NrTS=60000, EndCriteria=0)
     FDTD.SetGaussExcite(10e9, 3e9)
@@ -165,16 +185,7 @@ def run_cavity(name, rq):
     FDTD.Run(Sim_Path, cleanup=True)
 
     data = np.loadtxt(os.path.join(Sim_Path, 'et'), comments='%')
-    t, ey = data[:, 0], data[:, 2]
-    N, dt = len(t), t[1] - t[0]
-    f = np.fft.rfftfreq(N, dt)
-    S = np.fft.rfft(ey)
-    f_res = f[np.argmax(np.abs(S)*(np.abs(f - 10e9) < 2e9))]
-    S[np.abs(f - f_res) > 1e9] = 0          # band pass around the TE101 resonance
-    env = np.abs(np.fft.ifft(np.r_[S, np.zeros(N - len(S))]*2))   # analytic signal envelope
-    sel = (t > 0.15*t[-1]) & (t < 0.85*t[-1])
-    tau = -1/np.polyfit(t[sel], np.log(env[sel]), 1)[0]
-    Q = np.pi*f_res*tau
+    f_res, Q = ringdown(data[:, 0], data[:, 2], 10e9)
 
     k = 2*np.pi*f_res/C0
     A, B, D = a*unit, b*unit, d*unit
@@ -191,46 +202,26 @@ for name, rq in (('cavity_smooth', 0), ('cavity_rough', rq_cav)):
     print(f'PASS [{name}]')
 
 
-### 3. PEC where the surface impedance cannot be applied
-def run_wall(name, cylindrical, wall):
-    """ wall: 'metal', 'body' (a rough ConductingSheet box), or 'sheet' / 'rough_sheet' (a 2D ConductingSheet) """
-    if cylindrical:
-        FDTD = openEMS(CoordSystem=1, NrTS=1500, EndCriteria=0)
-        FDTD.SetGaussExcite(3e9, 2e9)
-        FDTD.SetBoundaryCond(['PEC']*6)
-        CSX = ContinuousStructure(CoordSystem=1)
-        FDTD.SetCSX(CSX)
-        mesh = CSX.GetGrid()
-        mesh.SetDeltaUnit(unit)
-        mesh.AddLine('r', np.arange(0, 41, 2))
-        mesh.AddLine('a', (np.arange(25) - 12)*2*np.pi/24)
-        mesh.AddLine('z', np.arange(0, 61, 2))
-        CSX.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([14, 0, 0], [14, 0, 20])
-        p1, p2 = [0, -np.pi, 28], [40, np.pi, 32]
-        if wall.endswith('sheet'):
-            p1, p2 = [0, -np.pi, 30], [40, np.pi, 30]
-        probes = ([20, np.pi/4, 14], [0, 0, 50])
-    else:
-        FDTD = openEMS(NrTS=1000, EndCriteria=0)
-        FDTD.SetStepExcite(0)   # no max. frequency
-        FDTD.SetBoundaryCond(['PEC', 'PEC', 'PMC', 'PMC', 'PML_8', 'PML_8'])
-        CSX = ContinuousStructure()
-        FDTD.SetCSX(CSX)
-        mesh = CSX.GetGrid()
-        mesh.SetDeltaUnit(unit)
-        mesh.AddLine('x', [0, 0.5, 1])
-        mesh.AddLine('y', [0, 0.5, 1])
-        mesh.AddLine('z', np.arange(0, 100.5, 0.5))
-        CSX.AddExcitation('src', exc_type=0, exc_val=[1, 0, 0]).AddBox([0, 0, 20], [1, 1, 20])
-        p1, p2 = [0, 0, 45], [1, 1, 47]
-        probes = ([0.5, 0.5, 70], [0.5, 0.5, 40])
+### 3. PEC without a max. frequency
+def run_wall(name, wall):
+    """ wall: 'metal' or 'body' (a rough ConductingSheet box) """
+    FDTD = openEMS(NrTS=1000, EndCriteria=0)
+    FDTD.SetStepExcite(0)   # no max. frequency
+    FDTD.SetBoundaryCond(['PEC', 'PEC', 'PMC', 'PMC', 'PML_8', 'PML_8'])
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(unit)
+    mesh.AddLine('x', [0, 0.5, 1])
+    mesh.AddLine('y', [0, 0.5, 1])
+    mesh.AddLine('z', np.arange(0, 100.5, 0.5))
+    CSX.AddExcitation('src', exc_type=0, exc_val=[1, 0, 0]).AddBox([0, 0, 20], [1, 1, 20])
+    probes = ([0.5, 0.5, 70], [0.5, 0.5, 40])
     if wall == 'metal':
         prop = CSX.AddMetal('wall')
-    elif wall == 'body':
-        prop = CSX.AddConductingSheet('wall', conductivity=5.8e7, roughness=1e-6)
     else:
-        prop = CSX.AddConductingSheet('wall', conductivity=1e6, thickness=10e-6, roughness=1e-6 if wall == 'rough_sheet' else 0)
-    prop.AddBox(p1, p2, priority=10)
+        prop = CSX.AddConductingSheet('wall', conductivity=5.8e7, roughness=1e-6)
+    prop.AddBox([0, 0, 45], [1, 1, 47], priority=10)
     for i, p in enumerate(probes):
         CSX.AddProbe(f'et{i}', p_type=2).AddPoint(p)
     Sim_Path = os.path.join(tempfile.gettempdir(), 'SurfaceImpedance_' + name)
@@ -243,19 +234,57 @@ def deviation(res, ref):
     return max(np.max(np.abs(r - m)) for r, m in zip(res, ref))/peak
 
 
-for name, cylindrical in (('pec_no_fmax', False), ('pec_cylindrical', True)):
-    err = deviation(run_wall(name, cylindrical, 'body'), run_wall(name + '_metal', cylindrical, 'metal'))
-    print(f'  {name}: max. deviation from the Metal body {err:.1e} of the peak')
-    assert err < 1e-6, f'FAIL [{name}]: the body deviates {err:.1e} from PEC'
-    print(f'PASS [{name}]')
+err = deviation(run_wall('pec_no_fmax', 'body'), run_wall('pec_no_fmax_metal', 'metal'))
+print(f'  pec_no_fmax: max. deviation from the Metal body {err:.1e} of the peak')
+assert err < 1e-6, f'FAIL [pec_no_fmax]: the body deviates {err:.1e} from PEC'
+print('PASS [pec_no_fmax]')
 
-# on a cylindrical mesh a rough sheet is the sheet model without its roughness, not PEC
-smooth = run_wall('cyl_sheet', True, 'sheet')
-err = deviation(run_wall('cyl_rough_sheet', True, 'rough_sheet'), smooth)
-err_pec = deviation(run_wall('cyl_sheet_metal', True, 'metal'), smooth)
-print(f'  cyl_rough_sheet: max. deviation from the smooth sheet {err:.1e}, PEC {err_pec:.1e} off it')
-assert err < 1e-6, f'FAIL [cyl_rough_sheet]: the rough sheet deviates {err:.1e} from the smooth one'
-assert err_pec > 1e-3, f'FAIL [cyl_rough_sheet]: the sheet is no more than PEC ({err_pec:.1e})'
-print('PASS [cyl_rough_sheet]')
+
+### 4. TM010 pillbox cavity on a cylindrical mesh
+x01 = 2.405
+R_cyl, d_cyl = 11.5, 10.0   # mm, TM010 near 10 GHz
+
+
+def run_pillbox(name, rq, n_r=24, n_a=25, n_z=21, multi_grid=None):
+    # 50 ns of ring-down, with the time step of the smallest cell, the arc at the axis
+    dr, dz = R_cyl/(n_r - 1), d_cyl/(n_z - 1)
+    dt = unit/C0/np.sqrt(dr**-2 + (dr*2*np.pi/(n_a - 1))**-2 + dz**-2)
+    FDTD = openEMS(CoordSystem=1, NrTS=int(50e-9/dt), EndCriteria=0)
+    if multi_grid:
+        FDTD.SetMultiGrid(multi_grid)
+    FDTD.SetGaussExcite(10e9, 3e9)
+    FDTD.SetBoundaryCond(['PEC']*6)
+    CSX = ContinuousStructure(CoordSystem=1)
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(unit)
+    W = wall
+    mesh.AddLine('r', np.r_[np.linspace(0, R_cyl, n_r), R_cyl + W/2, R_cyl + W])
+    mesh.AddLine('a', np.linspace(-np.pi, np.pi, n_a))
+    mesh.AddLine('z', np.r_[-W, -W/2, np.linspace(0, d_cyl, n_z), d_cyl + W/2, d_cyl + W])
+    cs = CSX.AddConductingSheet('wall', conductivity=sigma_cav, roughness=rq)
+    for p1, p2 in (([0, -np.pi, -W], [R_cyl + W, np.pi, 0]), ([0, -np.pi, d_cyl], [R_cyl + W, np.pi, d_cyl + W]),
+                   ([R_cyl, -np.pi, 0], [R_cyl + W, np.pi, d_cyl])):
+        cs.AddBox(p1, p2, priority=10)
+    CSX.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([3, 0, 0], [3, 0, d_cyl])
+    CSX.AddProbe('et', p_type=2).AddPoint([2, np.pi/2, d_cyl/2])
+    Sim_Path = os.path.join(tempfile.gettempdir(), 'SurfaceImpedance_' + name)
+    FDTD.Run(Sim_Path, cleanup=True)
+
+    data = np.loadtxt(os.path.join(Sim_Path, 'et'), comments='%')
+    f_res, Q = ringdown(data[:, 0], data[:, 3], 10e9)
+    Rs = np.real(zs_gradient(f_res, sigma_cav, rq))
+    Qc = Z0*x01/(2*Rs*(1 + R_cyl/d_cyl))
+    return f_res, Q, Qc
+
+
+# the multi-grid halves the alpha lines inside R/2: the extension runs on each grid
+for name, rq, kw in (('pillbox_smooth', 0, {}), ('pillbox_rough', rq_cav, {}),
+                     ('pillbox_multigrid', 0, dict(n_a=49, multi_grid=[R_cyl/2]))):
+    f_res, Q, Qc = run_pillbox(name, rq, **kw)
+    err = Q/Qc - 1
+    print(f'  {name}: f = {f_res/1e9:.4f} GHz, Q = {Q:.0f}, closed form {Qc:.0f}, error {err*100:+.1f} %')
+    assert abs(err) < 0.05, f'FAIL [{name}]: Q = {Q:.0f}, expected {Qc:.0f} +/- 5 %'
+    print(f'PASS [{name}]')
 
 print('PASS')
