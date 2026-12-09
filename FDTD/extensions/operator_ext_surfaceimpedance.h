@@ -21,9 +21,11 @@
 #include "FDTD/operator.h"
 #include "operator_ext_lorentzmaterial.h"
 #include "surface_impedance.h"
+#include "tools/arraylib/array_nijk.h"
 
 #include <array>
 #include <map>
+#include <set>
 
 class CSPropConductingSheet;
 
@@ -68,22 +70,57 @@ public:
 	virtual void ShowStat(std::ostream &ostr) const;
 
 	//! Whether the edges of the ConductingSheet primitive \a prim get the surface impedance of this extension, else the sheet model of Operator_Ext_ConductingSheet
-	static bool UsesSurfaceImpedance(CSPropConductingSheet* prop, CSPrimitives* prim, bool cylindrical);
+	//! \a sheets: the 2D ConductingSheet primitives, see SheetPrimitives
+	static bool UsesSurfaceImpedance(CSPropConductingSheet* prop, CSPrimitives* prim, const std::set<CSPrimitives*>& sheets, bool cylindrical);
+
+	//! The 2D ConductingSheet primitives. Read this before the build threads start: GetBoundBox() of a
+	//! primitive, which the primitive lookups call, rewrites its dimension while another thread may read it
+	static std::set<CSPrimitives*> SheetPrimitives(ContinuousStructure* csx);
 
 protected:
 	//! Copy constructor
 	Operator_Ext_SurfaceImpedance(Operator* op, Operator_Ext_SurfaceImpedance* op_ext);
 
+	//! A fit: the property and the face thickness, in 0.5% steps (-1: thick, no dependence on it)
+	struct FitKey
+	{
+		CSPropConductingSheet* prop;
+		long t_index;
+		bool operator<(const FitKey& o) const {return (prop<o.prop) || ((prop==o.prop) && (t_index<o.t_index));}
+	};
+
 	//! A piece of conductor face inside the dual face of an edge
 	struct Contribution
 	{
-		int fit;	   //!< index into m_Fits
+		FitKey fit;
 		double weight; //!< (surface length inside the dual face) / (edge length), times 2 for a sheet
 	};
 
+	//! The surface edges of one x line, as the scan finds them
+	struct LineScan
+	{
+		std::vector<unsigned int> pos[3];
+		std::vector< std::array<std::vector<Contribution>,3> > contrib;
+		unsigned int numPEC[3] = {0,0,0};
+		unsigned int numNoThickness = 0;
+		//! the primitives of the edges found, marked as used after the scan
+		std::set<CSPrimitives*> used;
+	};
+
+	//! What a build thread keeps between its lines
+	struct ThreadScan
+	{
+		//! the priority sorted primitives per line, see LinePrimitives: the lines along x for all
+		//! the x lines of the thread, those along y and z for the current one
+		std::map<std::array<unsigned int,4>, std::vector<CSPrimitives*> > linePrimsX, linePrimsYZ;
+	};
+
+	//! Scan the x line \a x: PEC inside the bodies, the contributions of the surface edges
+	void ScanLine(unsigned int x, bool pec_only, ArrayLib::ArrayNIJK<int8_t>& state, ThreadScan& ts, LineScan& ls);
+
 	//! Surface contributions of the E edge (n,pos) at \a coord, empty if it lies inside the conductor
 	//! \a prims: the priority sorted primitives of the column of pos, see Operator::GetPrimitivesBoundBox
-	bool AddContributions(int n, const unsigned int* pos, const double* coord, CSPropConductingSheet* prop, const std::vector<CSPrimitives*>& prims, std::vector<Contribution>& contrib);
+	bool AddContributions(int n, const unsigned int* pos, const double* coord, CSPropConductingSheet* prop, const std::vector<CSPrimitives*>& prims, ThreadScan& ts, LineScan& ls, std::vector<Contribution>& contrib) const;
 
 	//! A conductor of this extension at this point, among \a prims?
 	bool IsConductor(const double* coord, const std::vector<CSPrimitives*>& prims) const;
@@ -92,25 +129,21 @@ protected:
 	//! Length (drawing units) of the conductor from \a coord along direction \a dir, sign \a s, at most \a max
 	double InsideLength(const double* coord, int dir, int s, double max, const std::vector<CSPrimitives*>& prims) const;
 	//! Extent (drawing units) of the conductor from the edge (n,pos) at \a coord along \a dir, sign \a s, following the mesh up to the end of the body
-	double Extent(int n, const unsigned int* pos, const double* coord, int dir, int s);
+	double Extent(int n, const unsigned int* pos, const double* coord, int dir, int s, ThreadScan& ts) const;
 	//! The priority sorted primitives along the line through \a coord in direction \a dir, cached per line
-	const std::vector<CSPrimitives*>& LinePrimitives(int n, const unsigned int* pos, const double* coord, int dir);
-	std::map<std::array<unsigned int,4>, std::vector<CSPrimitives*> > m_LinePrims;
+	const std::vector<CSPrimitives*>& LinePrimitives(int n, const unsigned int* pos, const double* coord, int dir, ThreadScan& ts) const;
 
-	//! Index of the fit for this property and face thickness (m)
-	int GetFit(CSPropConductingSheet* prop, double thickness);
+	//! The fit for this property and face thickness (m)
+	FitKey GetFitKey(CSPropConductingSheet* prop, double thickness) const;
+	//! The face thickness (m) of a fit, INFINITY for a thick one
+	static double FitThickness(const FitKey& key);
 
 	double m_f_max;
 	int m_NumBranches;
 	bool m_Cylindrical;
+	std::set<CSPrimitives*> m_Sheets; //!< see SheetPrimitives
 	std::vector<double> m_w_k;
 
-	struct FitKey
-	{
-		CSPropConductingSheet* prop;
-		long t_index;
-		bool operator<(const FitKey& o) const {return (prop<o.prop) || ((prop==o.prop) && (t_index<o.t_index));}
-	};
 	std::map<FitKey,int> m_FitIndex;
 	std::vector<SurfaceImpedance::Fit> m_Fits;
 	std::vector<double> m_FitThickness;

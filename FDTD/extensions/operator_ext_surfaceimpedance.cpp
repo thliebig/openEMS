@@ -17,8 +17,8 @@
 
 #include "operator_ext_surfaceimpedance.h"
 #include "FDTD/operator_cylinder.h"
-#include "tools/arraylib/array_nijk.h"
 #include "tools/constants.h"
+#include "tools/useful.h"
 
 #include "CSPropConductingSheet.h"
 #include "CSPrimitives.h"
@@ -54,11 +54,22 @@ Operator_Extension* Operator_Ext_SurfaceImpedance::Clone(Operator* op)
 	return new Operator_Ext_SurfaceImpedance(op, this);
 }
 
-bool Operator_Ext_SurfaceImpedance::UsesSurfaceImpedance(CSPropConductingSheet* prop, CSPrimitives* prim, bool cylindrical)
+std::set<CSPrimitives*> Operator_Ext_SurfaceImpedance::SheetPrimitives(ContinuousStructure* csx)
+{
+	std::set<CSPrimitives*> sheets;
+	std::vector<CSProperties*> props = csx->GetPropertyByType(CSProperties::CONDUCTINGSHEET);
+	for (CSProperties* prop : props)
+		for (size_t i=0; i<prop->GetQtyPrimitives(); ++i)
+			if (prop->GetPrimitive(i)->GetDimension()==2)
+				sheets.insert(prop->GetPrimitive(i));
+	return sheets;
+}
+
+bool Operator_Ext_SurfaceImpedance::UsesSurfaceImpedance(CSPropConductingSheet* prop, CSPrimitives* prim, const std::set<CSPrimitives*>& sheets, bool cylindrical)
 {
 	if ((prop==NULL) || (prim==NULL))
 		return false;
-	if (prim->GetDimension()!=2)
+	if (sheets.count(prim)==0)
 		return true; // a body
 	// a sheet only for its roughness: on a cylindrical mesh, where this extension cannot run, the sheet model takes it without
 	return !cylindrical && (prop->GetRoughness()>0);
@@ -68,7 +79,7 @@ bool Operator_Ext_SurfaceImpedance::IsConductor(const double* coord, const std::
 {
 	CSPrimitives* prim = NULL;
 	CSProperties* prop = m_Op->GetGeometryCSX()->GetPropertyByCoordPriority(coord, prims, false, &prim);
-	return UsesSurfaceImpedance(dynamic_cast<CSPropConductingSheet*>(prop), prim, m_Cylindrical);
+	return UsesSurfaceImpedance(dynamic_cast<CSPropConductingSheet*>(prop), prim, m_Sheets, m_Cylindrical);
 }
 
 bool Operator_Ext_SurfaceImpedance::IsMetal(const double* coord, const std::vector<CSPrimitives*>& prims) const
@@ -96,13 +107,15 @@ double Operator_Ext_SurfaceImpedance::InsideLength(const double* coord, int dir,
 	return lo;
 }
 
-const std::vector<CSPrimitives*>& Operator_Ext_SurfaceImpedance::LinePrimitives(int n, const unsigned int* pos, const double* coord, int dir)
+const std::vector<CSPrimitives*>& Operator_Ext_SurfaceImpedance::LinePrimitives(int n, const unsigned int* pos, const double* coord, int dir, ThreadScan& ts) const
 {
 	// the line is fixed by the edge direction, the edge position along it and the position along the third direction
 	int f = 3 - n - dir;
 	std::array<unsigned int,4> key = {(unsigned int)n, (unsigned int)dir, pos[n], pos[f]};
-	std::map<std::array<unsigned int,4>, std::vector<CSPrimitives*> >::iterator it = m_LinePrims.find(key);
-	if (it!=m_LinePrims.end())
+	// a line along y or z lies in the current x line, only one along x comes back in the next ones
+	std::map<std::array<unsigned int,4>, std::vector<CSPrimitives*> >& cache = (dir==0) ? ts.linePrimsX : ts.linePrimsYZ;
+	std::map<std::array<unsigned int,4>, std::vector<CSPrimitives*> >::iterator it = cache.find(key);
+	if (it!=cache.end())
 		return it->second;
 	double tol = m_Op->GetGeometryCSX()->GetDrawingTolerance();
 	double box[6];
@@ -113,12 +126,12 @@ const std::vector<CSPrimitives*>& Operator_Ext_SurfaceImpedance::LinePrimitives(
 	}
 	box[2*dir] = m_Op->GetDiscLine(dir,0);
 	box[2*dir+1] = m_Op->GetDiscLine(dir,m_Op->GetNumberOfLines(dir,true)-1);
-	return m_LinePrims[key] = m_Op->GetGeometryCSX()->GetPrimitivesByBoundBox(box, true, (CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL));
+	return cache[key] = m_Op->GetGeometryCSX()->GetPrimitivesByBoundBox(box, true, (CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL));
 }
 
-double Operator_Ext_SurfaceImpedance::Extent(int n, const unsigned int* pos, const double* coord, int dir, int s)
+double Operator_Ext_SurfaceImpedance::Extent(int n, const unsigned int* pos, const double* coord, int dir, int s, ThreadScan& ts) const
 {
-	const std::vector<CSPrimitives*>& prims = LinePrimitives(n, pos, coord, dir);
+	const std::vector<CSPrimitives*>& prims = LinePrimitives(n, pos, coord, dir, ts);
 	int numLines = m_Op->GetNumberOfLines(dir,true);
 	int idx = pos[dir];
 	double p[3] = {coord[0], coord[1], coord[2]};
@@ -139,36 +152,27 @@ double Operator_Ext_SurfaceImpedance::Extent(int n, const unsigned int* pos, con
 	}
 }
 
-int Operator_Ext_SurfaceImpedance::GetFit(CSPropConductingSheet* prop, double thickness)
+Operator_Ext_SurfaceImpedance::FitKey Operator_Ext_SurfaceImpedance::GetFitKey(CSPropConductingSheet* prop, double thickness) const
 {
-	double sigma = prop->GetConductivity();
-	double rq = prop->GetRoughness();
-	if (rq<0)
-		rq = 0;
+	double rq = std::max(prop->GetRoughness(), 0.0);
 	// beyond this thickness the face impedance does not depend on it in the fitted band
-	double delta_lo = sqrt(2/(2*PI*m_f_max/1000*MUE0*sigma));
+	double delta_lo = sqrt(2/(2*PI*m_f_max/1000*MUE0*prop->GetConductivity()));
 	FitKey key;
 	key.prop = prop;
 	key.t_index = -1;
-	double t = INFINITY;
 	if (thickness/2 < 6*rq + 15*delta_lo)
-	{
 		key.t_index = lround(log(thickness/1e-9)/log(1.005)); // 0.5% steps
-		t = 1e-9*pow(1.005, key.t_index);
-	}
-	std::map<FitKey,int>::iterator it = m_FitIndex.find(key);
-	if (it!=m_FitIndex.end())
-		return it->second;
-
-	SurfaceImpedance::Fit fit = SurfaceImpedance::FitFace(sigma, t, rq, m_f_max, m_w_k);
-	int idx = m_Fits.size();
-	m_Fits.push_back(fit);
-	m_FitThickness.push_back(t);
-	m_FitIndex[key] = idx;
-	return idx;
+	return key;
 }
 
-bool Operator_Ext_SurfaceImpedance::AddContributions(int n, const unsigned int* pos, const double* coord, CSPropConductingSheet* prop, const std::vector<CSPrimitives*>& prims, std::vector<Contribution>& contrib)
+double Operator_Ext_SurfaceImpedance::FitThickness(const FitKey& key)
+{
+	if (key.t_index<0)
+		return INFINITY;
+	return 1e-9*pow(1.005, key.t_index);
+}
+
+bool Operator_Ext_SurfaceImpedance::AddContributions(int n, const unsigned int* pos, const double* coord, CSPropConductingSheet* prop, const std::vector<CSPrimitives*>& prims, ThreadScan& ts, LineScan& ls, std::vector<Contribution>& contrib) const
 {
 	int dirs[2] = {(n+1)%3, (n+2)%3};
 	double len = m_Op->GetEdgeLength(n,pos)/m_Op->GetGridDelta(); // drawing units, as all lengths here
@@ -243,7 +247,7 @@ bool Operator_Ext_SurfaceImpedance::AddContributions(int n, const unsigned int* 
 					continue;
 				}
 				Contribution c;
-				c.fit = GetFit(prop, t);
+				c.fit = GetFitKey(prop, t);
 				c.weight = 2*Lin/len;
 				contrib.push_back(c);
 				continue;
@@ -254,23 +258,92 @@ bool Operator_Ext_SurfaceImpedance::AddContributions(int n, const unsigned int* 
 			if (q0==q1)
 				continue; // inside the metal or in the open, no face here
 			// a face with normal e, the metal is on the side of the metal quarter cell
-			double t = std::max(Extent(n, pos, coord, e, q0 ? -1 : +1) - tol, tol)*delta;
+			double t = std::max(Extent(n, pos, coord, e, q0 ? -1 : +1, ts) - tol, tol)*delta;
 			Contribution c;
-			c.fit = GetFit(prop, t);
+			c.fit = GetFitKey(prop, t);
 			c.weight = Lin/len;
 			contrib.push_back(c);
 		}
 	}
 	if (missingThickness && contrib.empty())
-		++m_numNoThickness;
+		++ls.numNoThickness;
 	return !contrib.empty();
+}
+
+void Operator_Ext_SurfaceImpedance::ScanLine(unsigned int x, bool pec_only, ArrayLib::ArrayNIJK<int8_t>& state, ThreadScan& ts, LineScan& ls)
+{
+	unsigned int numLines[3] = {m_Op->GetNumberOfLines(0,true),m_Op->GetNumberOfLines(1,true),m_Op->GetNumberOfLines(2,true)};
+	unsigned int pos[3] = {x,0,0};
+	double coord[3];
+	CSPrimitives* prim = NULL;
+	ts.linePrimsYZ.clear();
+	for (pos[1]=0; pos[1]<numLines[1]; ++pos[1])
+	{
+		std::vector<CSPrimitives*> vPrims = m_Op->GetPrimitivesBoundBox(
+			pos[0], pos[1], -1,
+			(CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL)
+		);
+
+		for (pos[2]=0; pos[2]<numLines[2]; ++pos[2])
+		{
+			// disable the surface impedance inside a pml
+			bool disable_pos = false;
+			for (int m=0;m<3;++m)
+			{
+				int lo = m_Op->GetBCSize(2*m), hi = m_Op->GetBCSize(2*m+1);
+				if (((lo>0) && (pos[m]<=(unsigned int)lo)) || ((hi>0) && (pos[m]>=numLines[m]-hi-1)))
+					disable_pos = true;
+			}
+
+			std::array<std::vector<Contribution>,3> contrib;
+			bool b_pos_on = false;
+			for (int n=0; n<3; ++n)
+			{
+				// and on the boundary planes, unless it is a PMC
+				bool disable_edge = disable_pos;
+				for (int m=0;m<3;++m)
+				{
+					if (m==n)
+						continue;
+					if (((pos[m]==0) && (m_Op->m_BC[2*m]!=1)) || ((pos[m]==numLines[m]-1) && (m_Op->m_BC[2*m+1]!=1)))
+						disable_edge = true;
+				}
+				state(n, pos[0], pos[1], pos[2]) = 0;
+				if (m_Op->GetYeeCoords(n,pos,coord,false)==false)
+					continue;
+
+				CSProperties* prop = m_Op->GetGeometryCSX()->GetPropertyByCoordPriority(coord, vPrims, false, &prim);
+				CSPropConductingSheet* cs_prop = dynamic_cast<CSPropConductingSheet*>(prop);
+				if (!UsesSurfaceImpedance(cs_prop, prim, m_Sheets, m_Cylindrical))
+					continue;
+				ls.used.insert(prim);
+
+				state(n, pos[0], pos[1], pos[2]) = 1;
+				if (!pec_only && !disable_edge && (cs_prop->GetConductivity()>0) && AddContributions(n, pos, coord, cs_prop, vPrims, ts, ls, contrib[n]))
+				{
+					state(n, pos[0], pos[1], pos[2]) = 2;
+					b_pos_on = true;
+					continue;
+				}
+				// inside the body, in a boundary condition or no conductivity: PEC
+				m_Op->SetVV(n,pos[0],pos[1],pos[2], 0 );
+				m_Op->SetVI(n,pos[0],pos[1],pos[2], 0 );
+				++ls.numPEC[n];
+			}
+			if (b_pos_on)
+			{
+				for (int n=0; n<3; ++n)
+					ls.pos[n].push_back(pos[n]);
+				ls.contrib.push_back(contrib);
+			}
+		}
+	}
 }
 
 bool Operator_Ext_SurfaceImpedance::BuildExtension()
 {
 	double dT = m_Op->GetTimestep();
 	unsigned int pos[] = {0,0,0};
-	double coord[3];
 	unsigned int numLines[3] = {m_Op->GetNumberOfLines(0,true),m_Op->GetNumberOfLines(1,true),m_Op->GetNumberOfLines(2,true)};
 
 	// without a max. frequency there is no fit, on a cylindrical mesh no surface geometry: PEC
@@ -280,83 +353,50 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 	m_Fits.clear();
 	m_FitThickness.clear();
 	m_FitIndex.clear();
-	m_LinePrims.clear();
 	m_numSurface = m_numFinite = m_numPEC = m_numH = m_numNoThickness = 0;
+	m_Sheets = SheetPrimitives(m_Op->GetGeometryCSX());
 
 	m_Order = 0;
-	std::vector<unsigned int> v_pos[3];
-	std::vector< std::array<std::vector<Contribution>,3> > v_contrib;
 	// 0: not of this extension, 1: inside a body (PEC), 2: surface edge
 	ArrayLib::ArrayNIJK<int8_t> state("state", numLines);
 
-	CSPrimitives* prim = NULL;
-	bool disable_pos;
-	for (pos[0]=0; pos[0]<numLines[0]; ++pos[0])
+	// the x lines one by one to the build threads as they get done, the results joined in x order:
+	// the same as on one thread
+	unsigned int numThreads = m_Op->GetBuildThreads();
+	std::vector<ThreadScan> ts(numThreads);
+	std::vector<LineScan> ls(numLines[0]);
+	ParallelForEach(numLines[0], numThreads, [&](unsigned int t, size_t x) {
+		ScanLine(x, pec_only, state, ts[t], ls[x]);
+	});
+	ts.clear();
+
+	std::vector<unsigned int> v_pos[3];
+	std::vector< std::array<std::vector<Contribution>,3> > v_contrib;
+	// the fits in the order the edges need them
+	std::vector<FitKey> fitKeys;
+	for (unsigned int x=0; x<numLines[0]; ++x)
 	{
-		for (pos[1]=0; pos[1]<numLines[1]; ++pos[1])
+		for (int n=0; n<3; ++n)
 		{
-			std::vector<CSPrimitives*> vPrims = m_Op->GetPrimitivesBoundBox(
-				pos[0], pos[1], -1,
-				(CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL)
-			);
-
-			for (pos[2]=0; pos[2]<numLines[2]; ++pos[2])
-			{
-				// disable the surface impedance inside a pml
-				disable_pos = false;
-				for (int m=0;m<3;++m)
-				{
-					int lo = m_Op->GetBCSize(2*m), hi = m_Op->GetBCSize(2*m+1);
-					if (((lo>0) && (pos[m]<=(unsigned int)lo)) || ((hi>0) && (pos[m]>=numLines[m]-hi-1)))
-						disable_pos = true;
-				}
-
-				std::array<std::vector<Contribution>,3> contrib;
-				bool b_pos_on = false;
-				for (int n=0; n<3; ++n)
-				{
-					// and on the boundary planes, unless it is a PMC
-					bool disable_edge = disable_pos;
-					for (int m=0;m<3;++m)
-					{
-						if (m==n)
-							continue;
-						if (((pos[m]==0) && (m_Op->m_BC[2*m]!=1)) || ((pos[m]==numLines[m]-1) && (m_Op->m_BC[2*m+1]!=1)))
-							disable_edge = true;
-					}
-					state(n, pos[0], pos[1], pos[2]) = 0;
-					if (m_Op->GetYeeCoords(n,pos,coord,false)==false)
-						continue;
-
-					CSProperties* prop = m_Op->GetGeometryCSX()->GetPropertyByCoordPriority(coord, vPrims, false, &prim);
-					CSPropConductingSheet* cs_prop = dynamic_cast<CSPropConductingSheet*>(prop);
-					if (!UsesSurfaceImpedance(cs_prop, prim, m_Cylindrical))
-						continue;
-					prim->SetPrimitiveUsed(true);
-
-					state(n, pos[0], pos[1], pos[2]) = 1;
-					if (!pec_only && !disable_edge && (cs_prop->GetConductivity()>0) && AddContributions(n, pos, coord, cs_prop, vPrims, contrib[n]))
-					{
-						state(n, pos[0], pos[1], pos[2]) = 2;
-						b_pos_on = true;
-						continue;
-					}
-					// inside the body, in a boundary condition or no conductivity: PEC
-					m_Op->SetVV(n,pos[0],pos[1],pos[2], 0 );
-					m_Op->SetVI(n,pos[0],pos[1],pos[2], 0 );
-					++m_Op->m_Nr_PEC[n];
-					++m_numPEC;
-				}
-				if (b_pos_on)
-				{
-					for (int n=0; n<3; ++n)
-						v_pos[n].push_back(pos[n]);
-					v_contrib.push_back(contrib);
-				}
-			}
+			m_Op->m_Nr_PEC[n] += ls[x].numPEC[n];
+			m_numPEC += ls[x].numPEC[n];
+			v_pos[n].insert(v_pos[n].end(), ls[x].pos[n].begin(), ls[x].pos[n].end());
 		}
+		m_numNoThickness += ls[x].numNoThickness;
+		for (CSPrimitives* prim : ls[x].used)
+			prim->SetPrimitiveUsed(true);
+		for (size_t i=0; i<ls[x].contrib.size(); ++i)
+			for (int n=0; n<3; ++n)
+				for (size_t c=0; c<ls[x].contrib[i][n].size(); ++c)
+				{
+					const FitKey& key = ls[x].contrib[i][n][c].fit;
+					if (m_FitIndex.insert(std::make_pair(key, (int)fitKeys.size())).second)
+						fitKeys.push_back(key);
+				}
+		v_contrib.insert(v_contrib.end(), ls[x].contrib.begin(), ls[x].contrib.end());
+		ls[x] = LineScan();
 	}
-	m_LinePrims.clear();
+	ls.clear();
 
 	if (pec_only)
 	{
@@ -373,6 +413,14 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 	size_t numLM = v_pos[0].size();
 	if (numLM==0)
 		return false;
+
+	m_Fits.resize(fitKeys.size());
+	m_FitThickness.resize(fitKeys.size());
+	ParallelForEach(fitKeys.size(), numThreads, [&](unsigned int, size_t f) {
+		CSPropConductingSheet* prop = fitKeys[f].prop;
+		m_FitThickness[f] = FitThickness(fitKeys[f]);
+		m_Fits[f] = SurfaceImpedance::FitFace(prop->GetConductivity(), m_FitThickness[f], std::max(prop->GetRoughness(), 0.0), m_f_max, m_w_k);
+	});
 
 	m_Order = m_NumBranches;
 	m_volt_ADE_On = new bool[m_Order];
@@ -425,11 +473,12 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 				a[o] = 0;
 			for (size_t c=0; c<contrib.size(); ++c)
 			{
-				const SurfaceImpedance::Fit& fit = m_Fits.at(contrib[c].fit);
+				int f = m_FitIndex.at(contrib[c].fit);
+				const SurfaceImpedance::Fit& fit = m_Fits.at(f);
 				G += contrib[c].weight*fit.G;
 				for (int o=0; o<m_Order; ++o)
 					a[o] += contrib[c].weight*fit.a[o];
-				finite = finite || (m_FitThickness.at(contrib[c].fit)<INFINITY);
+				finite = finite || (m_FitThickness.at(f)<INFINITY);
 			}
 			if (finite)
 				++m_numFinite;
@@ -458,27 +507,33 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 
 	// the tangential H inside the body, between surface and PEC edges, would add the inductance of
 	// a half cell in parallel to the surface admittance: switch it off
-	for (pos[0]=0; pos[0]<numLines[0]-1; ++pos[0])
-		for (pos[1]=0; pos[1]<numLines[1]-1; ++pos[1])
-			for (pos[2]=0; pos[2]<numLines[2]-1; ++pos[2])
-				for (int n=0; n<3; ++n)
-				{
-					int nP = (n+1)%3;
-					int nPP = (n+2)%3;
-					unsigned int pP[3] = {pos[0], pos[1], pos[2]};
-					unsigned int pPP[3] = {pos[0], pos[1], pos[2]};
-					++pP[nP];
-					++pPP[nPP];
-					int8_t s[4] = {state(nPP,pos[0],pos[1],pos[2]), state(nPP,pP[0],pP[1],pP[2]),
-								   state(nP,pos[0],pos[1],pos[2]), state(nP,pPP[0],pPP[1],pPP[2])};
-					if ((s[0]==0) || (s[1]==0) || (s[2]==0) || (s[3]==0))
-						continue;
-					if ((s[0]==2) && (s[1]==2) && (s[2]==2) && (s[3]==2))
-						continue;
-					m_Op->SetII(n,pos[0],pos[1],pos[2], 0 );
-					m_Op->SetIV(n,pos[0],pos[1],pos[2], 0 );
-					++m_numH;
-				}
+	std::vector<unsigned int> numH(numThreads, 0);
+	ParallelFor(numLines[0]-1, numThreads, [&](unsigned int t, size_t begin, size_t end) {
+		unsigned int pos[3];
+		for (pos[0]=begin; pos[0]<end; ++pos[0])
+			for (pos[1]=0; pos[1]<numLines[1]-1; ++pos[1])
+				for (pos[2]=0; pos[2]<numLines[2]-1; ++pos[2])
+					for (int n=0; n<3; ++n)
+					{
+						int nP = (n+1)%3;
+						int nPP = (n+2)%3;
+						unsigned int pP[3] = {pos[0], pos[1], pos[2]};
+						unsigned int pPP[3] = {pos[0], pos[1], pos[2]};
+						++pP[nP];
+						++pPP[nPP];
+						int8_t s[4] = {state(nPP,pos[0],pos[1],pos[2]), state(nPP,pP[0],pP[1],pP[2]),
+									   state(nP,pos[0],pos[1],pos[2]), state(nP,pPP[0],pPP[1],pPP[2])};
+						if ((s[0]==0) || (s[1]==0) || (s[2]==0) || (s[3]==0))
+							continue;
+						if ((s[0]==2) && (s[1]==2) && (s[2]==2) && (s[3]==2))
+							continue;
+						m_Op->SetII(n,pos[0],pos[1],pos[2], 0 );
+						m_Op->SetIV(n,pos[0],pos[1],pos[2], 0 );
+						++numH[t];
+					}
+	});
+	for (unsigned int t=0; t<numThreads; ++t)
+		m_numH += numH[t];
 
 	cout << "Operator_Ext_SurfaceImpedance: " << m_Fits.size() << " surface impedance fit(s), " << m_Order << " branches, f_max " << m_f_max/1e9 << " GHz:" << endl;
 	for (size_t f=0; f<m_Fits.size(); ++f)

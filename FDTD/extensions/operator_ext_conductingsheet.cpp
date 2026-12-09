@@ -66,6 +66,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 	std::set<unsigned int> zeroValue;  // property IDs
 	std::set<unsigned int> roughIgnored;  // property IDs
 	bool cylindrical = (dynamic_cast<Operator_Cylinder*>(m_Op)!=NULL);
+	std::set<CSPrimitives*> sheets = Operator_Ext_SurfaceImpedance::SheetPrimitives(m_Op->GetGeometryCSX());
 	for (pos[0]=0; pos[0]<numLines[0]; ++pos[0])
 	{
 		for (pos[1]=0; pos[1]<numLines[1]; ++pos[1])
@@ -108,7 +109,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 						if (cs_sheet==NULL)
 							return false; //sanity check, this should never happen
 						// bodies and rough sheets get the surface impedance of Operator_Ext_SurfaceImpedance
-						if (Operator_Ext_SurfaceImpedance::UsesSurfaceImpedance(cs_prop, cs_sheet, cylindrical))
+						if (Operator_Ext_SurfaceImpedance::UsesSurfaceImpedance(cs_prop, cs_sheet, sheets, cylindrical))
 							continue;
 						if (cs_prop->GetRoughness()>0)
 							roughIgnored.insert(cs_prop->GetID());
