@@ -513,6 +513,24 @@ def case_cylinder_dispersive():
     return FDTD, CSX
 
 
+def case_cylinder_surface_impedance():
+    """ surface impedance on a closed cylindrical mesh including r=0: a rough body across the axis and a
+        wedge of it (faces normal to alpha), a rough sheet (2D primitive) """
+    FDTD = openEMS(CoordSystem=1, NrTS=1500, EndCriteria=0)
+    FDTD.SetGaussExcite(3e9, 2e9)
+    FDTD.SetBoundaryCond(['PEC'] * 6)
+    CSX = cylinder_mesh(FDTD, (np.arange(25) - 12) * 2*np.pi/24, 0, 40)
+    CSX.AddExcitation('line', exc_type=0, exc_val=[0, 0, 1]).AddBox([14, 0, 0], [14, 0, 20])
+    body = CSX.AddConductingSheet('cs_body', conductivity=1e6, roughness=2e-6)
+    body.AddBox([0, -np.pi, 24], [40, np.pi, 28], priority=10)
+    body.AddBox([20, -np.pi/6, 4], [30, np.pi/6, 12], priority=10)
+    CSX.AddConductingSheet('cs_sheet', conductivity=1e5, thickness=10e-6, roughness=1e-6).AddBox([4, -np.pi/2, 16], [16, np.pi/2, 16], priority=10)
+    CSX.AddProbe('et', p_type=2).AddPoint([24, np.pi/4, 18])
+    CSX.AddProbe('et_axis', p_type=2).AddPoint([0, 0, 20])
+    CSX.AddProbe('ht', p_type=3).AddPoint([32, 0, 8])
+    return FDTD, CSX
+
+
 def multigrid(radii, alpha, r1=40, z_bc='PEC'):
     """ cylindrical multi-grid with sources and probes inside and outside the sub-grids """
     FDTD = openEMS(CoordSystem=1, NrTS=1200, EndCriteria=0, MultiGrid=radii)
@@ -701,6 +719,7 @@ cases = [('excitation',             case_excitation),
          ('cylinder_closed',        case_cylinder_closed),
          ('cylinder_wedge',         case_cylinder_wedge),
          ('cylinder_dispersive',    case_cylinder_dispersive),
+         ('cylinder_surface_impedance', case_cylinder_surface_impedance),
          ('multigrid',              case_multigrid),
          ('multigrid2',             case_multigrid2),
          ('multigrid_wedge',        case_multigrid_wedge),
