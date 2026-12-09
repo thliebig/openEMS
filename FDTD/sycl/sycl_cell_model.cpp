@@ -308,9 +308,34 @@ void GPU_Backend_SYCL::ReleaseFused()
 	f.count = 0;
 }
 
-template <typename Index, typename A>
+bool GPU_Backend_SYCL::SetFusedZSheets(const GPU_FusedZSheets& z)
+{
+	Impl::ZSheets& Z = d->zsheets;
+	for (int p=0; p<2; ++p)
+	{
+		Z.active[p] = z.active[p];
+		for (int c=0; c<2; ++c)
+			Z.K[p][c] = z.active[p] ? d->Alloc<float>(z.K[p][c].size(), z.K[p][c].data()) : NULL;
+	}
+	Z.x0 = z.x0;
+	Z.x1 = z.x1;
+	Z.y0 = z.y0;
+	Z.y1 = z.y1;
+	Z.set = true;
+	if (g_settings.GetVerboseLevel()>0)
+		std::cout << "GPU_Backend_SYCL: Mur sheets normal to z in the fused step" << std::endl;
+	return true;
+}
+
+void GPU_Backend_SYCL::FusedZSheetsOn(bool on)
+{
+	d->zsheets.on = on;
+}
+
+template <typename Index, typename A, bool ZM>
 static void SYCL_LaunchFused(GPU_Backend_SYCL::Impl* d)
 {
+	const GPU_Backend_SYCL::Impl::ZSheets Z = d->zsheets;
 	const GPU_Backend_SYCL::Impl::Fused& f = d->fused;
 	const SYCL_GridDim N = d->dim;
 	const unsigned int TZ = f.TZ, TY = f.TY, XC = f.XC;
@@ -338,19 +363,46 @@ static void SYCL_LaunchFused(GPU_Backend_SYCL::Impl* d)
 				const unsigned int sc = TY*TZ;
 				float* s = sV.template get_multi_ptr<sycl::access::decorated::no>().get() + ty*TZ + tz;
 				// the new voltages of line x, stored if owned
+				// with ZM the x and y voltages of a Mur sheet normal to z, from the new ones of the line next to it (the
+				// neighbouring item along z, else computed here): s = V(shift) - K*V(line), s += K*Vnew(shift), as Op_Sheet
 				auto volt = [&](unsigned int x, float& v0, float& v1, float& v2) {
 					v0 = v1 = v2 = 0;
-					if (in_grid && (x<N.nx))
-					{
-						const bool own = owner && (x<xe);
+					const bool valid = in_grid && (x<N.nx);
+					const bool own = owner && (x<xe);
+					if (valid)
 						cm_voltage_values<Index, A>(Vin, Iin, iv, FV, N.nx, N.ny, N.nz, x, y, z, v0, v1, v2, own, vstate);
-						if (own)
+					if constexpr (ZM)
+					{
+						const auto sg = it.get_sub_group();
+						const float u0 = sycl::shift_group_left(sg, v0, 1), u1 = sycl::shift_group_left(sg, v1, 1);
+						const float d0 = sycl::shift_group_right(sg, v0, 1), d1 = sycl::shift_group_right(sg, v1, 1);
+						const int p = (z==0 && Z.active[0]) ? 0 : ((z+1==N.nz && Z.active[1]) ? 1 : -1);
+						if (valid && (p>=0) && (x>=Z.x0) && (x<Z.x1) && (y>=Z.y0) && (y<Z.y1))
 						{
-							const A i = x*sx + y*sy + z;
-							Vout[i] = v0;
-							Vout[sN+i] = v1;
-							Vout[2*sN+i] = v2;
+							const unsigned int lane = sg.get_local_linear_id(), lanes = sg.get_local_linear_range();
+							const unsigned int zs = p ? z-1 : z+1;
+							float n0 = p ? d0 : u0, n1 = p ? d1 : u1;
+							if (p ? ((lane==0) || (tz==0)) : ((lane+1==lanes) || (tz+1==TZ)))
+							{
+								float n2;
+								cm_voltage_values<Index, A>(Vin, Iin, iv, FV, N.nx, N.ny, N.nz, x, y, zs, n0, n1, n2, false, vstate);
+							}
+							const A i = x*sx + y*sy + z, is = x*sx + y*sy + zs, k = (A)x*N.ny + y;
+							const float k0 = Z.K[p][0][k], k1 = Z.K[p][1][k];
+							float s0 = Vin[is] - k0*Vin[i];
+							float s1 = Vin[sN+is] - k1*Vin[sN+i];
+							s0 += k0*n0;
+							s1 += k1*n1;
+							v0 = s0;
+							v1 = s1;
 						}
+					}
+					if (valid && own)
+					{
+						const A i = x*sx + y*sy + z;
+						Vout[i] = v0;
+						Vout[sN+i] = v1;
+						Vout[2*sN+i] = v2;
 					}
 				};
 				float v0, v1, v2;
@@ -383,10 +435,17 @@ void GPU_Backend_SYCL::FusedUpdate()
 {
 	// the index arithmetic in 32 bit where all values of a field have such an index (fewer instructions)
 	const bool a32 = 3*d->numCells <= UINT32_MAX;
-	if (d->cm_index16)
-		a32 ? SYCL_LaunchFused<uint16_t, uint32_t>(d) : SYCL_LaunchFused<uint16_t, uint64_t>(d);
+	if (d->zsheets.set && d->zsheets.on)
+	{
+		if (d->cm_index16)
+			a32 ? SYCL_LaunchFused<uint16_t, uint32_t, true>(d) : SYCL_LaunchFused<uint16_t, uint64_t, true>(d);
+		else
+			a32 ? SYCL_LaunchFused<uint32_t, uint32_t, true>(d) : SYCL_LaunchFused<uint32_t, uint64_t, true>(d);
+	}
+	else if (d->cm_index16)
+		a32 ? SYCL_LaunchFused<uint16_t, uint32_t, false>(d) : SYCL_LaunchFused<uint16_t, uint64_t, false>(d);
 	else
-		a32 ? SYCL_LaunchFused<uint32_t, uint32_t>(d) : SYCL_LaunchFused<uint32_t, uint64_t>(d);
+		a32 ? SYCL_LaunchFused<uint32_t, uint32_t, false>(d) : SYCL_LaunchFused<uint32_t, uint64_t, false>(d);
 	// the new voltages for the hooks; the old currents stay until SeamUpdate(), the hooks between read them
 	std::swap(d->volt, d->fused.volt);
 	std::swap(d->cm_field[0].state, d->fused.vstate);

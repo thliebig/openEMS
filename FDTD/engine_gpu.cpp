@@ -323,6 +323,20 @@ void Engine_GPU::PrepareFused(const std::string& skip)
 	// write, and those whose curl reads a voltage they write (the voltages at the node and
 	// above: a current of node i reads the voltages at i, i+sx, i+sy and i+sz)
 	std::vector<uint64_t> volt, late;
+	std::vector< std::vector<uint64_t> > ev(m_GPU_exts.size()), ec(m_GPU_exts.size());
+	for (size_t n=0; n<m_GPU_exts.size(); ++n)
+		m_GPU_exts[n]->MidStepNodes(ev[n], ec[n]);
+	for (size_t n=0; n<m_GPU_exts.size(); ++n)
+	{
+		std::vector<uint64_t> ov, oc;
+		for (size_t o=0; o<m_GPU_exts.size(); ++o)
+			if (o!=n)
+			{
+				ov.insert(ov.end(), ev[o].begin(), ev[o].end());
+				oc.insert(oc.end(), ec[o].begin(), ec[o].end());
+			}
+		m_GPU_exts[n]->PrepareFused(m_Backend, ov, oc);
+	}
 	for (const GPU_Extension* ext : m_GPU_exts)
 		if (!ext->MidStepNodes(volt, late))
 		{
@@ -368,8 +382,12 @@ void Engine_GPU::DeviceHalfStep(bool currents, const Engine_Box& box, unsigned i
 
 void Engine_GPU::FusedStep()
 {
+	for (GPU_Extension* ext : m_GPU_exts)
+		ext->FusedStep(true);
 	DeviceHalfStep(false, Domain(), numTS, [this]() {m_Backend->FusedUpdate();});
 	DeviceHalfStep(true, Domain(), numTS, [this]() {m_Backend->SeamUpdate();});
+	for (GPU_Extension* ext : m_GPU_exts)
+		ext->FusedStep(false);
 }
 
 unsigned int Engine_GPU::BlockLength(unsigned int left, unsigned int kmax) const

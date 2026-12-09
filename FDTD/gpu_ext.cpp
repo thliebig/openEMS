@@ -188,13 +188,13 @@ public:
 	{
 		bool active = false;
 		bool superAbsorption = false;   //!< the apply hook of the currents of Engine_Ext_Absorbing_BC
-		struct Plane {int ny; unsigned int line, shift;};
+		struct Plane {int ny; unsigned int line, shift; size_t begin, ni, nj;};
 		std::vector<Plane> planes;
 		std::vector<uint64_t> il, is;   //!< per point its node on the sheet and next to it
 		std::vector<uint8_t> comp;
 		std::vector<float> k1[2], k2[2];
 		std::vector<uint64_t> nodes;    //!< the nodes on the sheets and next to them
-		bool uploaded = false;
+		bool uploaded = false, edgesMarked = false;
 		GPU_PointList list;
 		Op_Sheet op;
 	};
@@ -213,7 +213,7 @@ public:
 		Sheet& S = m_Sheet[f];
 		S.active = true;
 		S.superAbsorption = superAbsorption;
-		S.planes.push_back(Sheet::Plane{ny, line, shift});
+		S.planes.push_back(Sheet::Plane{ny, line, shift, S.il.size(), ni, nj});
 		const int nyP = (ny+1)%3, nyPP = (ny+2)%3;
 		unsigned int pos[3];
 		for (unsigned int i=0; i<ni; ++i)
@@ -237,12 +237,86 @@ public:
 	unsigned int StartTS() const {return m_StartTS;}
 	bool m_Mur = false;
 
+	//! The interior of the Mur sheets normal to z into the fused kernel (GPU_Backend::SetFusedZSheets()), the rest stays in the hooks
+	/*!
+	  The interior leaves out two lines next to the x and y boundaries, the lines and shifts of the
+	  sheets normal to them: no other sheet reads or writes its nodes. Not if another extension
+	  writes a voltage on its lines or the lines next to them.
+	  */
+	virtual void PrepareFused(GPU_Backend* b, const std::vector<uint64_t>& volt, const std::vector<uint64_t>&)
+	{
+		const char* env = getenv("OPENEMS_GPU_ZMUR");
+		Sheet& S = m_Sheet[0];
+		if (!m_Mur || m_InKernel || !S.active || (env && std::string(env)=="0"))
+			return;
+		MarkEdges(S);
+		const unsigned int nx = numLines[0], ny = numLines[1], nz = numLines[2];
+		if ((nx<5) || (ny<5) || (nz<4))
+			return;
+		GPU_FusedZSheets Z;
+		Z.x0 = 2; Z.x1 = nx-2; Z.y0 = 2; Z.y1 = ny-2;
+		std::vector<const Sheet::Plane*> inKernel;
+		for (const Sheet::Plane& P : S.planes)
+		{
+			if ((P.ny!=2) || (P.ni!=nx) || (P.nj!=ny))
+				continue;
+			const int p = (P.line==0 && P.shift==1) ? 0 : ((P.line==nz-1 && P.shift==nz-2) ? 1 : -1);
+			if ((p<0) || Z.active[p])
+				continue;
+			Z.active[p] = true;
+			for (int c=0; c<2; ++c)
+			{
+				Z.K[p][c].resize((size_t)nx*ny);
+				for (size_t n=0; n<(size_t)nx*ny; ++n)
+					Z.K[p][c][n] = S.k1[c][P.begin + n];
+			}
+			inKernel.push_back(&P);
+		}
+		if (inKernel.empty())
+			return;
+		for (uint64_t v : volt)
+		{
+			const unsigned int z = v%nz, y = (v/nz)%ny, x = (unsigned int)(v/((uint64_t)nz*ny));
+			if ((x>=Z.x0) && (x<Z.x1) && (y>=Z.y0) && (y<Z.y1) && ((z<=1) || (z+2>=nz)))
+				return;
+		}
+		if (!b->SetFusedZSheets(Z))
+			return;
+		m_InKernel = true;
+		Sheet& R = m_Rim;
+		R.active = true;
+		R.edgesMarked = true;
+		R.planes = S.planes;
+		for (size_t n=0; n<S.il.size(); ++n)
+		{
+			bool interior = false;
+			for (const Sheet::Plane* P : inKernel)
+				if ((n>=P->begin) && (n<P->begin + P->ni*P->nj))
+				{
+					const size_t x = (n-P->begin)/P->nj, y = (n-P->begin)%P->nj;
+					interior = (x>=Z.x0) && (x<Z.x1) && (y>=Z.y0) && (y<Z.y1);
+				}
+			if (interior)
+				continue;
+			R.il.push_back(S.il[n]);
+			R.is.push_back(S.is[n]);
+			R.comp.push_back(S.comp[n]);
+			for (int c=0; c<2; ++c)
+			{
+				R.k1[c].push_back(S.k1[c][n]);
+				R.k2[c].push_back(S.k2[c][n]);
+			}
+		}
+	}
+	virtual void FusedStep(bool on) {m_FusedNow = on && m_InKernel;}
+
 	virtual void Hook(bool currents, GPU_Hook h, const Engine_Box& box, unsigned int ts) {Run(currents, h, box, ts);}
 	//! the voltages of the sheets are written after the update, the currents of the sheets and the lines next to them read before
 	virtual bool MidStepNodes(std::vector<uint64_t>& volt, std::vector<uint64_t>& curr) const
 	{
-		if (m_Sheet[0].active)
-			volt.insert(volt.end(), m_Sheet[0].il.begin(), m_Sheet[0].il.end());
+		const Sheet& V = m_InKernel ? m_Rim : m_Sheet[0];
+		if (V.active)
+			volt.insert(volt.end(), V.il.begin(), V.il.end());
 		if (m_Sheet[1].active)
 		{
 			curr.insert(curr.end(), m_Sheet[1].il.begin(), m_Sheet[1].il.end());
@@ -252,15 +326,24 @@ public:
 	}
 
 protected:
-	void Upload(Sheet& S)
+	//! a value two sheets write (an edge): the later one, as the extensions applied one after the other
+	void MarkEdges(Sheet& S)
 	{
-		// a value two sheets write (an edge): the later one, as the extensions applied one after the other
+		if (S.edgesMarked)
+			return;
 		const uint64_t N = (uint64_t)numLines[0]*numLines[1]*numLines[2];
 		std::set<uint64_t> written;
 		for (size_t n=S.il.size(); n-->0; )
 			for (int c=0; c<2; ++c)
 				if (!written.insert(((S.comp[n]>>(2*c)) & 3u)*N + S.il[n]).second)
 					S.comp[n] |= (uint8_t)(1u<<(4+c));
+		S.edgesMarked = true;
+	}
+
+	void Upload(Sheet& S)
+	{
+		MarkEdges(S);
+		const uint64_t N = (uint64_t)numLines[0]*numLines[1]*numLines[2];
 		S.list.Init(m_B, numLines, S.il);
 		S.op.line = ::Upload(m_B, S.list.Sorted(S.il));
 		S.op.shift = ::Upload(m_B, S.list.Sorted(S.is));
@@ -270,8 +353,6 @@ protected:
 			S.op.K1[c] = ::Upload(m_B, S.list.Sorted(S.k1[c]));
 			S.op.K2[c] = ::Upload(m_B, S.list.Sorted(S.k2[c]));
 			S.op.s[c] = ::Upload(m_B, std::vector<float>(S.il.size(), 0.0f));
-			S.k1[c].clear();
-			S.k2[c].clear();
 		}
 		S.op.nodes = N;
 		S.uploaded = true;
@@ -279,7 +360,9 @@ protected:
 
 	void Run(int f, GPU_Hook hook, const Engine_Box& box, unsigned int ts)
 	{
-		Sheet& S = m_Sheet[f];
+		if ((f==0) && m_FusedNow && (hook==GPU_PRE))
+			m_B->FusedZSheetsOn(ts>=m_StartTS);
+		Sheet& S = (f==0) && m_FusedNow ? m_Rim : m_Sheet[f];
 		if (!S.active || (ts<m_StartTS))
 			return;
 		// the box must hold the line next to a sheet as well: the post hook reads it after the update of the box
@@ -306,6 +389,8 @@ protected:
 	unsigned int numLines[3];
 	unsigned int m_StartTS;
 	Sheet m_Sheet[2];
+	Sheet m_Rim;   //!< of the voltages: the points the fused kernel leaves to the hooks
+	bool m_InKernel = false, m_FusedNow = false;
 };
 
 class GPU_Ext_Mur_ABC
