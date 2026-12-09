@@ -242,9 +242,9 @@ void Engine_GPU::PrepareBlocking()
 		tiles.insert(tiles.end(), planes.begin(), planes.end());
 		if (tiles.empty())
 			why = "the model fits the cache, or the smallest tile is too large for it";
-		// a tile of the full depth streams the fields once per 8 timesteps, the fused step once per timestep:
-		// with the cache known to hold one, the fused step cannot win, so neither its memory nor its trial
-		else if ((cache>0) && std::any_of(tiles.begin(), tiles.end(), [](const Tile& t) {return t.k>=8;}))
+		// a tile of 8 timesteps should beat the fused step, but small caches (Arc A770, 16 MiB) and per-tile
+		// hooks (Mur) can make every tile lose: without trials the fused step is not worth its memory
+		else if ((cache>0) && (m_TrialSeconds<=0) && std::any_of(tiles.begin(), tiles.end(), [](const Tile& t) {return t.k>=8;}))
 			skipFused = "the cache holds tiles of 8 timesteps";
 	}
 	PrepareFused(skipFused);
