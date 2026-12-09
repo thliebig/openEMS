@@ -21,9 +21,9 @@
 
  Together the cases use the excitation, UPML, Mur ABC, Lorentz and Debye
  material (fused into the update, and on a cylindrical mesh extensions of
- their own), lumped RLC, conducting sheet, TF/SF, local absorber,
- steady-state and cylinder extensions, and cylindrical meshes with one and
- two multi-grid levels. Run on its own (python3 Engine_Compare.py) or by run_testsuite.py;
+ their own), lumped RLC, conducting sheet, surface impedance, TF/SF, local
+ absorber, steady-state and cylinder extensions, and cylindrical meshes with
+ one and two multi-grid levels. Run on its own (python3 Engine_Compare.py) or by run_testsuite.py;
  without a GPU the device backend is skipped.
 
  Pass criteria, per case
@@ -324,6 +324,20 @@ def case_materials():
     CSX.AddProperty(debye1)
     debye1.AddBox([0, 0, 58], [1, 1, 63], priority=10)
     CSX.AddConductingSheet('sheet', conductivity=1e5, thickness=10e-6).AddBox([0, 0, 55], [1, 1, 55], priority=10)
+    return FDTD, CSX
+
+
+def case_surface_impedance():
+    """ conducting sheet in a PML channel: a rough sheet (2D primitive) and a rough body behind the probe,
+        surface impedance branches on the Lorentz extension """
+    FDTD = openEMS(NrTS=3000, EndCriteria=0)
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    CSX.GetGrid().SetDeltaUnit(unit)
+    channel_1d(FDTD, CSX)
+    CSX.AddConductingSheet('cs_sheet', conductivity=1e4, thickness=10e-6, roughness=1e-6).AddBox([0, 0, 40], [1, 1, 40], priority=10)
+    rough = CSX.AddConductingSheet('cs_body', conductivity=5.8e7, roughness=1e-6)
+    rough.AddBox([0, 0, 85], [1, 1, 87], priority=10)
     return FDTD, CSX
 
 
@@ -678,6 +692,7 @@ cases = [('excitation',             case_excitation),
          ('pml',                    case_pml),
          ('mur',                    case_mur),
          ('materials',              case_materials),
+         ('surface_impedance',      case_surface_impedance),
          ('lumped',                 case_lumped),
          ('lumped_pml',             case_lumped_pml),
          ('tfsf',                   case_tfsf),
