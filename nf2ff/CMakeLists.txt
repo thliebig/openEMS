@@ -42,10 +42,14 @@ if (WIN32)
     target_compile_definitions(nf2ff PRIVATE -DBUILD_NF2FF_LIB )
 endif (WIN32)
 
+# boost is used header-only here; std::thread (ParallelFor) needs the thread library
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads REQUIRED)
+
 TARGET_LINK_LIBRARIES( nf2ff
   ${TinyXML_LIBRARY}
   ${HDF5_LIBRARIES}
-  ${Boost_LIBRARIES}
+  Threads::Threads
 )
 
 ADD_EXECUTABLE( nf2ff_bin main.cpp )
