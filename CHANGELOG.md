@@ -77,6 +77,7 @@ to what a user notices, in a few lines; the details belong in the commit.
   current through a lumped resistor, instead of the material around them.
 - The progress line shows timesteps per second (`TS/s`) instead of seconds
   per timestep.
+- The NF2FF far-field calculation is much faster.
 
 ### Fixed
 
