@@ -129,6 +129,8 @@ void Engine_GPU::Init()
 	std::string missing;
 	for (Engine_Extension* eng_ext : m_Eng_exts)
 	{
+		if (!m_GPU_exts.empty() && GPU_MergeExtension(m_GPU_exts.back(), eng_ext))
+			continue;
 		GPU_Extension* gpu_ext = GPU_CreateExtension(eng_ext, m_Backend, numLines);
 		if (gpu_ext)
 			m_GPU_exts.push_back(gpu_ext);
