@@ -40,6 +40,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   `DUMP_FD` in the simulation folder (removed once they are written), or call
   `RequestFDDump()` in Python from another thread. They are written again at
   the end.
+- A ConductingSheet body (a 3D primitive) is a conductor with the surface
+  impedance of its conductivity on its faces; the skin depth needs no mesh.
+  The `Roughness` of the property (CSXCAD) adds the gradient roughness model,
+  to bodies and sheets. Runs on all engines.
 
 ### Changed
 
@@ -147,6 +151,9 @@ to what a user notices, in a few lines; the details belong in the commit.
 - `basic`, `sse` and `sse-compressed` use all threads now; for one thread
   pass `--numThreads=1` (`numThreads=1`). The uncompressed SSE engine is
   gone.
+- A ConductingSheet body was PEC, it has the loss of its conductivity now.
+  Without a max. frequency of the excitation and on a cylindrical mesh it
+  stays PEC; a sheet there ignores its roughness.
 
 ## 0.37.0 — 2026-10-09
 
