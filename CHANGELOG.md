@@ -81,6 +81,26 @@ to what a user notices, in a few lines; the details belong in the commit.
   in place in a terminal, else one line when done). `openEMS.progress` does
   this for other computations too; C++: `nf2ff::GetProgress()` and
   `SAR_Calculation::GetProgress()`, to be read from another thread.
+- **`openems-view <sim_path>`** (also `python -m openEMS.Viewer`) shows a
+  finished simulation without its script: the structure, the figures
+  `Results` showed and the 3D field items shown with them (`FieldSlices`,
+  `FarField`, ... of a file, with their settings, in the script's view), and
+  the other field dumps as items to switch on. It takes the
+  view options of `csxcad-view` (`--set`, `--png`, `--describe`, ...) plus
+  `--figures DIR`, so images of fields and plots can be made from the
+  command line; wrong settings and paths are reported with the valid ones.
+  For it, `Run()` writes the setup into the simulation path
+  (`openEMS_setup.xml` and `.json`), and `Results.Show()`/`AddToViewer()`
+  store their figures there, with the viewer's 3D items and view;
+  `Results.Load()` restores them too.
+- **Metal edges in the viewer:** `openems-view` shows the `PEC_dump.vtp` of
+  `--debug-PEC` (`debug_PEC=True`) as the hidden item
+  `results/debug/PEC_dump.vtp`, e.g. over the metals alone
+  (`--set isolate=type:Metal`), to check how the mesh snaps them. The dump
+  now records each edge's direction (cell array `direction`, colour with
+  `color_by`) and its length unit (field data `LengthUnit`); ParaView reads
+  it as before. `Horn_Antenna.py` shows it while it simulates (`SHOW_PEC=0`
+  to skip): the staircase the mesh makes of the sloped horn wall.
 - `--stdio-control` makes openEMS report its progress as status records on
   stdout and take commands from stdin, for a program that runs and shows a
   simulation: its time domain probe files, stop, write the frequency domain
@@ -119,6 +139,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   appended to `openEMS_run.cmd` there, so it can be followed and controlled
   this way too. While it runs, a second run in that path, and `Run()` or its
   cleanup there, stop with an error that says so.
+- `openems-view --figures DIR` writes the values of each figure's curves and
+  maps as JSON next to its PNG, as plotted.
 
 ### Changed
 

@@ -65,6 +65,7 @@ viewer = ["vtk", "matplotlib"]
 gui = ["vtk", "matplotlib", "PySide6-Essentials"]
 
 [project.scripts]
+openems-view = "openEMS.Viewer.CLI:Main"
 openems-run = "openEMS.run:Main"
 
 [project.urls]
