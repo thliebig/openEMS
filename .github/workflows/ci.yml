@@ -124,6 +124,10 @@ jobs:
           #                   distribution, so exactly one modern entry should
           #                   carry them; the smoketests above are what covers
           #                   every entry.
+          # viewer: true or false (default false).
+          #         true: also install the viewer's packages (vtk, PySide6) in
+          #               the venv, so that its unit tests run there instead
+          #               of skipping themselves, without a display.
           - name: "Debian oldstable"
             libc: "GNU"
             docker-image: "debian:oldstable"
@@ -136,6 +140,7 @@ jobs:
             libc: "GNU"
             docker-image: "ubuntu:latest"
             full-tests: true
+            viewer: true
 
           # gpu: also build a HIP GPU plugin and check it on a runner without a GPU;
           # rocm: for AMD, with ROCm from AMD's Python wheels; cuda: for NVIDIA, the
@@ -610,7 +615,26 @@ jobs:
           python3 -c "import openEMS; print(openEMS.__version__)"
           python3 MSL_NotchFilter.py
 
+      - name: Install the viewer's packages in venv
+        if: matrix.os.viewer
+        run: |
+          # the libraries the wheels of vtk and PySide6 load from the system:
+          # EGL with Mesa's software renderer to render without a display, X11
+          # (vtk links it), and D-Bus, fontconfig, freetype, glib and xkbcommon
+          # for Qt
+          apt-get install -y libegl1 libegl-mesa0 libgl1 libx11-6 libdbus-1-3 libfontconfig1 libfreetype6 \
+                             libxkbcommon0
+          # glib's package got a new name with the 64-bit time_t transition
+          apt-get install -y libglib2.0-0t64 || apt-get install -y libglib2.0-0
+          source ~/venv/bin/activate
+          pip3 install vtk PySide6-Essentials
+          # the viewer tests skip themselves without a working OpenGL: fail here
+          # instead, with what was tried
+          python3 -c "from CSXCAD.Viewer.Core import OffscreenBackend; print('offscreen backend:', OffscreenBackend())"
+
       - name: Run Python unit tests in venv
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: |
           source ~/venv/bin/activate
           # the run-control tests drive the openEMS binary

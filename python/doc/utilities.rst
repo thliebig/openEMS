@@ -25,3 +25,13 @@ Utilities
     .. autofunction:: check_mode_purity
 
     .. autofunction:: Check_Array_Equal
+
+Progress
+^^^^^^^^
+
+.. automodule:: openEMS.progress
+
+    .. autoclass:: Progress
+        :members: Update, Run, Close
+
+    .. autofunction:: Run

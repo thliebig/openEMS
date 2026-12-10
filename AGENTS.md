@@ -153,6 +153,78 @@ import the unbuilt source instead of the installed module.
 change that compiles is not a solver change that converges; reading the code is
 not verification.
 
+## Field viewer
+
+`python/openEMS/Viewer/` holds items for the CSXCAD viewer (`CSXCAD.Viewer`):
+`FieldSlices` and `FieldIsoSurface` for HDF5 field dumps, `FarField` for
+`CalcNF2FF` results. openEMS-specific code stays here; CSXCAD only offers the
+generic `ViewItem` interface.
+
+- **A finished simulation**: `Run()` writes its setup into the simulation
+  path, so `openems-view <sim_path>` shows it without the script, with the
+  options of `csxcad-view`:
+  ```bash
+  openems-view /tmp/Simp_Patch --describe         # field items with their settings, figures, tree paths
+  openems-view /tmp/Simp_Patch --figures figs/    # the Results figures as PNG
+  openems-view /tmp/Simp_Patch --png Ez.png --set view=+z \
+      --set 'visible={"results/fields/Et": true}' --set 'items={"results/fields/Et": {"quantity": "z"}}'
+  ```
+  Field dumps start hidden. From Python, `Viewer.GetItemParameters(item)`
+  lists an item's settings with their values, choices and help texts.
+- **How the mesh sees the metal**: `Run(..., debug_PEC=True)` (with
+  `setup_only=True` it does not simulate) writes `PEC_dump.vtp`, the mesh
+  edges that are metal. Compare them with the drawn metals:
+  ```bash
+  openems-view sim --png pec.png --set isolate=type:Metal \
+      --set 'visible={"results/debug/PEC_dump.vtp": true}' \
+      --set 'items={"results/debug/PEC_dump.vtp": {"color_by": "direction"}}'
+  ```
+  A gap or a missing via between the edges is one the simulation has too.
+- **Checking a view headless**: tutorials show their structure with
+  `SHOW_STRUCTURE=1`, and their fields unless `SHOW_FIELDS=0`; with
+  `CSXCAD_VIEWER_OUTPUT=<dir>` they write the images instead of opening
+  windows:
+  ```bash
+  CSXCAD_VIEWER_OUTPUT=/tmp/out MPLBACKEND=Agg python3 python/Tutorials/Simple_Patch_Antenna.py
+  ```
+- **Dumps for 3D views**: HDF5 (`file_type=1`) with cell interpolation
+  (`dump_mode=2`), so all components sit at one point. Frequency-domain
+  values are spectra of the excitation; pass `norm` (e.g. the incident port
+  voltage) for absolute numbers.
+- **Tests**: `python/Tests/test_viewer.py` uses synthetic dumps, no
+  simulation. In the tutorials `SHOW_FIELDS` defaults to on,
+  `SHOW_STRUCTURE` to off and `OPENEMS_RUN_CONTROL` to `viewer`: the run in
+  a dock of the viewer window that shows the results afterwards (`window`
+  a run window of its own, `none` the script's process; without a display
+  or with `CSXCAD_VIEWER_OUTPUT` it falls back to the console).
+  CylindricalWave_CC and Parallel_Plate_Waveguide have no viewer and run in
+  a window.
+
+## Run control
+
+`python/openEMS/run.py` runs a simulation in a child process and follows it;
+`openems-run`, `openems-view --run` and `Run(control='window'|'process')` use
+it, the window is `python/openEMS/Viewer/RunPanel.py`. The protocol is
+openEMS's `--stdio-control` (`tools/stdio_control.h`): status records
+`@openEMS {json}` on stdout, commands on stdin, applied in the time loop of
+`RunFDTD()`.
+
+- **Run a simulation and read its progress as data**:
+  ```bash
+  openems-run --json sim/model.xml --engine=cpu   # phase, setup, progress, end: one JSON object per line
+  ```
+  Lines on its stdin go to openEMS as commands (`stop`, `end-criteria -40`,
+  `max-timesteps <n>`, ...), answered by `ack` or `error` records. A
+  `probe` record names each time domain probe file once it is opened for
+  the run; `ProbeFile` reads it as it grows (the window's Probes tab).
+  Exit status 0 results written, 1 failed, 2 wrong arguments, 3 killed. From
+  Python: `rc = RunControl(xml); rc.Start(); rc.Wait(timeout=600)`, and
+  `GetStatus()`, `SetEndCriteria()`, `SetMaxTimesteps()`, `Stop()` while it
+  runs.
+- **Tests**: `python/Tests/test_run_control.py` runs a model of 9261 cells in
+  child processes, about a second each, and the panel and `openems-view --run`
+  offscreen.
+
 ## House rules
 
 - **Style**: C++17. Match the file you are editing. **CI rejects trailing
