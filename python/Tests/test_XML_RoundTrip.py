@@ -94,6 +94,24 @@ class Test_Write2XML(unittest.TestCase):
         fdtd_el = ET.parse(self.fn).getroot().find('FDTD')
         self.assertAlmostEqual(float(fdtd_el.get('TimeStepFactor')), 0.5)
 
+    def test_numbers_exact(self):
+        # the numbers read back as the same values, so a run of the XML is the
+        # run of the script: excitation, timestep and multigrid radii kept
+        # all their digits only up to 6
+        fdtd = openEMS(NrTS=1234, EndCriteria=1e-5, MaxTime=1.23456789123e-6,
+                       TimeStepFactor=0.912345678912, CoordSystem=1, MultiGrid=[12.3456789123, 7 / 3.])
+        fdtd.SetBoundaryCond(['PEC', 'PEC', 'PEC', 'PEC', 'MUR', 'MUR'])
+        fdtd.SetGaussExcite(f0=2.45678912345e9, fc=1.23456789e9)
+        fdtd.SetCSX(ContinuousStructure(CoordSystem=1))
+        fdtd.Write2XML(self.fn)
+        fdtd_el = ET.parse(self.fn).getroot().find('FDTD')
+        exc = fdtd_el.find('Excitation')
+        self.assertEqual((float(exc.get('f0')), float(exc.get('fc'))), (2.45678912345e9, 1.23456789e9))
+        self.assertEqual(float(fdtd_el.get('MaxTime')), 1.23456789123e-6)
+        self.assertEqual(float(fdtd_el.get('TimeStepFactor')), 0.912345678912)
+        self.assertEqual([float(r) for r in fdtd_el.get('MultiGrid').split(',')], [12.3456789123, 7 / 3.])
+        self.assertEqual(fdtd_el.get('endCriteria'), '1e-05')   # plain numbers stay short
+
     def test_end_criteria_in_xml(self):
         self.fdtd.Write2XML(self.fn)
         fdtd_el = ET.parse(self.fn).getroot().find('FDTD')

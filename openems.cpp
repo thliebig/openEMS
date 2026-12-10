@@ -79,7 +79,7 @@ double CalcDiffTime(timeval t1, timeval t2)
 
 openEMS::openEMS()
 {
-	setlocale(LC_NUMERIC, "en_US.UTF-8");
+	setlocale(LC_NUMERIC, "C");
 	FDTD_Op=NULL;
 	FDTD_Eng=NULL;
 	Eng_Ext_SSD=NULL;
@@ -984,6 +984,8 @@ void openEMS::Set_Mur_PhaseVel(int idx, double val)
 
 bool openEMS::ParseFDTDSetup(std::string file)
 {
+	// numbers have a decimal point, whatever the locale of the program
+	setlocale(LC_NUMERIC, "C");
 	Reset();
 
 	if (g_settings.GetVerboseLevel()>0)
@@ -1184,17 +1186,12 @@ bool openEMS::Write2XML(TiXmlNode* rootNode)
 		fdtd.SetAttribute("CylinderCoords", this->CylinderCoords);
 		if (this->m_CC_MultiGrid.size()>0)
 		{
-			string mg = std::to_string(m_CC_MultiGrid.at(0));
-			for (unsigned int n=1;n<m_CC_MultiGrid.size();++n)
-			{
-				mg += "," + std::to_string(m_CC_MultiGrid.at(n));
-			}
-			fdtd.SetAttribute("MultiGrid", mg);
+			fdtd.SetAttribute("MultiGrid", CombineVector2String(m_CC_MultiGrid, ','));
 		}
 	}
 	if (this->m_maxTime>0)
-		fdtd.SetDoubleAttribute("MaxTime", this->m_maxTime);
-	fdtd.SetDoubleAttribute("endCriteria", this->endCrit);
+		fdtd.SetAttribute("MaxTime", Double2String(this->m_maxTime).c_str());
+	fdtd.SetAttribute("endCriteria", Double2String(this->endCrit).c_str());
 	fdtd.SetAttribute("OverSampling", this->m_OverSampling);
 	if (this->m_CellConstantMaterial)
 		fdtd.SetAttribute("CellConstantMaterial", this->m_CellConstantMaterial);
@@ -1205,32 +1202,32 @@ bool openEMS::Write2XML(TiXmlNode* rootNode)
 	switch (m_Exc->GetExciteType())
 	{
 	case Excitation::GaussianPulse:
-		exc.SetDoubleAttribute("f0", m_Exc->GetCenterFreq());
-		exc.SetDoubleAttribute("fc", m_Exc->GetCutOffFreq());
+		exc.SetAttribute("f0", Double2String(m_Exc->GetCenterFreq()).c_str());
+		exc.SetAttribute("fc", Double2String(m_Exc->GetCutOffFreq()).c_str());
 		if (m_Exc->GetGaussDCFree())
 			exc.SetAttribute("DCFree", 1);
 		break;
 	case Excitation::Sinusoidal:  // sinusoidal excite
-		exc.SetDoubleAttribute("f0", m_Exc->GetCenterFreq());
+		exc.SetAttribute("f0", Double2String(m_Exc->GetCenterFreq()).c_str());
 		break;
 	case Excitation::DiracPulse:
-		fdtd.SetDoubleAttribute("f_max", m_Exc->GetMaxFreq());
+		fdtd.SetAttribute("f_max", Double2String(m_Exc->GetMaxFreq()).c_str());
 		break;
 	case Excitation::Step:
-		fdtd.SetDoubleAttribute("f_max", m_Exc->GetMaxFreq());
+		fdtd.SetAttribute("f_max", Double2String(m_Exc->GetMaxFreq()).c_str());
 		break;
 	case Excitation::CustomExcite:
-		exc.SetDoubleAttribute("f0", m_Exc->GetCenterFreq());
-		fdtd.SetDoubleAttribute("f_max", m_Exc->GetMaxFreq());
+		exc.SetAttribute("f0", Double2String(m_Exc->GetCenterFreq()).c_str());
+		fdtd.SetAttribute("f_max", Double2String(m_Exc->GetMaxFreq()).c_str());
 		exc.SetAttribute("Function", m_Exc->GetCustomFunction());
 		break;
 	}
 
 	fdtd.SetAttribute("TimeStepMethod", m_TS_method);
 	if (m_TS>0)
-		fdtd.SetDoubleAttribute("TimeStep", m_TS);
+		fdtd.SetAttribute("TimeStep", Double2String(m_TS).c_str());
 	if (m_TS_fac<1)
-		fdtd.SetDoubleAttribute("TimeStepFactor", m_TS_fac);
+		fdtd.SetAttribute("TimeStepFactor", Double2String(m_TS_fac).c_str());
 	fdtd.InsertEndChild(exc);
 
 	TiXmlElement BC("BoundaryCond");
@@ -1246,7 +1243,7 @@ bool openEMS::Write2XML(TiXmlNode* rootNode)
 			BC.SetAttribute(bound_names[n], m_BC_type[n]);
 
 		if (m_Mur_v_ph[n]>0)
-			BC.SetAttribute("MUR_PhaseVelocity_" + bound_names[n], m_Mur_v_ph[n]);
+			BC.SetAttribute("MUR_PhaseVelocity_" + bound_names[n], Double2String(m_Mur_v_ph[n]));
 	}
 	fdtd.InsertEndChild(BC);
 
@@ -1258,7 +1255,7 @@ bool openEMS::Write2XML(TiXmlNode* rootNode)
 
 bool openEMS::Write2XML(std::string file)
 {
-	setlocale(LC_NUMERIC, "en_US.UTF-8");
+	setlocale(LC_NUMERIC, "C");
 	TiXmlDocument doc(file);
 	doc.InsertEndChild(TiXmlDeclaration("1.0","UTF-8","yes"));
 

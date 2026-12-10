@@ -266,7 +266,7 @@ void Excitation::CalcCustomExcitation(double f0, int nTS, string signal)
 	delete[] m_signal_curr;
 	m_signal_volt = new FDTD_FLOAT[m_length];
 	m_signal_curr = new FDTD_FLOAT[m_length];
-	setlocale(LC_NUMERIC, "en_US.UTF-8");
+	setlocale(LC_NUMERIC, "C");
 	FunctionParser fParse;
 	fParse.AddConstant("pi", 3.14159265358979323846);
 	fParse.AddConstant("e", 2.71828182845904523536);

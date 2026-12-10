@@ -81,6 +81,15 @@ to what a user notices, in a few lines; the details belong in the commit.
 
 ### Fixed
 
+- `Write2XML()` wrote the excitation frequencies, the timestep and its
+  factor, the max. time and the multigrid radii with only 6 significant
+  digits, and the Mur phase velocity without its decimals, so a run of the
+  XML could differ from the run of the script. Every number now reads back
+  as the same value.
+- Reading an XML file in a program whose locale uses a decimal comma, e.g.
+  a Qt application in a German locale, read the excitation frequencies and
+  other settings as 0. Numbers are now read with a decimal point whatever
+  the locale, also where the `en_US.UTF-8` locale is not installed.
 - Any field dump made the setup store the permittivity and permeability of
   every cell, about 24 bytes per cell more peak memory than needed; only D-
   and B-field dumps need them.
