@@ -51,6 +51,17 @@ to what a user notices, in a few lines; the details belong in the commit.
   boxes created directly from their classes are added with `AddPort()` and
   `AddNF2FFBox()`; without an openEMS object, `openEMS.setup_file.Setup`
   writes and reads the file.
+- Python: `openEMS.results.Results` describes what to compute from a
+  simulation and how to plot it: quantities (`S`, `Zin`, `P_acc`, port
+  voltages and currents, probes, far-field cuts, `Dmax`, efficiency, RCS,
+  dump slices such as SAR, and arrays of your own) give their data with
+  `GetXY()`/`GetMap()`/`GetValue()`; figures of curves and maps (cartesian,
+  polar, subplots, optionally over one shared x axis) are shown as tabs
+  next to the structure in the CSXCAD viewer (`Show()`, `AddToViewer()`;
+  `Figure.Draw()` gives a plain matplotlib figure), where the figure and
+  curve settings (title, axis labels and ranges, grid, legend, curve label,
+  colour and line) are edited and go into the description. The description
+  is stored in the setup file and restored with `Results.Load()`.
 - Python: `GetExcitation()` returns the type and frequencies of the
   excitation.
 - **Field results in the CSXCAD viewer** (`openEMS.Viewer`): `FieldSlices`
