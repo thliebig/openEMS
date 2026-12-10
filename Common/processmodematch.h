@@ -44,6 +44,8 @@ public:
 
 	//! Set the field type (0 electric field, 1 magnetic field)
 	void SetFieldType(int type);
+	//! 0: electric, 1: magnetic field
+	int GetFieldType() const {return m_ModeFieldType;}
 	//! Set the weight function in the given direction ny. For example: SetWeightFunction(0,"cos(pi/1000*x)*sin(pi/500*y)");
 	void SetWeightFunction(int ny, std::string function);
 

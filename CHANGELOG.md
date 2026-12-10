@@ -40,6 +40,11 @@ to what a user notices, in a few lines; the details belong in the commit.
   `DUMP_FD` in the simulation folder (removed once they are written), or call
   `RequestFDDump()` in Python from another thread. They are written again at
   the end.
+- `--stdio-control` makes openEMS report its progress as status records on
+  stdout and take commands from stdin, for a program that runs and shows a
+  simulation: its time domain probe files, stop, write the frequency domain
+  dumps now, and a new end criteria or max. number of timesteps while it
+  runs. The end of stdin stops the simulation, with the results written.
 
 ### Changed
 
