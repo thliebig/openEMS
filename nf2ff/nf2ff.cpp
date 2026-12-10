@@ -318,6 +318,7 @@ bool nf2ff::AnalyseXMLFile(string filename)
 
 bool nf2ff::AnalyseFile(string E_Field_file, string H_Field_file)
 {
+	m_freqDone = 0;
 	HDF5_File_Reader E_file(E_Field_file);
 	HDF5_File_Reader H_file(H_Field_file);
 
@@ -509,6 +510,7 @@ bool nf2ff::AnalyseFile(string E_Field_file, string H_Field_file)
 					delete[] E_lines[n];
 				return false;
 			}
+			++m_freqDone;
 			if (m_Verbose>1)
 				cerr << " done." << endl;
 		}
@@ -558,6 +560,7 @@ bool nf2ff::AnalyseFile(string E_Field_file, string H_Field_file)
 					delete[] E_lines[n];
 				return false;
 			}
+			++m_freqDone;
 			if (m_Verbose>1)
 				cerr << " done." << endl;
 		}

@@ -53,6 +53,14 @@ to what a user notices, in a few lines; the details belong in the commit.
   writes and reads the file.
 - Python: `GetExcitation()` returns the type and frequencies of the
   excitation.
+- **Progress of long post-processing:** the NF2FF transformation
+  (`CalcNF2FF()`, also behind the far-field quantities of `Results`) and the
+  SAR averaging (`SAR_Calculation.CalcFromHDF5()`) show how far they have
+  come once they take more than half a second: in the status bar of an open
+  viewer window, which stays usable meanwhile, and on stderr (a line updated
+  in place in a terminal, else one line when done). `openEMS.progress` does
+  this for other computations too; C++: `nf2ff::GetProgress()` and
+  `SAR_Calculation::GetProgress()`, to be read from another thread.
 - `--stdio-control` makes openEMS report its progress as status records on
   stdout and take commands from stdin, for a program that runs and shows a
   simulation: its time domain probe files, stop, write the frequency domain

@@ -18,6 +18,7 @@
 #ifndef NF2FF_H
 #define NF2FF_H
 
+#include <atomic>
 #include <vector>
 #include <cmath>
 #include <complex>
@@ -44,6 +45,9 @@ public:
 	~nf2ff();
 
 	bool AnalyseFile(std::string E_Field_file, std::string H_Field_file);
+	//! The frequencies of the plane AnalyseFile() works on that are done, of GetNumFreq(); to be read from another thread
+	unsigned int GetProgress() const {return m_freqDone;}
+	unsigned int GetNumFreq() const {return (unsigned int)m_freq.size();}
 
 	void SetRadius(float radius);
 	void SetPermittivity(std::vector<float> permittivity);
@@ -77,6 +81,7 @@ protected:
 	int m_Verbose;
 	bool m_legacy_fmt;
 	std::vector<nf2ff_calc*> m_nf2ff;
+	std::atomic<unsigned int> m_freqDone{0};
 };
 
 #endif // NF2FF_H
