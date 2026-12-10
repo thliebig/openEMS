@@ -53,6 +53,17 @@ classifiers = [
     'Operating System :: Microsoft :: Windows',
 ]
 
+[project.optional-dependencies]
+# the viewer of structures, fields and figures (CSXCAD.Viewer, openEMS.Viewer,
+# openems-view, Run(viewer=), Results.Show()); simulations run without it
+# BSD 3-Clause (https://gitlab.kitware.com/vtk/vtk/-/blob/master/Copyright.txt)
+# PSF-based Matplotlib License (https://matplotlib.org/stable/project/license.html)
+viewer = ["vtk", "matplotlib"]
+# its window, and the window of openems-run
+# LGPLv3 (https://pypi.org/project/PySide6/); the Essentials have all the
+# viewer uses (QtCore, QtGui, QtWidgets, QtSvg), without ~450 MB of add-ons
+gui = ["vtk", "matplotlib", "PySide6-Essentials"]
+
 [project.urls]
 Homepage = "https://openems.de"
 Documentation = "https://docs.openems.de"

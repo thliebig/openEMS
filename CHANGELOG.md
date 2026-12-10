@@ -53,6 +53,15 @@ to what a user notices, in a few lines; the details belong in the commit.
   writes and reads the file.
 - Python: `GetExcitation()` returns the type and frequencies of the
   excitation.
+- **Field results in the CSXCAD viewer** (`openEMS.Viewer`): `FieldSlices`
+  (cutting planes through field and SAR dumps, with warp, contour lines and
+  arrows; each plane a tree row to show or hide), `FieldIsoSurface` and `FarField` (a 3D pattern from `CalcNF2FF` on
+  a full theta/phi grid) as viewer items, in linear or dB scale, optionally
+  normalised (e.g. to the incident port voltage), animated over the phase,
+  the time steps or the frequencies, with the value under the
+  mouse. Their settings are part of the view state, so *Copy view as Python*
+  records them. Eleven Python tutorials show their fields after simulating
+  (off with `SHOW_FIELDS=0`).
 - **Progress of long post-processing:** the NF2FF transformation
   (`CalcNF2FF()`, also behind the far-field quantities of `Results`) and the
   SAR averaging (`SAR_Calculation.CalcFromHDF5()`) show how far they have
@@ -103,6 +112,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   current through a lumped resistor, instead of the material around them.
 - The progress line shows timesteps per second (`TS/s`) instead of seconds
   per timestep.
+- The viewer's Python packages: `pip install openEMS[gui]` (`[viewer]`: vtk
+  only) from the sources, and `update_openEMS.sh --python` installs vtk and
+  PySide6 into its venv (with a warning where pip has none for the
+  platform). A simulation runs without them.
 - The NF2FF far-field calculation is much faster.
 
 ### Fixed

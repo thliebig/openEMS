@@ -290,8 +290,8 @@ setup(
   version=get_fallback_version(
     "pyproject.toml", "openEMS/__fallback_version__.py"
   ),
-  packages=["openEMS", ],
-  package_data={'openEMS': ['*.pxd', 'resources/*', 'resources/*/*']},
+  packages=["openEMS", "openEMS.Viewer"],
+  package_data={'openEMS': ['*.pxd', 'resources/*', 'resources/*/*'], 'openEMS.Viewer': ['icons/*']},
   # DO NOT add any new build-time dependency in setup_requires.
   # We should use pyproject.toml exclusively. The only item
   # "cython" is meant to activate auto-Cython feature in
@@ -300,6 +300,11 @@ setup(
     'cython'
   ],
   install_requires=install_requires,
+  # as in pyproject.toml: the viewer, and its window
+  extras_require={
+    'viewer': ['vtk', 'matplotlib'],
+    'gui': ['vtk', 'matplotlib', 'PySide6-Essentials'],
+  },
   ext_modules=extensions,
   **get_license()
 )
