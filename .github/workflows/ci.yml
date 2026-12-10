@@ -492,6 +492,8 @@ jobs:
 
       - name: Run Python unit tests
         run: |
+          # the run-control tests drive the openEMS binary
+          export OPENEMS_INSTALL_PATH=$HOME/opt
           python3 -m unittest discover -s $GITHUB_WORKSPACE/openEMS/python/Tests -p "test_*.py" -v
 
       - name: GPU plugin on a machine without a GPU
@@ -611,6 +613,8 @@ jobs:
       - name: Run Python unit tests in venv
         run: |
           source ~/venv/bin/activate
+          # the run-control tests drive the openEMS binary
+          export OPENEMS_INSTALL_PATH=$HOME/opt
           python3 -m unittest discover -s $GITHUB_WORKSPACE/openEMS/python/Tests -p "test_*.py" -v
 
   macOS:
@@ -822,6 +826,8 @@ jobs:
 
       - name: Run Python unit tests
         run: |
+          # the run-control tests drive the openEMS binary
+          export OPENEMS_INSTALL_PATH=$HOME/opt
           python3 -m unittest discover -s $GITHUB_WORKSPACE/openEMS/python/Tests -p "test_*.py" -v
 
       - name: Metal backend against the reference backend
@@ -874,6 +880,8 @@ jobs:
       - name: Run Python unit tests in venv
         run: |
           source ~/venv/bin/activate
+          # the run-control tests drive the openEMS binary
+          export OPENEMS_INSTALL_PATH=$HOME/opt
           python3 -m unittest discover -s $GITHUB_WORKSPACE/openEMS/python/Tests -p "test_*.py" -v
 
   FreeBSD:

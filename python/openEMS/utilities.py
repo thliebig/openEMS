@@ -17,6 +17,7 @@
 #
 
 import os
+import glob
 import functools
 import inspect
 
@@ -65,6 +66,51 @@ def _Snapshot(v):
     if type(v) is dict:
         return {k: _Snapshot(x) for k, x in v.items()}
     return v
+
+def CleanupSimPath(sim_path, verbose=False, keep=()):
+    """ CleanupSimPath(sim_path, verbose=False, keep=())
+
+    Remove the known openEMS output files from `sim_path`, as
+    ``Run(cleanup=True)`` does: only file patterns openEMS writes, and HDF5
+    files with its fingerprint. The files `keep` stay, e.g. the setup to run
+    again. A run going on in `sim_path` (see :mod:`openEMS.run`) raises
+    :class:`RuntimeError` instead.
+    """
+    from openEMS import run, setup_file
+    run.CheckNoLiveRun(sim_path)
+    keep = set(os.path.abspath(k) for k in keep)
+    # Whitelist of plain glob patterns — always deleted when matched.
+    # Extend this list as new output file types are added to openEMS.
+    _ALWAYS_DELETE = [
+        'et', 'ht',                      # excitation time-series (ASCII)
+        'port_ut*', 'port_it*',          # port voltage/current (ASCII)
+        'nf2ff*.h5',                     # NF2FF HDF5 results
+        '*.vtp', '*.vtk', '*.vtr', '*.pvd',  # VTK visualisation files
+        'openEMS_run_stats.txt',
+        'openEMS_stats.txt',
+        'debugCSX.xml',
+        # the setup Run() writes, with the stored results
+    ] + setup_file.SetupFiles(setup_file.RUN_SETUP) + list(run.RUN_FILES)
+    for pattern in _ALWAYS_DELETE:
+        for f in glob.glob(os.path.join(sim_path, pattern)):
+            if os.path.isfile(f) and os.path.abspath(f) not in keep:
+                if verbose:
+                    print('cleanup: removing {}'.format(f))
+                os.remove(f)
+    # *.h5 files are deleted when they carry the openEMS field-dump
+    # fingerprint attribute or contain the /nf2ff group (covers nf2ff
+    # output files regardless of their filename).
+    for f in glob.glob(os.path.join(sim_path, '*.h5')):
+        if not os.path.isfile(f) or os.path.abspath(f) in keep:
+            continue
+        try:
+            with h5py.File(f, 'r') as h:
+                if 'openEMS_HDF5_version' in h.attrs or '/nf2ff' in h:
+                    if verbose:
+                        print('cleanup: removing {}'.format(f))
+                    os.remove(f)
+        except Exception:
+            pass
 
 
 def DFT_time2freq( t, val, freq, signal_type='pulse'):

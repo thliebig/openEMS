@@ -305,6 +305,9 @@ setup(
     'viewer': ['vtk', 'matplotlib'],
     'gui': ['vtk', 'matplotlib', 'PySide6-Essentials'],
   },
+  entry_points={
+    'console_scripts': ['openems-run = openEMS.run:Main'],
+  },
   ext_modules=extensions,
   **get_license()
 )

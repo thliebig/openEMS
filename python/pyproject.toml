@@ -64,6 +64,9 @@ viewer = ["vtk", "matplotlib"]
 # viewer uses (QtCore, QtGui, QtWidgets, QtSvg), without ~450 MB of add-ons
 gui = ["vtk", "matplotlib", "PySide6-Essentials"]
 
+[project.scripts]
+openems-run = "openEMS.run:Main"
+
 [project.urls]
 Homepage = "https://openems.de"
 Documentation = "https://docs.openems.de"

@@ -86,6 +86,39 @@ to what a user notices, in a few lines; the details belong in the commit.
   simulation: its time domain probe files, stop, write the frequency domain
   dumps now, and a new end criteria or max. number of timesteps while it
   runs. The end of stdin stops the simulation, with the results written.
+- **`openems-run <file.xml>`** runs a simulation in a child process and
+  shows it in a window: the progress, and in tabs the openEMS output, the
+  energy decay against the end criteria and the port voltages and currents
+  (any time domain probe) as they are written, with Stop (the results so
+  far are written), Kill, "Dump FD now", and new end criteria or max.
+  timesteps while it runs. It warns when the decay will not reach the end criteria
+  in time, and offers more timesteps. Without a display it runs in the
+  console, where Ctrl-C stops and a second Ctrl-C kills, and a line typed
+  such as `end-criteria -40` is a command; `--json` writes the progress as
+  data, for scripts. In a Python script,
+  `Run(control='window')` or `'process'` (also the environment variable
+  `OPENEMS_RUN_CONTROL`) runs its simulation this way and returns when it
+  ends; a killed run raises `RuntimeError`, and `SetAbort()` and
+  `RequestFDDump()` from another thread still reach it. With
+  `Run(viewer=v)` (`control='viewer'`) the run shows in a dock of the window
+  of the viewer `v`, next to the structure, and the window stays open for
+  the results the script adds to it, `Results.Show(viewer=v)` for the
+  figures, and after a kill or an error until it is closed; the metal edges
+  of `debug_PEC=True` show up there as soon as they are written.
+- **Runs in the background**, e.g. for scripts and agents:
+  `openems-run --detach <file.xml>` starts a run and returns at once;
+  `openems-run --status SIM` prints its state (`--json` as data),
+  `--send 'end-criteria -40' SIM` sends it a command (also `stop`, `kill`,
+  `dump-fd`, `max-timesteps <n>`) and reports openEMS's answer, and
+  `--attach SIM` follows it to its end, in the window or the console
+  (`--timeout S` stops following). `openems-view SIM` shows a run going on
+  there in its dock, and the results once it ends; closing the window leaves
+  it running. Every run of `openems-run`, `openems-view --run` and
+  `Run(control=...)` writes its status records (`openEMS_run.jsonl`) and its
+  output (`openEMS_run.log`) into the simulation path and takes the commands
+  appended to `openEMS_run.cmd` there, so it can be followed and controlled
+  this way too. While it runs, a second run in that path, and `Run()` or its
+  cleanup there, stop with an error that says so.
 
 ### Changed
 
@@ -207,6 +240,10 @@ to what a user notices, in a few lines; the details belong in the commit.
 - `basic`, `sse` and `sse-compressed` use all threads now; for one thread
   pass `--numThreads=1` (`numThreads=1`). The uncompressed SSE engine is
   gone.
+- `Write2XML('model.xml')` also writes the ports and NF2FF boxes to
+  `model.json` next to it, and `Run()` writes `openEMS_setup.xml` and
+  `openEMS_setup.json` into the simulation path. A file of yours with such a
+  name is left as it is, with a warning.
 
 ## 0.37.0 — 2026-10-09
 
