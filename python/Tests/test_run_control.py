@@ -672,6 +672,15 @@ class Test_RunControl(unittest.TestCase):
         self.assertEqual(rc.state.Outcome(), 'ok', rc.state.ErrorMessage())
 
 
+def _HaveQt():
+    try:
+        import PySide6  # noqa: F401
+        import matplotlib  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
 class _FakeRun(run.RunControl):
     """ A RunControl without a process: the test feeds the lines. """
     def __init__(self):
@@ -699,6 +708,625 @@ class _FakeRun(run.RunControl):
             self._Handle('stdout', line)
         self.lines = []
         return not self.state.Finished()
+
+
+@unittest.skipUnless(_HaveQt(), 'needs PySide6 and matplotlib')
+class Test_RunPanel(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        from CSXCAD.Viewer.GUI import GetApp
+        cls.app = GetApp()
+
+    def test_panel(self):
+        from openEMS.Viewer.RunPanel import RunPanel
+        rc = _FakeRun()
+        panel = RunPanel(rc)
+        outcomes = []
+        panel.finished.connect(outcomes.append)
+        panel.Start()
+        # Stop during the setup kills: nothing to write yet
+        rc.lines = _Lines(dict(rec='hello', protocol=1), dict(rec='phase', phase='setup'))
+        panel._Tick()
+        self.assertFalse(panel.dump_btn.isEnabled())
+        panel.Stop()
+        self.assertEqual(rc.sent, ['KILL'])
+        rc.state.killed = False
+        del rc.sent[:]
+        # in the time loop: the fields follow openEMS, edits become commands on Apply
+        rc.lines = _Lines(dict(rec='setup', cells=100, max_timesteps=1000, end_criteria_dB=-50.0,
+                               excitation=0, engine='e', threads=2),
+                          dict(rec='phase', phase='run'),
+                          dict(rec='progress', t=1.0, ts=100, ts_per_s=100.0, max_timesteps=1000,
+                               end_criteria_dB=-50.0, decay_dB=0.0),
+                          text=['Running FDTD engine'])
+        panel._Tick()
+        self.assertEqual((panel.crit_spin.value(), panel.max_spin.value()), (-50.0, 1000))
+        self.assertTrue(panel.dump_btn.isEnabled())
+        self.assertIn('100 / 1,000 timesteps', panel.progress.format())
+        self.assertFalse(panel.apply_btn.isEnabled())
+        panel.crit_spin.setValue(-40.0)
+        panel.max_spin.setValue(5000)
+        self.assertEqual(rc.sent, [])
+        self.assertEqual(panel.Pending(), {'crit': -40.0, 'max': 5000})
+        self.assertTrue(panel.apply_btn.isEnabled() and panel.max_spin.font().bold())
+        self.assertTrue(panel.plot.new_crit.get_visible() and panel.plot.new_max.get_visible())
+        # a record meanwhile keeps the edits
+        rc.lines = _Lines(dict(rec='ack', cmd='status', value=None))
+        panel._Tick()
+        self.assertEqual((panel.crit_spin.value(), panel.max_spin.value()), (-40.0, 5000))
+        panel.apply_btn.click()
+        self.assertEqual(rc.sent, ['end-criteria -40.0', 'max-timesteps 5000'])
+        self.assertFalse(panel.apply_btn.isEnabled() or panel.max_spin.font().bold())
+        # openEMS confirms: the fields stay, nothing pending
+        rc.lines = _Lines(dict(rec='ack', cmd='end-criteria', value=-40.0),
+                          dict(rec='ack', cmd='max-timesteps', value=5000))
+        panel._Tick()
+        self.assertEqual(panel.Pending(), {})
+        self.assertFalse(panel.plot.new_crit.get_visible())
+        panel.crit_none.setChecked(True)
+        panel.apply_btn.click()
+        # the line dragged in the plot is an edit too; Revert drops it
+        rc.lines = _Lines(dict(rec='ack', cmd='end-criteria', value=None))
+        panel._Tick()
+        panel.plot.endCriteriaDragged.emit(-30.0)
+        self.assertEqual(panel.Pending(), {'crit': -30.0})
+        self.assertFalse(panel.crit_none.isChecked())
+        panel.revert_btn.click()
+        self.assertEqual(panel.Pending(), {})
+        self.assertTrue(panel.crit_none.isChecked())
+        rc.lines = _Lines(dict(rec='ack', cmd='end-criteria', value=-50.0),
+                          dict(rec='ack', cmd='max-timesteps', value=1000))
+        panel._Tick()
+        panel.dump_btn.click()
+        panel.stop_btn.click()
+        self.assertEqual(rc.sent, ['end-criteria -40.0', 'max-timesteps 5000', 'end-criteria none',
+                                   'dump-fd', 'stop'])
+        del rc.sent[:]
+        # a decay that runs out before the end criteria: offered to raise the max., once
+        # half of them are done (an estimate before is rough)
+        def decay(*steps):
+            rc.lines = _Lines(*[dict(rec='progress', t=1.0, ts=ts, ts_per_s=100.0, max_timesteps=1000,
+                                     end_criteria_dB=-50.0, decay_dB=-0.01 * (ts - 100)) for ts in steps])
+            panel._Tick()
+        decay(*range(200, 451, 50))
+        self.assertTrue(panel.rc.state.DecayEstimate()['runs_out'])
+        self.assertTrue(panel.runout.isHidden() and panel.raise_max.isHidden())
+        decay(*range(500, 901, 100))
+        self.assertFalse(panel.raise_max.isHidden())
+        panel.raise_max.click()
+        self.assertEqual(rc.sent, ['max-timesteps 5610'])
+        # an error of a command shows, the run goes on
+        rc.lines = _Lines(dict(rec='error', kind='command', cmd='max-timesteps 1', message='above the current'))
+        panel._Tick()
+        self.assertIn('above the current', panel.message.text())
+        # the end
+        rc.lines = _Lines(dict(rec='end', reason='stopped', ts=950, t=9.5, decay_dB=-8.5),
+                          dict(rec='phase', phase='done'))
+        rc.state.exit_code = 0
+        panel._Tick()
+        self.assertEqual(outcomes, ['ok'])
+        self.assertFalse(panel.stop_btn.isEnabled())
+        self.assertIn('stopped after 950 timesteps', panel.header.text())
+        panel.deleteLater()
+
+    @staticmethod
+    def _Running(rc):
+        rc.lines = _Lines(dict(rec='hello', protocol=1),
+                          dict(rec='setup', cells=100, max_timesteps=1000, end_criteria_dB=-50.0,
+                               excitation=0, engine='e', threads=2),
+                          dict(rec='phase', phase='run'))
+
+    def test_attached(self):
+        # a run started elsewhere: commands through its files, closing leaves it running
+        from openEMS.Viewer.RunPanel import RunPanel
+        sim = tempfile.mkdtemp()
+        try:
+            _StatusFile(sim, dict(rec='hello', protocol=1, pid=1),
+                        dict(rec='setup', cells=100, max_timesteps=1000, end_criteria_dB=-50.0, excitation=0,
+                             engine='e', threads=2),
+                        dict(rec='phase', phase='run'))
+            panel = RunPanel(run.AttachedRun(sim))
+            outcomes = []
+            panel.finished.connect(outcomes.append)
+            panel.Start()
+            panel._Tick()
+            self.assertTrue(panel.Attached())
+            self.assertIn('Watching a run started by pid {}'.format(os.getpid()), panel.message.text())
+            self.assertTrue(panel.AskClose())   # no question: it goes on
+            self.assertTrue(panel.stop_btn.isEnabled())
+            panel.Stop()
+            with open(os.path.join(sim, run.COMMAND_FILE)) as f:
+                self.assertEqual(f.read(), 'stop\n')
+            _Append(sim, run.STATUS_FILE, dict(rec='end', reason='stopped', ts=500, t=1.0),
+                    dict(rec='exit', exit_code=0, killed=False, outcome='ok', t=time.time()))
+            panel._Tick()
+            self.assertEqual(outcomes, ['ok'])
+            panel.timer.stop()
+        finally:
+            shutil.rmtree(sim, ignore_errors=True)
+
+    @staticmethod
+    def _End(rc):
+        rc.lines = _Lines(dict(rec='end', reason='end_criteria', ts=500, t=1.0, decay_dB=-50.0),
+                          dict(rec='phase', phase='done'))
+        rc.state.exit_code = 0
+
+    def test_questions_and_keep_open(self):
+        from PySide6.QtCore import QTimer, QSettings
+        from PySide6.QtWidgets import QApplication
+        from openEMS.Viewer.RunPanel import RunWindow
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        for fmt in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
+            QSettings.setPath(fmt, QSettings.Scope.UserScope, d)
+
+        def end_while_asking(rc):
+            QTimer.singleShot(300, lambda: self._End(rc))
+            # never hang on a question left open
+            QTimer.singleShot(10000, lambda: QApplication.activeModalWidget() and
+                              QApplication.activeModalWidget().reject())
+
+        def window(**kw):
+            rc = _FakeRun()
+            win = RunWindow(rc, **kw)
+            closed = []
+            win.closed.connect(lambda: closed.append(1))
+            win.show()
+            win.panel.Start()
+            self._Running(rc)
+            win.panel._Tick()
+            return rc, win, closed
+
+        # Kill? asked while the run ends: the question goes, nothing killed, the window closes at the end
+        rc, win, closed = window(close=True)
+        self.assertFalse(win.panel.keep_open.isHidden())
+        end_while_asking(rc)
+        win.panel.AskKill()
+        QApplication.processEvents()
+        self.assertNotIn('KILL', rc.sent)
+        self.assertEqual((closed, win.isVisible()), ([1], False))
+        # closing during the run, which ends while asking: the question goes, unanswered,
+        # and the window does what it does at the end of a run ...
+        rc, win, closed = window()
+        self.assertTrue(win.panel.keep_open.isHidden())
+        end_while_asking(rc)
+        win.close()
+        QApplication.processEvents()
+        self.assertEqual((closed, win.isVisible(), rc.sent), ([], True, []))
+        win.close()   # no question after the run
+        self.assertEqual((closed, win.isVisible()), ([1], False))
+        # ... closes with it
+        rc, win, closed = window(close=True)
+        end_while_asking(rc)
+        win.close()
+        QApplication.processEvents()
+        self.assertEqual((closed, win.isVisible(), rc.sent), ([1], False, []))
+        # ... or stays with Keep open
+        rc, win, closed = window(close=True)
+        win.panel.keep_open.setChecked(True)
+        end_while_asking(rc)
+        win.close()
+        QApplication.processEvents()
+        self.assertEqual((closed, win.isVisible(), rc.sent), ([], True, []))
+        self.assertIsNone(QApplication.activeModalWidget())
+        win.close()
+        self.assertEqual((closed, win.isVisible()), ([1], False))
+        # kept open at the end; closed afterwards without a question
+        rc, win, closed = window(close=True)
+        win.panel.keep_open.setChecked(True)
+        self._End(rc)
+        win.panel._Tick()
+        QApplication.processEvents()
+        self.assertTrue(win.isVisible())
+        self.assertIn('Kept open', win.panel.message.text())
+        self.assertFalse(win.panel.keep_open.isEnabled())
+        win.close()
+        self.assertEqual((closed, win.isVisible()), ([1], False))
+
+    def test_tabs_and_probes(self):
+        from openEMS.Viewer.RunPanel import RunPanel, _Envelope
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
+        rc = _FakeRun()
+        rc.sim_path = d
+        panel = RunPanel(rc)
+        self.assertEqual(panel.Tab(), 'decay')
+        panel.SetTab('bogus')   # a stored setting of another version
+        self.assertEqual(panel.Tab(), 'decay')
+        panel.Start()
+        probes = (('port_ut_1', 'voltage'), ('port_it_1', 'current'), ('port_ut_2', 'voltage'))
+        rc.lines = _Lines(dict(rec='hello', protocol=1), dict(rec='phase', phase='run'),
+                          *[dict(rec='probe', name=n, file=n, quantity=q, columns=[q], interval=1)
+                            for n, q in probes],
+                          text=['Warning: a primitive is unused'])
+        t = np.arange(1, 101) * 2e-11
+        for name, q in probes:
+            np.savetxt(os.path.join(d, name), np.column_stack([t, np.sin(t * 1e10)]),
+                       header='t/s\t' + q, comments='% ')
+        panel._Tick()
+        self.assertEqual(panel.tabs.tabText(0), 'Output (1 warning)')
+        # drawn once shown: the voltages
+        panel.SetTab('probes')
+        pp = panel.probe_plot
+        self.assertEqual([pf.name for pf in pp.Checked()], ['port_ut_1', 'port_ut_2'])
+        self.assertEqual([line.get_label() for pf, c, line in pp._lines], ['port_ut_1', 'port_ut_2'])
+        self.assertEqual(len(pp._lines[0][2].get_xdata()), 100)
+        self.assertEqual(pp._axes[-1].get_xlabel(), 'time (ns)')
+        # a current: an axis of its own
+        pp.SetChecked({'port_ut_1', 'port_it_1'})
+        self.assertEqual([ax.get_ylabel() for ax in pp._axes], ['voltage (V)', 'current (A)'])
+        # a run that fails shows its output
+        rc.lines = _Lines(dict(rec='error', kind='exception', message='out of memory'))
+        rc.state.exit_code = 1
+        panel._Tick()
+        self.assertEqual(panel.Tab(), 'output')
+        panel.deleteLater()
+        # narrow, for a dock at the side: icon buttons, the end criteria and max. in a dialog
+        from PySide6.QtCore import Qt
+        from PySide6.QtWidgets import QHBoxLayout, QSplitter, QToolButton, QDialogButtonBox
+        rc = _FakeRun()
+        narrow = RunPanel(rc, narrow=True)
+        self.assertIsInstance(RunPanel(_FakeRun()).limits.layout(), QHBoxLayout)   # the window's
+        self.assertEqual(narrow.probe_plot.findChild(QSplitter).orientation(), Qt.Orientation.Vertical)
+        self.assertLess(narrow.minimumSizeHint().width(), 400)
+        for b in (narrow.stop_btn, narrow.kill_btn, narrow.dump_btn, narrow.limits_btn):
+            self.assertIsInstance(b, QToolButton)
+            self.assertFalse(b.icon().isNull())
+        self.assertFalse(narrow.limits_btn.isEnabled())
+        narrow.Start()
+        self._Running(rc)
+        narrow._Tick()
+        self.assertTrue(narrow.limits_btn.isEnabled())
+        self.assertIn('end criteria -50.0 dB or 1,000 timesteps', narrow.limits_btn.toolTip())
+        narrow.limits_btn.click()
+        dialog = narrow.limits_dialog
+        box = dialog.findChild(QDialogButtonBox)
+        self.assertTrue(dialog.isVisible())
+        narrow.crit_spin.setValue(-45.0)
+        self.assertEqual(rc.sent, [])
+        box.button(QDialogButtonBox.StandardButton.Ok).click()
+        self.assertEqual((rc.sent, dialog.isVisible()), (['end-criteria -45.0'], False))
+        # Cancel drops the edits
+        narrow.ShowLimits()
+        narrow.max_spin.setValue(3000)
+        box.button(QDialogButtonBox.StandardButton.Cancel).click()
+        self.assertEqual((rc.sent, dialog.isVisible(), narrow.max_spin.value()), (['end-criteria -45.0'], False, 1000))
+        # the line dragged in the plot: the dialog, to apply it
+        narrow.plot.endCriteriaDragged.emit(-30.0)
+        self.assertTrue(dialog.isVisible())
+        self.assertEqual(narrow.Pending(), {'crit': -30.0})
+        # the end of the run closes it, the edit dropped
+        self._End(rc)
+        narrow._Tick()
+        self.assertFalse(dialog.isVisible())
+        self.assertEqual(rc.sent, ['end-criteria -45.0'])
+        # a long signal is drawn as its envelope
+        t = np.arange(100000.0)
+        y = np.sin(t / 7.0)
+        y[54321] = 5.0
+        tt, yy = _Envelope(t, y)
+        self.assertEqual(len(tt), 4000)
+        self.assertTrue(np.all(np.diff(tt) > 0))
+        self.assertEqual((yy.max(), yy.min()), (5.0, y.min()))
+
+
+def _HaveViewer():
+    try:
+        import vtkmodules  # noqa: F401
+    except ImportError:
+        return False
+    return _HaveQt()
+
+
+@unittest.skipUnless(_HaveViewer(), 'needs VTK, PySide6 and matplotlib')
+class Test_ViewRun(unittest.TestCase):
+    """ openems-view --run: the run in a dock, the results after it. """
+    def setUp(self):
+        os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+        self.cwd = os.getcwd()
+        self.dir = tempfile.mkdtemp()
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_view_run(self):
+        from PySide6.QtCore import QTimer, QSettings
+        from PySide6.QtWidgets import QWidget
+        from CSXCAD.Viewer import Viewer, GUI
+        from CSXCAD.Viewer.GUI.MainWindow import MainWindow
+        from openEMS.Viewer import CLI
+        GUI.GetApp()
+        # the window layout into the scratch folder, not the user's settings
+        for fmt in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
+            QSettings.setPath(fmt, QSettings.Scope.UserScope, self.dir)
+        fdtd = _Model(nts=RUNNING, end_criteria=0)
+        fdtd.GetCSX().AddDump('Ef', dump_type=10, file_type=1, dump_mode=2,
+                              frequency=[1e9]).AddBox([-50, -50, 0], [50, 50, 0])
+        sim = os.path.join(self.dir, 'sim')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(fdtd.Run(sim, setup_only=True), 0)   # writes the setup to run
+        args = CLI._Parser().parse_args([sim, '--run'])
+        FDTD, results, sim_dir = CLI.Load(sim)
+        # as openems-view does it, with a viewer and a window that need no display
+        v = Viewer(FDTD.GetCSX(), offscreen=True)
+        GUI.ShowGUI(v, block=False, window_class=lambda viewer: MainWindow(viewer, render_widget=QWidget()))
+        win = GUI.OpenWindow(v)
+        events = []
+
+        def panel():
+            dock = getattr(win, 'dock_simulation', None)
+            return dock.widget() if dock is not None else None
+
+        def drive():
+            p = panel()
+            if p is None:
+                return
+            st = p.rc.state
+            items = v.GetItems()
+            ef = items.get('results/fields/Ef')
+            if st.progress and 'dump' not in events:
+                events.append('dump')
+                p._DumpFD()
+            elif st.fd_dumps and 'snapshot' not in events and ef is not None:
+                # a copy is shown during the run, not the file openEMS writes again at the end
+                events.append('snapshot')
+                self.assertNotEqual(os.path.dirname(ef.source.path), sim)
+                v.SetVisible('results/fields/Ef', True)
+                p.Stop()
+            elif st.Finished() and 'end' not in events and ef is not None \
+                    and os.path.dirname(ef.source.path) == sim:   # the results added after the run
+                events.append('end')
+                self.assertTrue(v.GetVisible('results/fields/Ef'))   # kept from the snapshot
+                win.close()
+
+        def never_hang():
+            if panel() is not None:
+                panel().rc.Kill()
+            QTimer.singleShot(1000, win.close)
+        timer = QTimer()
+        timer.timeout.connect(drive)
+        guard = QTimer()
+        guard.setSingleShot(True)
+        guard.timeout.connect(never_hang)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            timer.start(50)
+            guard.start(60000)
+            code = CLI.RunAndShow(v, FDTD, results, sim_dir, args)
+            timer.stop()
+            guard.stop()
+        self.assertEqual(events, ['dump', 'snapshot', 'end'])
+        self.assertEqual(code, run.EXIT_OK)
+        self.assertIsNone(GUI.OpenWindow(v))
+
+    def test_view_attached(self):
+        """ openems-view on a run going on: it follows the run in the dock, and closing the
+        window leaves it running; Stop reaches it through its command file. """
+        from PySide6.QtCore import QTimer, QSettings
+        from PySide6.QtWidgets import QWidget
+        from CSXCAD.Viewer import Viewer, GUI
+        from CSXCAD.Viewer.GUI.MainWindow import MainWindow
+        from openEMS.Viewer import CLI
+        GUI.GetApp()
+        for fmt in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
+            QSettings.setPath(fmt, QSettings.Scope.UserScope, self.dir)
+        sim = os.path.join(self.dir, 'sim')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(_Model(nts=RUNNING, end_criteria=0).Run(sim, setup_only=True), 0)
+        # the run, started elsewhere: here, polled by a timer as its runner does
+        rc = run.RunControl(os.path.join(sim, setup_file.RUN_SETUP), sim, on_text=lambda *a: None)
+        rc.Start()
+        runner = QTimer()
+        runner.timeout.connect(lambda: rc.Poll(0))
+        runner.start(50)
+
+        def view(drive):
+            FDTD, results, sim_dir = CLI.Load(sim)
+            v = Viewer(FDTD.GetCSX(), offscreen=True)
+            GUI.ShowGUI(v, block=False, window_class=lambda viewer: MainWindow(viewer, render_widget=QWidget()))
+            win = GUI.OpenWindow(v)
+
+            def tick():
+                dock = getattr(win, 'dock_simulation', None)
+                if dock is not None and dock.widget() is not None:
+                    drive(dock.widget(), win)
+            timer = QTimer()
+            timer.timeout.connect(tick)
+            guard = QTimer()
+            guard.setSingleShot(True)
+            guard.timeout.connect(win.close)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                timer.start(50)
+                guard.start(60000)
+                code = CLI.RunAndShow(v, FDTD, results, sim_dir, CLI._Parser().parse_args([sim]),
+                                      rc=run.AttachedRun(sim))
+                timer.stop()
+                guard.stop()
+            return code
+        try:
+            # openems-view itself: no second run there; images with a warning
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                self.assertEqual(CLI.Main([sim, '--run']), 2)
+                self.assertEqual(CLI.Main([sim, '--describe', 'json']), 0)
+            self.assertIn('a run is going on in', err.getvalue())
+            self.assertIn('its results may be incomplete', err.getvalue())
+            # closed while it runs: the run goes on
+            self.assertEqual(view(lambda panel, win: panel.rc.state.progress and win.close()), 0)
+            self.assertTrue(rc.Running())
+            # Stop in the dock reaches the run; the dock follows it to its end
+            events = []
+
+            def stop(panel, win):
+                if panel.rc.state.progress and not events:
+                    events.append('stop')
+                    panel.Stop()
+                elif panel.rc.state.Finished() and events == ['stop']:
+                    events.append('end')
+                    win.close()
+            self.assertEqual(view(stop), run.EXIT_OK)
+            self.assertEqual(events, ['stop', 'end'])
+            self.assertEqual((rc.state.Outcome(), rc.state.end['reason']), ('ok', 'stopped'))
+        finally:
+            runner.stop()
+            rc.Kill()
+            while rc.Poll(0.1):
+                pass
+
+    def test_run_in_viewer(self):
+        """ Run(viewer=v): the run in a dock of the viewer's window, which stays open for
+        the results; closing it during the run asks, Stop closes it once written. """
+        from PySide6.QtCore import Qt, QTimer, QSettings
+        from PySide6.QtWidgets import QApplication, QWidget, QMessageBox
+        from CSXCAD.Viewer import Viewer, GUI
+        from CSXCAD.Viewer.GUI.MainWindow import MainWindow
+        from openEMS.Viewer.RunPanel import RunPanel
+        GUI.GetApp()
+        for fmt in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
+            QSettings.setPath(fmt, QSettings.Scope.UserScope, self.dir)
+        fdtd = model = _Model()   # model owns the CSX the viewer shows
+        v = Viewer(model.GetCSX(), offscreen=True)
+        # the window open already (a render widget that needs no display): the run uses it
+        GUI.ShowGUI(v, block=False, window_class=lambda viewer: MainWindow(viewer, render_widget=QWidget()))
+        win = GUI.OpenWindow(v)
+        sim = os.path.join(self.dir, 'sim')
+        quiet = (contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()))
+        with quiet[0], quiet[1]:
+            self.assertIsNone(fdtd.Run(sim, viewer=v, debug_PEC=True))   # control: 'viewer' with a viewer
+        panel = win.dock_simulation.widget()
+        # the metal edges of debug_PEC, shown once written, to hide or remove
+        self.assertTrue(v.GetVisible('results/debug/PEC_dump.vtp'))
+        self.assertIsInstance(panel, RunPanel)
+        # at the side, stacked with the info, in front
+        self.assertEqual(win.dockWidgetArea(win.dock_simulation), Qt.DockWidgetArea.LeftDockWidgetArea)
+        self.assertEqual(win.tabifiedDockWidgets(win.dock_simulation), [win.dock_info])
+        self.assertFalse(win.dock_simulation.visibleRegion().isEmpty())
+        self.assertTrue(win.dock_info.visibleRegion().isEmpty())
+        self.assertEqual(panel.rc.state.Outcome(), 'ok')
+        self.assertTrue(win.isVisible())
+        self.assertIs(GUI.OpenWindow(v), win)
+        # again, long: closed during the run, Stop chosen; the window closes once written
+        fdtd = _Model(nts=RUNNING, end_criteria=0)
+
+        def close_when_running():
+            p = win.dock_simulation.widget()
+            if p is panel or not p.rc.state.progress:
+                return QTimer.singleShot(50, close_when_running)
+            QTimer.singleShot(100, answer_stop)
+            win.close()
+
+        def answer_stop():
+            box = QApplication.activeModalWidget()
+            if not isinstance(box, QMessageBox):
+                return QTimer.singleShot(50, answer_stop)
+            next(b for b in box.buttons() if b.text() == 'Stop').click()
+        QTimer.singleShot(50, close_when_running)
+        import shiboken6
+        QTimer.singleShot(60000, lambda w=win: shiboken6.isValid(w) and w.dock_simulation.widget().rc.Kill())   # never hang
+        with quiet[0], quiet[1]:
+            self.assertIsNone(fdtd.Run(sim, viewer=v))
+        second = win.dock_simulation.widget()
+        self.assertIsNot(second, panel)
+        self.assertEqual(second.rc.state.end['reason'], 'stopped')
+        QApplication.processEvents()
+        self.assertFalse(shiboken6.isValid(win) and win.isVisible())   # closed, and freed
+        self.assertIsNone(GUI.OpenWindow(v))
+        # a window opened again: the dock stacked with the info as the layout saved it
+        GUI.ShowGUI(v, block=False, window_class=lambda viewer: MainWindow(viewer, render_widget=QWidget()))
+        win = GUI.OpenWindow(v)
+        with quiet[0], quiet[1]:
+            self.assertIsNone(_Model().Run(sim, viewer=v))
+        self.assertEqual(win.tabifiedDockWidgets(win.dock_simulation), [win.dock_info])
+        self.assertFalse(win.dock_simulation.visibleRegion().isEmpty())
+        # killed in the dock: the window stays, with the output, until closed; then Run() raises
+        seen = []
+
+        def kill_when_running():
+            p = win.dock_simulation.widget()
+            if p.rc.state.Finished() or not p.rc.state.progress:
+                return QTimer.singleShot(50, kill_when_running)
+            p.Kill()
+            QTimer.singleShot(500, look_then_close)
+
+        def look_then_close():
+            seen.append((win.isVisible(), win.dock_simulation.widget().message.text()))
+            win.close()
+        QTimer.singleShot(50, kill_when_running)
+        with quiet[0], quiet[1], self.assertRaisesRegex(RuntimeError, 'killed'):
+            _Model(nts=RUNNING, end_criteria=0).Run(sim, viewer=v)
+        self.assertTrue(seen[0][0])
+        self.assertIn('ends when this window is closed', seen[0][1])
+        self.assertFalse(shiboken6.isValid(win) and win.isVisible())
+        # control='window' with a viewer: a window of its own; the metal edges go to the viewer after it
+        v.RemoveItem('results/debug/PEC_dump.vtp')
+        shown = []
+        from openEMS.Viewer import RunPanel as RP
+        real = RP.RunWindowed
+        RP.RunWindowed = lambda rc, **kw: (shown.append('window'), real(rc, **kw))[1]
+        try:
+            with quiet[0], quiet[1]:
+                self.assertIsNone(_Model().Run(sim, control='window', viewer=v, debug_PEC=True))
+                self.assertIsNone(_Model().Run(sim, control='viewer'))   # no viewer: its own window
+        finally:
+            RP.RunWindowed = real
+        self.assertEqual(shown, ['window', 'window'])
+        self.assertIn('results/debug/PEC_dump.vtp', v.GetItems())
+
+    def test_dock_place(self):
+        """ The dock of a run in a viewer window: stacked with the info, wherever a layout
+        saved before it has that; where the user put it, the next time. """
+        from PySide6.QtCore import Qt, QSettings
+        from PySide6.QtWidgets import QWidget
+        from CSXCAD.Viewer import Viewer
+        from CSXCAD.Viewer.GUI import GetApp
+        from CSXCAD.Viewer.GUI.MainWindow import MainWindow
+        from openEMS.Viewer.RunPanel import RunPanel, _AddSideDock
+        app = GetApp()
+        for fmt in (QSettings.Format.NativeFormat, QSettings.Format.IniFormat):
+            QSettings.setPath(fmt, QSettings.Scope.UserScope, self.dir)
+        fdtd = _Model()   # owns the CSX
+        csx = fdtd.GetCSX()
+        rc = run.RunControl(os.path.join(self.dir, 'model.xml'))
+        rc.state.exit_code = 0   # not running: closes without asking
+
+        def window(dock=True):
+            w = MainWindow(Viewer(csx, offscreen=True), render_widget=QWidget())
+            w.resize(1200, 900)
+            w.show()
+            app.processEvents()
+            if dock:
+                _AddSideDock(w, RunPanel(rc, w, narrow=True))
+                app.processEvents()
+            return w
+
+        # the layout saved before the dock, the info moved above the structure
+        w = window(dock=False)
+        w.splitDockWidget(w.dock_info, w.dock_tree, Qt.Orientation.Vertical)
+        w.close()
+        w = window()
+        self.assertEqual(w.tabifiedDockWidgets(w.dock_simulation), [w.dock_info])
+        self.assertLess(w.dock_simulation.geometry().top(), w.dock_tree.geometry().top())   # where the info is
+        self.assertFalse(w.dock_simulation.visibleRegion().isEmpty())
+        w.close()
+        w = window()   # stacked again, as saved
+        self.assertEqual(w.tabifiedDockWidgets(w.dock_simulation), [w.dock_info])
+        # moved to the right by the user: there again
+        w.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, w.dock_simulation)
+        w.close()
+        w = window()
+        self.assertEqual(w.dockWidgetArea(w.dock_simulation), Qt.DockWidgetArea.RightDockWidgetArea)
+        self.assertTrue(w.dock_simulation.isVisible())
+        w.close()
+
+    def test_run_arguments(self):
+        from openEMS.Viewer import CLI
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(CLI.Main([self.dir, '--png', 'x.png', '--run']), 2)
+            self.assertEqual(CLI.Main([self.dir, '--cleanup']), 2)
+        self.assertIn('--run shows the run in the window', err.getvalue())
+        self.assertIn('--cleanup only goes with --run', err.getvalue())
 
 
 class Test_Run(unittest.TestCase):

@@ -125,6 +125,11 @@ to what a user notices, in a few lines; the details belong in the commit.
   the results the script adds to it, `Results.Show(viewer=v)` for the
   figures, and after a kill or an error until it is closed; the metal edges
   of `debug_PEC=True` show up there as soon as they are written.
+- `openems-view <sim_path> --run` runs the simulation first, in a dock of the
+  viewer window as `Run(viewer=)` does (the metal edges of `--debug-PEC` as
+  soon as they are written), and shows its field dumps and figures when it
+  ends. After "Dump FD now" the frequency domain field dumps already show up
+  while it runs.
 - **Runs in the background**, e.g. for scripts and agents:
   `openems-run --detach <file.xml>` starts a run and returns at once;
   `openems-run --status SIM` prints its state (`--json` as data),
