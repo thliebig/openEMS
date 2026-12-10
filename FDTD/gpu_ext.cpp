@@ -18,6 +18,7 @@
 #include "gpu_ext.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <numeric>
 #include <set>
@@ -175,94 +176,209 @@ protected:
 
 /***************************************************************************************************/
 
-//! A boundary sheet of first order Mur: Engine_Ext_Mur_ABC, and Engine_Ext_Absorbing_BC (with super-absorption of the currents)
+//! Boundary sheets of first order Mur: Engine_Ext_Mur_ABC, and Engine_Ext_Absorbing_BC (with super-absorption of the currents)
+/*!
+  Consecutive Mur extensions share one sheet extension (Add()): one launch per hook for all of them.
+  */
 class GPU_Ext_Sheet : public GPU_Extension
 {
 public:
-	//! one field (voltages or currents) of the sheet: its points (i, j) from the origin \a p0 along nyP and nyPP
+	//! one field (voltages or currents): the points of all sheets, uploaded at the first hook
 	struct Sheet
 	{
 		bool active = false;
 		bool superAbsorption = false;   //!< the apply hook of the currents of Engine_Ext_Absorbing_BC
-		unsigned int line, shift;       //!< along ny
-		std::vector<uint64_t> nodes;    //!< the nodes on the sheet and next to it
+		struct Plane {int ny; unsigned int line, shift; size_t begin, ni, nj;};
+		std::vector<Plane> planes;
+		std::vector<uint64_t> il, is;   //!< per point its node on the sheet and next to it
+		std::vector<uint8_t> comp;
+		std::vector<float> k1[2], k2[2];
+		std::vector<uint64_t> nodes;    //!< the nodes on the sheets and next to them
+		bool uploaded = false, edgesMarked = false;
 		GPU_PointList list;
 		Op_Sheet op;
 	};
 
-	GPU_Ext_Sheet(GPU_Backend* b, const unsigned int lines[3], int ny, unsigned int start_TS) : m_B(b), m_ny(ny), m_StartTS(start_TS)
+	GPU_Ext_Sheet(GPU_Backend* b, const unsigned int lines[3], unsigned int start_TS) : m_B(b), m_StartTS(start_TS)
 	{
 		for (int a=0; a<3; ++a)
 			numLines[a] = lines[a];
 	}
 
-	//! the points of field \a f: (i, j) in [0, ni) x [0, nj) at p0 + (i, j) along nyP and nyPP, K1 and K2 by \a K(c, i, j)
+	//! the points of a sheet normal to \a ny in field \a f: (i, j) in [0, ni) x [0, nj) at p0 + (i, j) along nyP and nyPP, K1 and K2 by \a K(c, i, j)
 	typedef std::function<float(int, unsigned int, unsigned int)> KFunc;
-	void Setup(int f, unsigned int line, unsigned int shift, unsigned int p0P, unsigned int p0PP, unsigned int ni, unsigned int nj,
+	void Setup(int f, int ny, unsigned int line, unsigned int shift, unsigned int p0P, unsigned int p0PP, unsigned int ni, unsigned int nj,
 	           const KFunc& K1, const KFunc& K2, bool superAbsorption)
 	{
 		Sheet& S = m_Sheet[f];
 		S.active = true;
 		S.superAbsorption = superAbsorption;
-		S.line = line;
-		S.shift = shift;
-		const int nyP = (m_ny+1)%3, nyPP = (m_ny+2)%3;
-		const uint64_t nodes = (uint64_t)numLines[0]*numLines[1]*numLines[2];
-		std::vector<uint64_t> il, is;
-		std::vector<float> k1[2], k2[2];
+		S.planes.push_back(Sheet::Plane{ny, line, shift, S.il.size(), ni, nj});
+		const int nyP = (ny+1)%3, nyPP = (ny+2)%3;
 		unsigned int pos[3];
 		for (unsigned int i=0; i<ni; ++i)
 			for (unsigned int j=0; j<nj; ++j)
 			{
 				pos[nyP] = p0P+i;
 				pos[nyPP] = p0PP+j;
-				pos[m_ny] = line;
-				il.push_back(((uint64_t)pos[0]*numLines[1] + pos[1])*numLines[2] + pos[2]);
-				pos[m_ny] = shift;
-				is.push_back(((uint64_t)pos[0]*numLines[1] + pos[1])*numLines[2] + pos[2]);
+				pos[ny] = line;
+				S.il.push_back(((uint64_t)pos[0]*numLines[1] + pos[1])*numLines[2] + pos[2]);
+				pos[ny] = shift;
+				S.is.push_back(((uint64_t)pos[0]*numLines[1] + pos[1])*numLines[2] + pos[2]);
+				S.comp.push_back((uint8_t)(nyP | (nyPP<<2)));
 				for (int c=0; c<2; ++c)
 				{
-					k1[c].push_back(K1(c, i, j));
-					k2[c].push_back(superAbsorption ? K2(c, i, j) : 0.0f);
+					S.k1[c].push_back(K1(c, i, j));
+					S.k2[c].push_back(superAbsorption ? K2(c, i, j) : 0.0f);
 				}
 			}
-		S.list.Init(m_B, numLines, il);
-		S.nodes = il;
-		S.nodes.insert(S.nodes.end(), is.begin(), is.end());
-		S.op.line = Upload(m_B, S.list.Sorted(il));
-		S.op.shift = Upload(m_B, S.list.Sorted(is));
-		for (int c=0; c<2; ++c)
-		{
-			S.op.K1[c] = Upload(m_B, S.list.Sorted(k1[c]));
-			S.op.K2[c] = Upload(m_B, S.list.Sorted(k2[c]));
-			S.op.s[c] = Upload(m_B, std::vector<float>(il.size(), 0.0f));
-		}
-		S.op.offset[0] = nyP*nodes;
-		S.op.offset[1] = nyPP*nodes;
 	}
 
+	unsigned int StartTS() const {return m_StartTS;}
+	bool m_Mur = false;
+
+	//! The interior of the Mur sheets normal to z into the fused kernel (GPU_Backend::SetFusedZSheets()), the rest stays in the hooks
+	/*!
+	  The interior leaves out two lines next to the x and y boundaries, the lines and shifts of the
+	  sheets normal to them: no other sheet reads or writes its nodes. Not if another extension
+	  writes a voltage on its lines or the lines next to them.
+	  */
+	virtual void PrepareFused(GPU_Backend* b, const std::vector<uint64_t>& volt, const std::vector<uint64_t>&)
+	{
+		const char* env = getenv("OPENEMS_GPU_ZMUR");
+		Sheet& S = m_Sheet[0];
+		if (!m_Mur || m_InKernel || !S.active || (env && std::string(env)=="0"))
+			return;
+		MarkEdges(S);
+		const unsigned int nx = numLines[0], ny = numLines[1], nz = numLines[2];
+		if ((nx<5) || (ny<5) || (nz<4))
+			return;
+		GPU_FusedZSheets Z;
+		Z.x0 = 2; Z.x1 = nx-2; Z.y0 = 2; Z.y1 = ny-2;
+		std::vector<const Sheet::Plane*> inKernel;
+		for (const Sheet::Plane& P : S.planes)
+		{
+			if ((P.ny!=2) || (P.ni!=nx) || (P.nj!=ny))
+				continue;
+			const int p = (P.line==0 && P.shift==1) ? 0 : ((P.line==nz-1 && P.shift==nz-2) ? 1 : -1);
+			if ((p<0) || Z.active[p])
+				continue;
+			Z.active[p] = true;
+			for (int c=0; c<2; ++c)
+			{
+				Z.K[p][c].resize((size_t)nx*ny);
+				for (size_t n=0; n<(size_t)nx*ny; ++n)
+					Z.K[p][c][n] = S.k1[c][P.begin + n];
+			}
+			inKernel.push_back(&P);
+		}
+		if (inKernel.empty())
+			return;
+		for (uint64_t v : volt)
+		{
+			const unsigned int z = v%nz, y = (v/nz)%ny, x = (unsigned int)(v/((uint64_t)nz*ny));
+			if ((x>=Z.x0) && (x<Z.x1) && (y>=Z.y0) && (y<Z.y1) && ((z<=1) || (z+2>=nz)))
+				return;
+		}
+		if (!b->SetFusedZSheets(Z))
+			return;
+		m_InKernel = true;
+		Sheet& R = m_Rim;
+		R.active = true;
+		R.edgesMarked = true;
+		R.planes = S.planes;
+		for (size_t n=0; n<S.il.size(); ++n)
+		{
+			bool interior = false;
+			for (const Sheet::Plane* P : inKernel)
+				if ((n>=P->begin) && (n<P->begin + P->ni*P->nj))
+				{
+					const size_t x = (n-P->begin)/P->nj, y = (n-P->begin)%P->nj;
+					interior = (x>=Z.x0) && (x<Z.x1) && (y>=Z.y0) && (y<Z.y1);
+				}
+			if (interior)
+				continue;
+			R.il.push_back(S.il[n]);
+			R.is.push_back(S.is[n]);
+			R.comp.push_back(S.comp[n]);
+			for (int c=0; c<2; ++c)
+			{
+				R.k1[c].push_back(S.k1[c][n]);
+				R.k2[c].push_back(S.k2[c][n]);
+			}
+		}
+	}
+	virtual void FusedStep(bool on) {m_FusedNow = on && m_InKernel;}
+
 	virtual void Hook(bool currents, GPU_Hook h, const Engine_Box& box, unsigned int ts) {Run(currents, h, box, ts);}
-	//! the voltages of the sheet are written after the update, the currents of the sheet and the line next to it read before
+	//! the voltages of the sheets are written after the update, the currents of the sheets and the lines next to them read before
 	virtual bool MidStepNodes(std::vector<uint64_t>& volt, std::vector<uint64_t>& curr) const
 	{
-		if (m_Sheet[0].active)
-			volt.insert(volt.end(), m_Sheet[0].nodes.begin(), m_Sheet[0].nodes.begin() + m_Sheet[0].nodes.size()/2);
+		const Sheet& V = m_InKernel ? m_Rim : m_Sheet[0];
+		if (V.active)
+			volt.insert(volt.end(), V.il.begin(), V.il.end());
 		if (m_Sheet[1].active)
-			curr.insert(curr.end(), m_Sheet[1].nodes.begin(), m_Sheet[1].nodes.end());
+		{
+			curr.insert(curr.end(), m_Sheet[1].il.begin(), m_Sheet[1].il.end());
+			curr.insert(curr.end(), m_Sheet[1].is.begin(), m_Sheet[1].is.end());
+		}
 		return true;
 	}
 
 protected:
+	//! a value two sheets write (an edge): the later one, as the extensions applied one after the other
+	void MarkEdges(Sheet& S)
+	{
+		if (S.edgesMarked)
+			return;
+		const uint64_t N = (uint64_t)numLines[0]*numLines[1]*numLines[2];
+		std::set<uint64_t> written;
+		for (size_t n=S.il.size(); n-->0; )
+			for (int c=0; c<2; ++c)
+				if (!written.insert(((S.comp[n]>>(2*c)) & 3u)*N + S.il[n]).second)
+					S.comp[n] |= (uint8_t)(1u<<(4+c));
+		S.edgesMarked = true;
+	}
+
+	void Upload(Sheet& S)
+	{
+		MarkEdges(S);
+		const uint64_t N = (uint64_t)numLines[0]*numLines[1]*numLines[2];
+		S.list.Init(m_B, numLines, S.il);
+		S.op.line = ::Upload(m_B, S.list.Sorted(S.il));
+		S.op.shift = ::Upload(m_B, S.list.Sorted(S.is));
+		S.op.comp = ::Upload(m_B, S.list.Sorted(S.comp));
+		for (int c=0; c<2; ++c)
+		{
+			S.op.K1[c] = ::Upload(m_B, S.list.Sorted(S.k1[c]));
+			S.op.K2[c] = ::Upload(m_B, S.list.Sorted(S.k2[c]));
+			S.op.s[c] = ::Upload(m_B, std::vector<float>(S.il.size(), 0.0f));
+		}
+		S.op.nodes = N;
+		S.uploaded = true;
+	}
+
 	void Run(int f, GPU_Hook hook, const Engine_Box& box, unsigned int ts)
 	{
-		Sheet& S = m_Sheet[f];
+		if ((f==0) && m_FusedNow && (hook==GPU_PRE))
+			m_B->FusedZSheetsOn(ts>=m_StartTS);
+		Sheet& S = (f==0) && m_FusedNow ? m_Rim : m_Sheet[f];
 		if (!S.active || (ts<m_StartTS))
 			return;
-		// the box must hold the line next to the sheet as well: the post hook reads it after the update of the box
-		if ((S.line<box.start[m_ny]) || (S.line>=box.stop[m_ny]))
+		// the box must hold the line next to a sheet as well: the post hook reads it after the update of the box
+		bool any = false;
+		for (const Sheet::Plane& P : S.planes)
+		{
+			if ((P.line<box.start[P.ny]) || (P.line>=box.stop[P.ny]))
+				continue;
+			if ((P.shift<box.start[P.ny]) || (P.shift>=box.stop[P.ny]))
+				throw std::logic_error("GPU_Ext_Sheet: a box holds the sheet but not the line next to it");
+			any = true;
+		}
+		if (!any)
 			return;
-		if ((S.shift<box.start[m_ny]) || (S.shift>=box.stop[m_ny]))
-			throw std::logic_error("GPU_Ext_Sheet: a box holds the sheet but not the line next to it");
+		if (!S.uploaded)
+			Upload(S);
 		S.op.field = m_B->DeviceField(f==1);
 		// Op_Sheet numbers its hooks as GPU_Hook, plus the apply hook with super-absorption
 		S.op.hook = ((hook==GPU_APPLY) && S.superAbsorption) ? 3 : (int)hook;
@@ -271,9 +387,10 @@ protected:
 
 	GPU_Backend* m_B;
 	unsigned int numLines[3];
-	int m_ny;
 	unsigned int m_StartTS;
 	Sheet m_Sheet[2];
+	Sheet m_Rim;   //!< of the voltages: the points the fused kernel leaves to the hooks
+	bool m_InKernel = false, m_FusedNow = false;
 };
 
 class GPU_Ext_Mur_ABC
@@ -281,10 +398,20 @@ class GPU_Ext_Mur_ABC
 public:
 	static GPU_Extension* New(Operator_Ext_Mur_ABC* op, Engine_Ext_Mur_ABC* eng_ext, GPU_Backend* b, const unsigned int numLines[3])
 	{
-		GPU_Ext_Sheet* s = new GPU_Ext_Sheet(b, numLines, op->m_ny, eng_ext->GetStartTimestep());
-		auto K1 = [op](int c, unsigned int i, unsigned int j) {return (c==0) ? op->m_Mur_Coeff_nyP(i, j) : op->m_Mur_Coeff_nyPP(i, j);};
-		s->Setup(0, op->m_LineNr, op->m_LineNr_Shift, 0, 0, op->m_numLines[0], op->m_numLines[1], K1, K1, false);
+		GPU_Ext_Sheet* s = new GPU_Ext_Sheet(b, numLines, eng_ext->GetStartTimestep());
+		s->m_Mur = true;
+		Add(s, op, eng_ext);
 		return s;
+	}
+
+	//! The sheet of \a op in \a s too, if \a s holds Mur sheets starting at the same timestep
+	static bool Add(GPU_Ext_Sheet* s, Operator_Ext_Mur_ABC* op, Engine_Ext_Mur_ABC* eng_ext)
+	{
+		if (!s->m_Mur || (eng_ext->GetStartTimestep()!=s->StartTS()))
+			return false;
+		auto K1 = [op](int c, unsigned int i, unsigned int j) {return (c==0) ? op->m_Mur_Coeff_nyP(i, j) : op->m_Mur_Coeff_nyPP(i, j);};
+		s->Setup(0, op->m_ny, op->m_LineNr, op->m_LineNr_Shift, 0, 0, op->m_numLines[0], op->m_numLines[1], K1, K1, false);
+		return true;
 	}
 };
 
@@ -293,15 +420,16 @@ class GPU_Ext_Absorbing_BC
 public:
 	static GPU_Extension* New(Operator_Ext_Absorbing_BC* op, GPU_Backend* b, const unsigned int numLines[3])
 	{
-		GPU_Ext_Sheet* s = new GPU_Ext_Sheet(b, numLines, op->m_ny, 0);
+		GPU_Ext_Sheet* s = new GPU_Ext_Sheet(b, numLines, 0);
 		const unsigned int* p0 = op->m_sheetX0;
 		const bool pos = op->m_normalSignPositive;
+		const int ny = op->m_ny;
 		auto K1 = [op](int c, unsigned int i, unsigned int j) {return (c==0) ? op->m_K1_nyP(i, j) : op->m_K1_nyPP(i, j);};
 		auto K2 = [op](int c, unsigned int i, unsigned int j) {return (c==0) ? op->m_K2_nyP(i, j) : op->m_K2_nyPP(i, j);};
-		s->Setup(0, p0[op->m_ny], p0[op->m_ny] + (pos ? 1 : -1), p0[op->m_nyP], p0[op->m_nyPP], op->m_numLines[0], op->m_numLines[1], K1, K2, false);
+		s->Setup(0, ny, p0[ny], p0[ny] + (pos ? 1 : -1), p0[op->m_nyP], p0[op->m_nyPP], op->m_numLines[0], op->m_numLines[1], K1, K2, false);
 		// the currents: super-absorption only, a line less (dual grid)
 		if (op->m_ABCtype==Operator_Ext_Absorbing_BC::MUR_1ST_SA)
-			s->Setup(1, p0[op->m_ny] + (pos ? 0 : -1), p0[op->m_ny] + (pos ? 1 : -2), p0[op->m_nyP], p0[op->m_nyPP],
+			s->Setup(1, ny, p0[ny] + (pos ? 0 : -1), p0[ny] + (pos ? 1 : -2), p0[op->m_nyP], p0[op->m_nyPP],
 			         op->m_numLines[0]-1, op->m_numLines[1]-1, K1, K2, true);
 		return s;
 	}
@@ -745,6 +873,16 @@ protected:
 	unsigned int numLines[3];
 	std::vector<Order> m_Orders[2];   //!< of the voltages, of the currents
 };
+
+bool GPU_MergeExtension(GPU_Extension* prev, Engine_Extension* eng_ext)
+{
+	GPU_Ext_Sheet* sheet = dynamic_cast<GPU_Ext_Sheet*>(prev);
+	Engine_Ext_Mur_ABC* e = dynamic_cast<Engine_Ext_Mur_ABC*>(eng_ext);
+	Operator_Ext_Mur_ABC* op = e ? dynamic_cast<Operator_Ext_Mur_ABC*>(eng_ext->GetOperatorExtension()) : NULL;
+	if (!sheet || !op || getenv("OPENEMS_GPU_MUR_SEPARATE"))
+		return false;
+	return GPU_Ext_Mur_ABC::Add(sheet, op, e);
+}
 
 GPU_Extension* GPU_CreateExtension(Engine_Extension* eng_ext, GPU_Backend* backend, const unsigned int numLines[3])
 {

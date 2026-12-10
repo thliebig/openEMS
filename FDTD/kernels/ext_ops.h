@@ -67,33 +67,39 @@ struct Op_Excitation
 	}
 };
 
-//! A boundary sheet of first order Mur (Engine_Ext_Mur_ABC, Engine_Ext_Absorbing_BC): per point of the sheet its two tangential components
+//! Boundary sheets of first order Mur (Engine_Ext_Mur_ABC, Engine_Ext_Absorbing_BC): per point of a sheet its two tangential components
 /*!
   hook 0 (pre): s = E(shift) - K1*E(line); 1 (post): s += K1*E(shift); 2 (apply): E(line) = s;
   3 (apply, super-absorption of the currents): E(line) = (s*K2 + E(line))/(K2 + 1).
+  Several sheets share one launch: comp holds the two components of a point (bits 0-1, 2-3) and
+  whether a later sheet writes the same value, which this point then does not apply (bits 4, 5).
   */
 struct Op_Sheet
 {
 	CM_GLOBAL float* field;
 	CM_GLOBAL const uint64_t* line;    //!< per point the node index on the sheet
 	CM_GLOBAL const uint64_t* shift;   //!< and on the line next to it
-	CM_GLOBAL const float* K1[2];      //!< per component (nyP, nyPP)
+	CM_GLOBAL const uint8_t* comp;
+	CM_GLOBAL const float* K1[2];      //!< per component of the point
 	CM_GLOBAL const float* K2[2];
 	CM_GLOBAL float* s[2];             //!< the value between the hooks
-	uint64_t offset[2];                //!< the component offsets in the field (nyP, nyPP times the node count)
+	uint64_t nodes;                    //!< the component stride in the field
 	int32_t hook;
 
 	CM_FN void operator()(uint64_t n) const
 	{
+		const uint32_t cp = comp[n];
 		for (int c=0; c<2; ++c)
 		{
-			const uint64_t il = offset[c] + line[n], is = offset[c] + shift[n];
+			const uint64_t off = ((cp>>(2*c)) & 3u)*nodes;
+			const uint64_t il = off + line[n], is = off + shift[n];
+			const bool skip = (cp>>(4+c)) & 1u;
 			switch (hook)
 			{
 			case 0: s[c][n] = field[is] - K1[c][n]*field[il]; break;
 			case 1: s[c][n] += K1[c][n]*field[is]; break;
-			case 2: field[il] = s[c][n]; break;
-			default: field[il] = (s[c][n]*K2[c][n] + field[il])/(K2[c][n] + 1.0f); break;
+			case 2: if (!skip) field[il] = s[c][n]; break;
+			default: if (!skip) field[il] = (s[c][n]*K2[c][n] + field[il])/(K2[c][n] + 1.0f); break;
 			}
 		}
 	}
