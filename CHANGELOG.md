@@ -40,6 +40,19 @@ to what a user notices, in a few lines; the details belong in the commit.
   `DUMP_FD` in the simulation folder (removed once they are written), or call
   `RequestFDDump()` in Python from another thread. They are written again at
   the end.
+- Python: ports and NF2FF boxes can be recreated after `ReadFromXML()`, for
+  post-processing without rerunning the setup script. `Write2XML()` writes
+  how they were created into a JSON file next to the XML, `model.json` for
+  `model.xml` (also `WriteSetup()`; a file of that name that openEMS did not
+  write stays as it is, with a warning); `ReadSetup()` creates them again from it, using the probes
+  and excitations of the loaded structure and adding nothing to it (calling
+  `Add*Port` again failed on the duplicate probe check, openEMS#234).
+  `GetPorts()`, `GetPort()` and `GetNF2FFBoxes()` return them. Ports and
+  boxes created directly from their classes are added with `AddPort()` and
+  `AddNF2FFBox()`; without an openEMS object, `openEMS.setup_file.Setup`
+  writes and reads the file.
+- Python: `GetExcitation()` returns the type and frequencies of the
+  excitation.
 - `--stdio-control` makes openEMS report its progress as status records on
   stdout and take commands from stdin, for a program that runs and shows a
   simulation: its time domain probe files, stop, write the frequency domain

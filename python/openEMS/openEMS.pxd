@@ -56,6 +56,10 @@ cdef extern from "openEMS/openems.h":
         void SetDiracExcite(double f_max)
         void SetStepExcite(double f_max)
         void SetCustomExcite(string _str, double f0, double fmax)
+        int GetExciteType()
+        double GetExciteCenterFreq()
+        double GetExciteCutOffFreq()
+        double GetExciteMaxFreq()
 
         void SetAbort(bool val)
         void RequestFDDump()
@@ -73,3 +77,4 @@ cdef extern from "openEMS/openems.h":
 cdef class openEMS:
     cdef  _openEMS *thisptr
     cdef readonly ContinuousStructure __CSX      # hold a C++ instance which we're wrapping
+    cdef object _setup                          # ports and nf2ff boxes, see setup_file.py
