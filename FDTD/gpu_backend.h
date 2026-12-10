@@ -29,12 +29,21 @@
 #include "tools/global.h"
 #include "tools/arraylib/array_nijk.h"
 #include "engine_field_gather.h"
+#include "engine_plan.h"
 #include "multigrid_interpolation.h"
 
 class Operator;
 struct GPU_CellModel;
-struct Engine_Box;
 struct CM_PointFilter;
+
+//! Plan for multi-step on-chip wavefront execution: depth \a k, pairwise-disjoint causal-pyramid cores C = dilate(E, k),
+//! and optional 1x1x1 read-only voltage probe cells outside every causal pyramid's substep-0 V box
+struct GPU_WavefrontPlan
+{
+	unsigned int k = 0;
+	std::vector<Engine_Box> pyramids;
+	std::vector<Engine_Box> extraVolt0;
+};
 
 //! The hooks of a half step around the main update, in this order: pre (the extensions in reverse order), post, apply (see Engine)
 enum GPU_Hook {GPU_PRE, GPU_POST, GPU_APPLY};
@@ -65,6 +74,10 @@ public:
 	  Returns false if the extension does not know them: no fused step then.
 	  */
 	virtual bool MidStepNodes(std::vector<uint64_t>& volt, std::vector<uint64_t>& curr) const {(void)volt; (void)curr; return false;}
+	//! Boxes of all nodes read or written by any hook (V or I, pre/post/apply), for multi-step wavefront causal pyramids
+	virtual bool ActiveBoxes(std::vector<Engine_Box>& boxes) const {(void)boxes; return false;}
+	//! Read-only voltage probe (never modifies V or I; hooks only V GPU_APPLY): returns true and appends node indices (x*ny+y)*nz+z
+	virtual bool ReadOnlyVoltNodes(std::vector<uint64_t>& nodes) const {(void)nodes; return false;}
 };
 
 //! The per-point operations of the device extensions (GPU_Ext_*, kernels/ext_ops.h) a backend runs with GPU_Backend::RunPoints(), as CM_POINT_OPS lists them
@@ -118,6 +131,10 @@ public:
 
 	//! The bytes of the device's last-level cache, 0 if the backend cannot tell; \a source says where they come from (temporal blocking, see Engine_GPU::PrepareBlocking())
 	virtual size_t CacheBytes(std::string& source) const {source.clear(); return 0;}
+	//! Workgroup shared-memory limit in bytes (0 if unavailable)
+	virtual size_t SharedMemBytes() const {return 0;}
+	//! Number of device compute units / SMs (0 if unavailable)
+	virtual unsigned int ComputeUnits() const {return 0;}
 
 	//! Allocate the device fields (all zero) and upload \a model, the cell model of the grid of \a op
 	/*!
@@ -152,6 +169,8 @@ public:
 	  step, or not the memory for it (it is only a speed-up); then the main
 	  updates stay separate.
 	  */
+	//! Whether the backend implements the single-step fused update (PrepareFused() / FusedUpdate() / SeamUpdate())
+	virtual bool HasFused() const {return false;}
 	virtual bool PrepareFused(const std::vector<uint64_t>& late) {UNUSED(late); return false;}
 	//! Free what PrepareFused() allocated: the main updates stay separate from here on
 	virtual void ReleaseFused() {}
@@ -159,6 +178,17 @@ public:
 	virtual void FusedUpdate() {throw std::logic_error("GPU_Backend: no fused step");}
 	//! The late currents, after the hooks between the main updates: the currents are new from here on
 	virtual void SeamUpdate() {throw std::logic_error("GPU_Backend: no fused step");}
+	//! Multi-step on-chip wavefront: allocate double buffers, classify tiles, and upload batched pyramid boxes
+	virtual bool PrepareWavefront(const GPU_WavefrontPlan& plan) {UNUSED(plan); return false;}
+	virtual void ReleaseWavefront() {}
+	//! Advance the wavefront for \a k timesteps (1 or plan.k) from in-buffers into out-buffers without swapping
+	virtual void WavefrontStep(unsigned int k) {UNUSED(k); throw std::logic_error("GPU_Backend: no wavefront");}
+	//! Run the main voltage (\a currents false) or current update across all disjoint pyramid boxes of substep \a substep (0..plan.k-1)
+	virtual void WavefrontPyramidUpdate(bool currents, unsigned int substep) {UNUSED(currents); UNUSED(substep); throw std::logic_error("GPU_Backend: no wavefront");}
+	//! Copy V, I, vstate, istate of all disjoint pyramid cores from in-buffers into out-buffers
+	virtual void CopyWavefrontPyramids() {throw std::logic_error("GPU_Backend: no wavefront");}
+	//! Swap (Vin <-> Vout), (Iin <-> Iout), (vstate_in <-> vstate_out), (istate_in <-> istate_out)
+	virtual void SwapWavefrontBuffers() {throw std::logic_error("GPU_Backend: no wavefront");}
 	//! Run the point operation \a op (of type \a kind, see kernels/ext_ops.h) for its points [begin, end) that \a filter passes (all with CM_PointFilter()), in parallel or, if \a serial, in order
 	virtual void RunPoints(GPU_PointOp kind, const void* op, uint64_t begin, uint64_t end, bool serial, const CM_PointFilter& filter) = 0;
 

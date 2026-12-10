@@ -143,13 +143,54 @@ void Engine_GPU::Init()
 void Engine_GPU::PrepareBlocking()
 {
 	m_BlockCandidates.clear();
+	m_TrialList.clear();
 	m_Block = -1;
 	m_Trial = -1;
 	m_FlatSplit = false;
+	m_FusedTried = false;
+	m_WavefrontK = 0;
+	m_WavefrontPrepared = false;
+	m_WavefrontFailed = false;
+	m_SkipFused.clear();
+	m_WavefrontPlanCandidate = Engine_WavefrontPlan();
+	m_WavefrontPyramids.clear();
+	m_WavefrontExtraVolt0Candidate.clear();
+	m_WavefrontReadOnlyExtsCandidate.clear();
+	m_WavefrontReadOnlyExts.clear();
+
+	// OPENEMS_GPU_WAVEFRONT: unset (auto in trials), "0" (disable), "1" or "2" (force K without trials)
+	int wfEnv = -1;
+	if (const char* env = getenv("OPENEMS_GPU_WAVEFRONT"))
+	{
+		if (env[0]!='\0')
+		{
+			if (std::string(env)=="0")
+				wfEnv = 0;
+			else if (std::string(env)=="1")
+				wfEnv = 1;
+			else if (std::string(env)=="2")
+				wfEnv = 2;
+			else
+				throw std::invalid_argument("Engine_GPU: OPENEMS_GPU_WAVEFRONT must be 0, 1 or 2");
+		}
+	}
+	if ((wfEnv==1) || (wfEnv==2))
+	{
+		if (CheckWavefrontCandidate((unsigned int)wfEnv, true) && ActivateWavefront())
+		{
+			m_WavefrontK = (unsigned int)wfEnv;
+			return;
+		}
+		wfEnv = 0;   // do not re-attempt failed explicit wavefront in trials
+	}
+
 	// as Engine_CPU: tiles given (no trials then, unless asked for), or the cache size to choose them from
 	std::vector< std::pair<unsigned int, unsigned int> > given;   // (k, W)
 	const bool explicitTile = Engine_TilesFromEnv("OPENEMS_GPU_TBLOCK", given);
 	m_TrialSeconds = Engine_NumberFromEnv("OPENEMS_GPU_TRIAL", given.empty() ? 0.3 : 0, true);
+	const char* fusedEnv = getenv("OPENEMS_GPU_FUSED");
+	const bool fusedForced = fusedEnv && (std::string(fusedEnv)=="1");
+
 	// tiles of whole planes, cut along x (wM the lines of y), and tiles cut along x and y as well, for planes too large for
 	// the cache: those do not grow with the cross-section. Not along y with a cylinder (its hooks need the whole alpha
 	// axis, y; cutting z, the fast axis, instead was slower than whole planes, measured at 100 and 200 million cells)
@@ -181,6 +222,8 @@ void Engine_GPU::PrepareBlocking()
 			tiles.push_back(Tile{t.first, t.second, cutM ? t.second : numLines[M]});
 
 	std::string skipFused;   // why the fused step is not worth trying
+	double cache = 0;
+	const unsigned int cu = m_Backend->ComputeUnits();
 	if (why.empty() && !explicitTile)
 	{
 		// the tile: what the main updates read of its lines (GPU_CellModel::NodeBytes()) in the last-level cache. Of
@@ -188,7 +231,7 @@ void Engine_GPU::PrepareBlocking()
 		// tiles in 1/8, 1/4 and 1/2 (they drift along two axes, measured: smaller ones faster); else of 8 to 256 MiB.
 		// The trials keep the fastest
 		std::string source;
-		double cache = (double)m_Backend->CacheBytes(source);
+		cache = (double)m_Backend->CacheBytes(source);
 		if (const double mib = Engine_NumberFromEnv("OPENEMS_GPU_CACHE", 0, false))
 		{
 			cache = mib*1048576.0;
@@ -200,6 +243,12 @@ void Engine_GPU::PrepareBlocking()
 			planeBudgets = {0.5*cache, 0.75*cache, cache};
 			squareBudgets = {0.125*cache, 0.25*cache, 0.5*cache};
 		}
+		else if ((wfEnv!=0) && !fusedForced)
+			for (double mib : {16.0, 64.0, 256.0})
+			{
+				planeBudgets.push_back(mib*1048576.0);
+				squareBudgets.push_back(mib*1048576.0/4);
+			}
 		else
 			for (double mib=8; mib<=256; mib*=2)
 			{
@@ -211,14 +260,22 @@ void Engine_GPU::PrepareBlocking()
 			if (cache>0)
 				cout << "Engine_GPU: last-level cache " << cache/1048576.0 << " MiB, " << source << endl;
 			else
-				cout << "Engine_GPU: last-level cache unknown, tiles for 8 to 256 MiB" << endl;
+				cout << "Engine_GPU: last-level cache unknown, tiles for " << planeBudgets.front()/1048576.0 << " to " << planeBudgets.back()/1048576.0 << " MiB" << endl;
 		}
 		const double line = (double)numLines[2]*m_NodeBytes;   // along z, which every tile spans
 		auto add = [&](std::vector<Tile>& list, unsigned int wS, unsigned int wM) {
 			const unsigned int k = std::min(8u, (std::min(wS, wM)>0) ? (std::min(wS, wM)-1)/2 : 0);
 			const unsigned int count = Engine_BlockedPlan::TileCount(numLines[S], wS)*Engine_BlockedPlan::TileCount(numLines[M], wM);
-			if ((k>=2) && (count>=2) && (list.empty() || (list.back().wS!=wS)))
-				list.push_back(Tile{k, wS, wM});
+			if ((k<2) || (count<2) || (!list.empty() && (list.back().wS==wS)))
+				return;
+			// prune tiny L2 tiles whose per-tile launch cannot saturate the device's compute units
+			if (cu>0)
+			{
+				const uint64_t blocks = (uint64_t)((numLines[2]+31u)/32u) * ((std::min(wM, numLines[M])+7u)/8u) * std::min(wS, numLines[S]);
+				if (blocks < (uint64_t)6*cu)
+					return;
+			}
+			list.push_back(Tile{k, wS, wM});
 		};
 		std::vector<Tile> planes, squares;
 		for (double bytes : planeBudgets)
@@ -247,21 +304,24 @@ void Engine_GPU::PrepareBlocking()
 		else if ((cache>0) && std::any_of(tiles.begin(), tiles.end(), [](const Tile& t) {return t.k>=8;}))
 			skipFused = "the cache holds tiles of 8 timesteps";
 	}
-	PrepareFused(skipFused);
-	// the flat sweep: the fused step against the two updates, unless OPENEMS_GPU_FUSED=1 asks for it
-	m_FlatTrial = m_Fused && !m_FusedForced;
-	if (!why.empty())
-	{
-		if (g_settings.GetVerboseLevel()>0)
-			cout << "Engine_GPU: no temporal blocking: " << why << endl;
-		if (m_FlatTrial && (m_TrialSeconds>0))
-		{
-			if (g_settings.GetVerboseLevel()>0)
-				cout << "Engine_GPU: trying the fused step and the two updates" << endl;
-			StartTrials();
-		}
-		return;
-	}
+
+	m_SkipFused = skipFused;
+	const bool hasFused = m_Backend->HasFused();
+	// Backends with PrepareFused() (HIP) use leaner cm_fused instead of standalone K=1 wavefront;
+	// backends without PrepareFused() (Metal, Reference) may trial K=1 wavefront when skipFused is empty
+	const bool allowWF1 = !hasFused && skipFused.empty();
+	// Skip automatic wavefront trials on tiny models that cannot populate 2 blocks per compute unit
+	// (cache-independent so Windows AMD and Metal, where last-level cache size is unavailable, behave consistently)
+	const char* wfTileEnv = getenv("OPENEMS_GPU_WAVEFRONT_TILE");
+	const bool wfTileForced = wfTileEnv && (wfTileEnv[0]!='\0');
+	const uint64_t estWF2Tiles = (uint64_t)((numLines[0]+7u)/8u) * ((numLines[1]+10u)/11u) * ((numLines[2]+28u)/29u);
+	const unsigned int minCU = cu ? cu : 24u;
+	const bool tinyGrid = (wfEnv<0) && !wfTileForced && (estWF2Tiles < (uint64_t)2u*minCU);
+	// Wavefront is an automatic trial candidate on default runs (when neither TBLOCK nor FUSED=1 was explicitly requested)
+	const bool canTryWF2 = (wfEnv!=0) && !explicitTile && !fusedForced && !tinyGrid && CheckWavefrontCandidate(2, false);
+	const bool canTryWF1Only = !canTryWF2 && allowWF1 && (wfEnv!=0) && !explicitTile && !fusedForced && !tinyGrid && CheckWavefrontCandidate(1, false);
+	const bool canTryWavefront = canTryWF2 || canTryWF1Only;
+
 	for (const Tile& t : tiles)
 	{
 		std::vector<Engine_BlockedPlan> plans;
@@ -269,26 +329,181 @@ void Engine_GPU::PrepareBlocking()
 			plans.push_back(Engine_BlockedPlan::Parallelograms(numLines, S, M, t.wS, t.wM, k));
 		m_BlockCandidates.push_back(plans);
 	}
+
+	if (!canTryWavefront)
+	{
+		PrepareFused(skipFused);
+		m_FusedTried = true;
+		// the flat sweep: the fused step against the two updates, unless OPENEMS_GPU_FUSED=1 asks for it
+		m_FlatTrial = m_Fused && !m_FusedForced;
+		if (!why.empty())
+		{
+			if (g_settings.GetVerboseLevel()>0)
+				cout << "Engine_GPU: no temporal blocking: " << why << endl;
+			if (m_FlatTrial && (m_TrialSeconds>0))
+			{
+				if (g_settings.GetVerboseLevel()>0)
+					cout << "Engine_GPU: trying the fused step and the two updates" << endl;
+				m_TrialList = {{TRIAL_FUSED, -1}, {TRIAL_TWO_UPD, -1}};
+				StartTrials();
+			}
+			return;
+		}
+		if (g_settings.GetVerboseLevel()>0)
+		{
+			cout << "Engine_GPU: temporal blocking along " << (char)('x'+S) << " and " << (char)('x'+M) << ", tiles to try (timesteps:lines)";
+			for (size_t c=0; c<tiles.size(); ++c)
+			{
+				const Engine_BlockedPlan& plan = m_BlockCandidates[c].front();
+				cout << " " << c+1 << ") " << tiles[c].k << ":" << tiles[c].wS << "x" << std::min(tiles[c].wM, numLines[M]) << " ("
+				     << plan.tiles[0] << "x" << plan.tiles[1] << " tiles)";
+			}
+			cout << (m_TrialSeconds>0 ? (m_FlatTrial ? ", the fused step and the two updates" : ", and the flat sweep") : "") << endl;
+		}
+		m_Block = 0;
+		if ((m_TrialSeconds<=0) && m_Fused)
+		{
+			// a tile without trials: the flat steps are rare
+			m_Backend->ReleaseFused();
+			m_Fused = false;
+		}
+		if (m_TrialSeconds>0)
+		{
+			for (size_t c=0; c<m_BlockCandidates.size(); ++c)
+				m_TrialList.push_back({TRIAL_L2_TILE, (int)c});
+			if (m_Fused)
+				m_TrialList.push_back({TRIAL_FUSED, -1});
+			if (!m_Fused || m_FlatTrial)
+				m_TrialList.push_back({TRIAL_TWO_UPD, -1});
+			StartTrials();
+		}
+		return;
+	}
+
+	// Deferred wavefront + L2 trials: try zero-extra-VRAM modes first, allocate wavefront only when its trial begins
+	if (m_TrialSeconds<=0)
+	{
+		if (!m_BlockCandidates.empty())
+			m_Block = 0;
+		else if (ActivateWavefront())
+			m_WavefrontK = m_WavefrontPlanCandidate.k;
+		else if (allowWF1 && (m_WavefrontPlanCandidate.k==2) && CheckWavefrontCandidate(1, false) && ActivateWavefront())
+			m_WavefrontK = 1;
+		else
+			PrepareFused(m_SkipFused);
+		return;
+	}
 	if (g_settings.GetVerboseLevel()>0)
 	{
-		cout << "Engine_GPU: temporal blocking along " << (char)('x'+S) << " and " << (char)('x'+M) << ", tiles to try (timesteps:lines)";
-		for (size_t c=0; c<tiles.size(); ++c)
+		const std::string wfDesc = canTryWF2 ? ", and wavefront K=2" : ", and wavefront K=1";
+		if (!tiles.empty())
 		{
-			const Engine_BlockedPlan& plan = m_BlockCandidates[c].front();
-			cout << " " << c+1 << ") " << tiles[c].k << ":" << tiles[c].wS << "x" << std::min(tiles[c].wM, numLines[M]) << " ("
-			     << plan.tiles[0] << "x" << plan.tiles[1] << " tiles)";
+			cout << "Engine_GPU: temporal blocking along " << (char)('x'+S) << " and " << (char)('x'+M) << ", tiles to try (timesteps:lines)";
+			for (size_t c=0; c<tiles.size(); ++c)
+			{
+				const Engine_BlockedPlan& plan = m_BlockCandidates[c].front();
+				cout << " " << c+1 << ") " << tiles[c].k << ":" << tiles[c].wS << "x" << std::min(tiles[c].wM, numLines[M]) << " ("
+				     << plan.tiles[0] << "x" << plan.tiles[1] << " tiles)";
+			}
+			cout << ", the two updates" << wfDesc << endl;
 		}
-		cout << (m_TrialSeconds>0 ? (m_FlatTrial ? ", the fused step and the two updates" : ", and the flat sweep") : "") << endl;
+		else
+			cout << "Engine_GPU: trying the two updates" << wfDesc << endl;
 	}
-	m_Block = 0;
-	if ((m_TrialSeconds<=0) && m_Fused)
+	m_FlatTrial = true;
+	for (size_t c=0; c<m_BlockCandidates.size(); ++c)
+		m_TrialList.push_back({TRIAL_L2_TILE, (int)c});
+	m_TrialList.push_back({TRIAL_TWO_UPD, -1});
+	m_TrialList.push_back({canTryWF2 ? TRIAL_WAVEFRONT2 : TRIAL_WAVEFRONT1, -1});
+	StartTrials();
+}
+
+bool Engine_GPU::ActivateTrialCandidate()
+{
+	while (m_Trial < (int)m_TrialList.size())
 	{
-		// a tile without trials: the flat steps are rare
-		m_Backend->ReleaseFused();
-		m_Fused = false;
+		const TrialCandidate c = m_TrialList[m_Trial];
+		if (c.kind==TRIAL_L2_TILE)
+		{
+			m_Block = c.tileIndex;
+			m_FlatSplit = false;
+			m_WavefrontK = 0;
+			return true;
+		}
+		if (c.kind==TRIAL_TWO_UPD)
+		{
+			m_Block = -1;
+			m_FlatSplit = true;
+			m_WavefrontK = 0;
+			return true;
+		}
+		if (c.kind==TRIAL_FUSED)
+		{
+			if (!m_Fused && !m_FusedTried)
+			{
+				PrepareFused(m_SkipFused);
+				m_FusedTried = true;
+			}
+			if (m_Fused)
+			{
+				m_Block = -1;
+				m_FlatSplit = false;
+				m_WavefrontK = 0;
+				return true;
+			}
+			m_TrialSpeed[m_Trial] = 0;
+			++m_Trial;
+			continue;
+		}
+		if ((c.kind==TRIAL_WAVEFRONT1) || (c.kind==TRIAL_WAVEFRONT2))
+		{
+			const unsigned int wantK = (c.kind==TRIAL_WAVEFRONT2) ? 2u : 1u;
+			if (!m_WavefrontPrepared && !m_WavefrontFailed)
+			{
+				if ((m_WavefrontPlanCandidate.k==wantK) && ActivateWavefront())
+				{
+					m_Block = -1;
+					m_FlatSplit = false;
+					m_WavefrontK = wantK;
+					return true;
+				}
+				if (wantK==2u)
+				{
+					// K=2 rejected by backend: on fused-capable backends (HIP) fall back to cm_fused;
+					// on backends without PrepareFused() (Metal, Reference) downgrade to an exact K=1 plan
+					if (m_Backend->HasFused())
+					{
+						m_WavefrontFailed = true;
+						if (m_SkipFused.empty() && !m_Fused && !m_FusedTried)
+						{
+							m_TrialList.push_back({TRIAL_FUSED, -1});
+							m_TrialSpeed.push_back(0);
+						}
+					}
+					else if (m_SkipFused.empty() && CheckWavefrontCandidate(1, false))
+					{
+						m_TrialList.push_back({TRIAL_WAVEFRONT1, -1});
+						m_TrialSpeed.push_back(0);
+					}
+					else
+						m_WavefrontFailed = true;
+				}
+				else
+					m_WavefrontFailed = true;
+			}
+			else if (m_WavefrontPrepared && (m_WavefrontPlanCandidate.k==wantK))
+			{
+				m_Block = -1;
+				m_FlatSplit = false;
+				m_WavefrontK = wantK;
+				return true;
+			}
+			m_TrialSpeed[m_Trial] = 0;
+			++m_Trial;
+			continue;
+		}
 	}
-	if (m_TrialSeconds>0)
-		StartTrials();
+	return false;
 }
 
 void Engine_GPU::StartTrials()
@@ -296,12 +511,12 @@ void Engine_GPU::StartTrials()
 	MarkTrialsStart();
 	m_Trial = 0;
 	m_TrialSteps = 0;
-	m_TrialSpeed.assign(m_BlockCandidates.size() + 1 + (m_FlatTrial ? 1 : 0), 0);
+	m_TrialSpeed.assign(m_TrialList.size(), 0);
 	m_TrialTime = 0;
 	m_TrialMark = -1;
 	m_TrialWarm = true;
-	m_Block = m_BlockCandidates.empty() ? -1 : 0;
-	m_FlatSplit = false;
+	if (!ActivateTrialCandidate())
+		FinishTrials();
 }
 
 void Engine_GPU::PrepareFused(const std::string& skip)
@@ -346,8 +561,175 @@ void Engine_GPU::PrepareFused(const std::string& skip)
 		cout << "Engine_GPU: fused step, " << late.size() << " late currents" << endl;
 }
 
+static bool BoxInside(const Engine_Box& inner, const Engine_Box& outer)
+{
+	for (int a=0; a<3; ++a)
+		if ((inner.start[a]<outer.start[a]) || (inner.stop[a]>outer.stop[a]))
+			return false;
+	return true;
+}
+
+bool Engine_GPU::CheckWavefrontCandidate(unsigned int K, bool verbose)
+{
+	if (((K!=1) && (K!=2)) || m_SubGrid || m_ParentBackend)
+		return false;
+	std::vector<Engine_Box> active;
+	std::vector<uint64_t> roNodes;
+	std::vector<GPU_Extension*> roExts;
+	// Read-only voltage probes run after SwapWavefrontBuffers() at substep K-1, which matches the flat sweep
+	// whenever no later extension in m_GPU_exts modifies any probed node; if one does, fall back to causal pyramids.
+	std::vector<Engine_Box> laterActive;
+	for (GPU_Extension* ext : m_GPU_exts)
+	{
+		if (ext->ReadOnlyVoltNodes(roNodes))
+		{
+			roExts.push_back(ext);
+			continue;
+		}
+		const size_t before = active.size();
+		if (!ext->ActiveBoxes(active))
+		{
+			if (verbose && (g_settings.GetVerboseLevel()>0))
+				cout << "Engine_GPU: no wavefront: an extension does not report ActiveBoxes()" << endl;
+			return false;
+		}
+		if (!roExts.empty())
+			laterActive.insert(laterActive.end(), active.begin() + before, active.end());
+	}
+	if (!laterActive.empty() && !roNodes.empty())
+	{
+		bool conflict = false;
+		const uint64_t nyz = (uint64_t)numLines[1]*numLines[2];
+		for (uint64_t n : roNodes)
+		{
+			const unsigned int x = (unsigned int)(n/nyz);
+			const unsigned int y = (unsigned int)((n/numLines[2])%numLines[1]);
+			const unsigned int z = (unsigned int)(n%numLines[2]);
+			for (const Engine_Box& b : laterActive)
+				if (b.Contains(x, y, z)) { conflict = true; break; }
+			if (conflict)
+				break;
+		}
+		if (conflict)
+		{
+			std::sort(roNodes.begin(), roNodes.end());
+			roNodes.erase(std::unique(roNodes.begin(), roNodes.end()), roNodes.end());
+			for (uint64_t n : roNodes)
+			{
+				const unsigned int x = (unsigned int)(n/nyz);
+				const unsigned int y = (unsigned int)((n/numLines[2])%numLines[1]);
+				const unsigned int z = (unsigned int)(n%numLines[2]);
+				active.push_back({{x, y, z}, {x+1, y+1, z+1}});
+			}
+			roNodes.clear();
+			roExts.clear();
+		}
+	}
+	const Engine_WavefrontPlan wfPlan = Engine_WavefrontPlan::Build(numLines, K, std::move(active));
+	const double maxFrac = Engine_NumberFromEnv("OPENEMS_GPU_WAVEFRONT_MAX_PYRAMID", 0.05, true);
+	if (wfPlan.baseFraction > maxFrac)
+	{
+		if (verbose && (g_settings.GetVerboseLevel()>0))
+			cout << "Engine_GPU: no wavefront: pyramid base covers " << 100.0*wfPlan.baseFraction << " % of grid" << endl;
+		return false;
+	}
+	// Deduplicated 1x1x1 read-only voltage probe cells strictly outside every causal pyramid's substep-0 V box
+	std::vector<Engine_Box> extraVolt0;
+	if ((K>1) && !roNodes.empty())
+	{
+		std::sort(roNodes.begin(), roNodes.end());
+		roNodes.erase(std::unique(roNodes.begin(), roNodes.end()), roNodes.end());
+		std::vector<Engine_Box> pyrV0;
+		pyrV0.reserve(wfPlan.cores.size());
+		for (const Engine_Box& core : wfPlan.cores)
+			pyrV0.push_back(Engine_WavefrontPlan::SubstepBox(core, numLines, K, 0, false));
+		const uint64_t nyz = (uint64_t)numLines[1]*numLines[2];
+		for (uint64_t n : roNodes)
+		{
+			const unsigned int x = (unsigned int)(n/nyz);
+			const unsigned int y = (unsigned int)((n/numLines[2])%numLines[1]);
+			const unsigned int z = (unsigned int)(n%numLines[2]);
+			const Engine_Box b = {{x, y, z}, {x+1, y+1, z+1}};
+			bool covered = false;
+			for (const Engine_Box& pv : pyrV0)
+				if (BoxInside(b, pv)) { covered = true; break; }
+			if (!covered)
+				extraVolt0.push_back(b);
+		}
+	}
+	m_WavefrontPlanCandidate = wfPlan;
+	m_WavefrontExtraVolt0Candidate = std::move(extraVolt0);
+	m_WavefrontReadOnlyExtsCandidate = std::move(roExts);
+	return true;
+}
+
+bool Engine_GPU::ActivateWavefront()
+{
+	if (m_WavefrontPlanCandidate.k<1)
+		return false;
+	GPU_WavefrontPlan plan;
+	plan.k = m_WavefrontPlanCandidate.k;
+	plan.pyramids = m_WavefrontPlanCandidate.cores;
+	plan.extraVolt0 = m_WavefrontExtraVolt0Candidate;
+	const bool ok = m_Backend->PrepareWavefront(plan);
+	if (m_SharedMemory)
+	{
+		// PrepareWavefront() calls ReleaseWavefront(), which may free swapped buffers
+		m_SharedViewDirty = true;
+		RefreshSharedView();
+	}
+	if (!ok)
+		return false;
+	m_WavefrontPrepared = true;
+	m_WavefrontPyramids = m_WavefrontPlanCandidate.cores;
+	m_WavefrontReadOnlyExts = m_WavefrontReadOnlyExtsCandidate;
+	if (g_settings.GetVerboseLevel()>0)
+		cout << "Engine_GPU: wavefront K=" << plan.k << ", " << m_WavefrontPyramids.size() << " disjoint pyramid(s) ("
+		     << 100.0*m_WavefrontPlanCandidate.baseFraction << " % base)" << endl;
+	return true;
+}
+
+void Engine_GPU::WavefrontStep(unsigned int steps)
+{
+	const unsigned int K = m_WavefrontPlanCandidate.k;
+	const unsigned int t0 = K - steps;   // 0 for steps==K, K-1 for steps==1 (r = 0)
+	const bool hasRO = !m_WavefrontReadOnlyExts.empty();
+	m_Backend->WavefrontStep(steps);
+	if (!m_WavefrontPyramids.empty())
+	{
+		for (unsigned int s=0; s<steps; ++s)
+		{
+			const unsigned int substep = t0 + s;
+			const bool isLast = (s + 1 == steps);
+			// Substep 0's batched pyr_v[0] already includes any extraVolt0 read-only probe cells
+			DeviceHalfStep(false, Domain(), numTS + s, [&]() {m_Backend->WavefrontPyramidUpdate(false, substep);}, isLast && hasRO);
+			DeviceHalfStep(true,  Domain(), numTS + s, [&]() {m_Backend->WavefrontPyramidUpdate(true,  substep);});
+		}
+		m_Backend->CopyWavefrontPyramids();
+	}
+	else if ((steps>1) && hasRO)
+	{
+		// Single batched launch updates all read-only probe cells at substep 0
+		m_Backend->WavefrontPyramidUpdate(false, 0);
+		const Engine_Box dom = Domain();
+		for (GPU_Extension* ext : m_WavefrontReadOnlyExts)
+			ext->Hook(false, GPU_APPLY, dom, numTS);
+	}
+	m_Backend->SwapWavefrontBuffers();
+	if (hasRO)
+	{
+		const Engine_Box dom = Domain();
+		for (GPU_Extension* ext : m_WavefrontReadOnlyExts)
+			ext->Hook(false, GPU_APPLY, dom, numTS + steps - 1);
+	}
+	if (m_SharedMemory)
+		m_SharedViewDirty = true;
+	for (unsigned int s=0; s<steps; ++s)
+		NextTimestep();
+}
+
 template <typename Update>
-void Engine_GPU::DeviceHalfStep(bool currents, const Engine_Box& box, unsigned int ts, Update update)
+void Engine_GPU::DeviceHalfStep(bool currents, const Engine_Box& box, unsigned int ts, Update update, bool skipReadOnly)
 {
 	// the extensions see the last line of an axis too, which has no current update (as Engine_ThreadPool::BlockedStep())
 	Engine_Box hook = box;
@@ -355,13 +737,20 @@ void Engine_GPU::DeviceHalfStep(bool currents, const Engine_Box& box, unsigned i
 		for (int a=0; a<3; ++a)
 			if (hook.stop[a]+1==numLines[a])
 				hook.stop[a] = numLines[a];
+	auto skip = [&](const GPU_Extension* ext) {
+		return skipReadOnly && !currents &&
+		       (std::find(m_WavefrontReadOnlyExts.begin(), m_WavefrontReadOnlyExts.end(), ext) != m_WavefrontReadOnlyExts.end());
+	};
 	for (size_t n=m_GPU_exts.size(); n-->0; )
-		m_GPU_exts[n]->Hook(currents, GPU_PRE, hook, ts);
+		if (!skip(m_GPU_exts[n]))
+			m_GPU_exts[n]->Hook(currents, GPU_PRE, hook, ts);
 	update();
 	for (GPU_Extension* ext : m_GPU_exts)
-		ext->Hook(currents, GPU_POST, hook, ts);
+		if (!skip(ext))
+			ext->Hook(currents, GPU_POST, hook, ts);
 	for (GPU_Extension* ext : m_GPU_exts)
-		ext->Hook(currents, GPU_APPLY, hook, ts);
+		if (!skip(ext))
+			ext->Hook(currents, GPU_APPLY, hook, ts);
 }
 
 void Engine_GPU::FusedStep()
@@ -447,47 +836,128 @@ void Engine_GPU::TrialProgress(unsigned int steps)
 		return;
 	TrialClock(false);
 	m_TrialSpeed[m_Trial] = m_TrialSteps/std::max(m_TrialTime, 1e-9);
+	// If K=2 did not clear the 1.5x bandwidth ceiling of a 1-step fused pass, release K=2 buffers
+	// and let cm_fused (HIP) or exact K=1 wavefront (Metal/Reference) compete without doubling VRAM
+	if ((m_TrialList[m_Trial].kind==TRIAL_WAVEFRONT2) && m_SkipFused.empty())
+	{
+		double twoUpd = 0;
+		for (size_t c=0; c<(size_t)m_Trial; ++c)
+			if (m_TrialList[c].kind==TRIAL_TWO_UPD)
+				twoUpd = m_TrialSpeed[c];
+		if ((twoUpd>0) && (m_TrialSpeed[m_Trial] < 1.55*twoUpd))
+		{
+			if (m_Backend->HasFused() && !m_Fused && !m_FusedTried)
+			{
+				if (m_WavefrontPrepared)
+				{
+					m_Backend->ReleaseWavefront();
+					m_WavefrontPrepared = false;
+					if (m_SharedMemory) { m_SharedViewDirty = true; RefreshSharedView(); }
+				}
+				m_TrialList.push_back({TRIAL_FUSED, -1});
+				m_TrialSpeed.push_back(0);
+			}
+			else if (!m_Backend->HasFused() && CheckWavefrontCandidate(1, false))
+			{
+				if (m_WavefrontPrepared)
+				{
+					m_Backend->ReleaseWavefront();
+					m_WavefrontPrepared = false;
+					if (m_SharedMemory) { m_SharedViewDirty = true; RefreshSharedView(); }
+				}
+				m_TrialList.push_back({TRIAL_WAVEFRONT1, -1});
+				m_TrialSpeed.push_back(0);
+			}
+		}
+	}
 	++m_Trial;
 	m_TrialTime = 0;
 	m_TrialWarm = true;
-	// the candidates: the tiles, the flat sweep (the fused step, if prepared), the two updates (m_FlatTrial)
-	const int tiles = m_BlockCandidates.size();
-	if (m_Trial<(int)m_TrialSpeed.size())
+	if (ActivateTrialCandidate())
 	{
 		TrialClock(true);
-		m_Block = (m_Trial<tiles) ? m_Trial : -1;
-		m_FlatSplit = (m_Trial==tiles+1);
 		return;
 	}
-	// all tried: the fastest
+	FinishTrials();
+}
+
+void Engine_GPU::FinishTrials()
+{
 	int best = 0;
 	for (size_t c=1; c<m_TrialSpeed.size(); ++c)
 		if (m_TrialSpeed[c]>m_TrialSpeed[best])
-			best = c;
-	m_Block = (best<tiles) ? best : -1;
+			best = (int)c;
+	TrialCandidate win = m_TrialList[best];
+	m_Block = (win.kind==TRIAL_L2_TILE) ? win.tileIndex : -1;
+	m_FlatSplit = (win.kind==TRIAL_TWO_UPD);
+	m_WavefrontK = (win.kind==TRIAL_WAVEFRONT2) ? 2u : ((win.kind==TRIAL_WAVEFRONT1) ? 1u : 0u);
 	m_Trial = -1;
-	m_FlatSplit = false;
 	MarkTrialsEnd();
-	if (m_Fused && ((m_Block>=0) || (best==tiles+1)))
+	if (m_Fused && (win.kind!=TRIAL_FUSED))
 	{
 		// the memory of the fused step back (the flat steps of the blocked runs are rare)
 		m_Backend->ReleaseFused();
 		m_Fused = false;
 	}
+	if ((win.kind==TRIAL_WAVEFRONT2) && (!m_WavefrontPrepared || (m_WavefrontPlanCandidate.k!=2)))
+	{
+		// K=2 was released to let cm_fused or K=1 trial without doubling VRAM, and K=2 won: re-activate K=2
+		if (m_WavefrontPrepared)
+		{
+			m_Backend->ReleaseWavefront();
+			m_WavefrontPrepared = false;
+			if (m_SharedMemory) { m_SharedViewDirty = true; RefreshSharedView(); }
+		}
+		if (!CheckWavefrontCandidate(2, false) || !ActivateWavefront())
+		{
+			// Re-activation failed (e.g. transient OOM): fall back to fastest non-wavefront/non-fused candidate
+			int fb = -1;
+			for (size_t c=0; c<m_TrialSpeed.size(); ++c)
+				if ((m_TrialList[c].kind==TRIAL_L2_TILE || m_TrialList[c].kind==TRIAL_TWO_UPD)
+				    && (m_TrialSpeed[c]>0) && ((fb<0) || (m_TrialSpeed[c]>m_TrialSpeed[fb])))
+					fb = (int)c;
+			win = (fb>=0) ? m_TrialList[fb] : TrialCandidate{TRIAL_TWO_UPD, -1};
+			m_Block = (win.kind==TRIAL_L2_TILE) ? win.tileIndex : -1;
+			m_FlatSplit = (win.kind==TRIAL_TWO_UPD);
+			m_WavefrontK = 0;
+		}
+	}
+	if (m_WavefrontPrepared && (m_WavefrontK==0))
+	{
+		m_Backend->ReleaseWavefront();
+		m_WavefrontPrepared = false;
+		m_WavefrontPyramids.clear();
+		m_WavefrontReadOnlyExts.clear();
+		if (m_SharedMemory)
+		{
+			m_SharedViewDirty = true;
+			RefreshSharedView();
+		}
+	}
 	if (g_settings.GetVerboseLevel()>0)
 	{
 		const double cells = (double)numLines[0]*numLines[1]*numLines[2]/1e6;
-		auto name = [&](int c) {
-			if (c<tiles)
-				return "tile " + std::to_string(c+1);
-			if (!m_FlatTrial)
-				return std::string("the flat sweep");
-			return std::string((c==tiles) ? "the fused step" : "the two updates");
+		auto name = [&](const TrialCandidate& tc) {
+			if (tc.kind==TRIAL_L2_TILE)
+				return "tile " + std::to_string(tc.tileIndex + 1);
+			if (tc.kind==TRIAL_FUSED)
+				return std::string(m_FlatTrial ? "the fused step" : "the flat sweep");
+			if (tc.kind==TRIAL_WAVEFRONT1)
+				return std::string("wavefront K=1");
+			if (tc.kind==TRIAL_WAVEFRONT2)
+				return std::string("wavefront K=2");
+			return std::string(m_FlatTrial ? "the two updates" : "the flat sweep");
 		};
 		cout << "Engine_GPU: tried";
+		bool first = true;
 		for (size_t c=0; c<m_TrialSpeed.size(); ++c)
-			cout << (c ? ", " : " ") << name(c) << " " << (int)(m_TrialSpeed[c]*cells) << " MC/s";
-		cout << "; running " << name(best) << endl;
+		{
+			if (m_TrialSpeed[c]<=0)
+				continue;
+			cout << (first ? " " : ", ") << name(m_TrialList[c]) << " " << (int)(m_TrialSpeed[c]*cells) << " MC/s";
+			first = false;
+		}
+		cout << "; running " << name(win) << endl;
 	}
 }
 
@@ -509,10 +979,22 @@ void Engine_GPU::Reset()
 	Engine::Reset();
 }
 
+void Engine_GPU::RefreshSharedView()
+{
+	if (!m_SharedMemory || !m_SharedViewDirty)
+		return;
+	volt_ptr->InitView("volt", {numLines[0], numLines[1], numLines[2]}, m_Backend->GetShared(false));
+	curr_ptr->InitView("curr", {numLines[0], numLines[1], numLines[2]}, m_Backend->GetShared(true));
+	m_SharedViewDirty = false;
+}
+
 void Engine_GPU::VoltagesToHost()
 {
 	if (m_SharedMemory)
+	{
 		m_Backend->Synchronize();
+		RefreshSharedView();
+	}
 	else
 		m_Backend->Download(false, *volt_ptr);
 	m_StaleVolt.stale = false;
@@ -522,7 +1004,10 @@ void Engine_GPU::VoltagesToHost()
 void Engine_GPU::CurrentsToHost()
 {
 	if (m_SharedMemory)
+	{
 		m_Backend->Synchronize();
+		RefreshSharedView();
+	}
 	else
 		m_Backend->Download(true, *curr_ptr);
 	m_StaleCurr.stale = false;
@@ -652,6 +1137,15 @@ int Engine_GPU::AddFieldDFT(bool h_field, const Engine_GatherRegion& region, uns
 
 void Engine_GPU::UpdateHostMirror()
 {
+	if (m_SharedMemory)
+	{
+		if (m_SharedViewDirty)
+		{
+			m_Backend->Synchronize();
+			RefreshSharedView();
+		}
+		return;
+	}
 	if (m_StaleVolt.stale)
 		VoltagesToHost();
 	if (m_StaleCurr.stale)
@@ -670,16 +1164,26 @@ bool Engine_GPU::IterateTS(unsigned int iterTS)
 	unsigned int done = 0;
 	while (done<iterTS)
 	{
-		// a block of k timesteps (temporal blocking), or one flat timestep
+		// a block of k timesteps (wavefront or temporal blocking), or one flat timestep
 		unsigned int k = 0;
-		if (m_Block>=0)
+		bool stepped = false;
+		if (m_WavefrontK>=1)
+		{
+			k = BlockLength(iterTS-done, m_WavefrontK);
+			if (k>=1)
+			{
+				WavefrontStep(k);
+				stepped = true;
+			}
+		}
+		else if (m_Block>=0)
 		{
 			const std::vector<Engine_BlockedPlan>& plans = m_BlockCandidates[m_Block];
 			k = BlockLength(iterTS-done, plans.front().k);
 			if (k>=2)
 				RunBlock(plans[plans.front().k - k]);
 		}
-		if (k<2)
+		if (!stepped && (k<2))
 		{
 			k = 1;
 			// an extension that needs the whole domain between the main updates (the steady-state

@@ -65,6 +65,82 @@ void AddNodes(std::vector<uint64_t>& nodes, const std::vector<uint64_t>& flat, c
 		nodes.push_back(f%N);
 }
 
+//! Collapse a set of node indices into axis-aligned 3D boxes (z-runs -> y-rectangles -> x-boxes)
+void AddNodeBoxes(std::vector<Engine_Box>& boxes, std::vector<uint64_t> nodes, const unsigned int numLines[3])
+{
+	if (nodes.empty())
+		return;
+	std::sort(nodes.begin(), nodes.end());
+	nodes.erase(std::unique(nodes.begin(), nodes.end()), nodes.end());
+	const uint64_t nyz = (uint64_t)numLines[1]*numLines[2];
+	std::vector<Engine_Box> runs;
+	size_t i = 0;
+	while (i<nodes.size())
+	{
+		const uint64_t n0 = nodes[i];
+		const unsigned int x = (unsigned int)(n0/nyz);
+		const unsigned int y = (unsigned int)((n0/numLines[2])%numLines[1]);
+		const unsigned int z0 = (unsigned int)(n0%numLines[2]);
+		unsigned int z1 = z0 + 1;
+		++i;
+		while ((i<nodes.size()) && (nodes[i]==n0 + (z1 - z0)) && (z1<numLines[2]))
+		{
+			++z1;
+			++i;
+		}
+		runs.push_back(Engine_Box{{x, y, z0}, {x+1, y+1, z1}});
+	}
+	// Sort by (x0, z0, z1, y0) so multi-z-run cross-sections (e.g. hollow/coaxial ports) coalesce along y
+	std::sort(runs.begin(), runs.end(), [](const Engine_Box& a, const Engine_Box& b) {
+		if (a.start[0]!=b.start[0]) return a.start[0]<b.start[0];
+		if (a.start[2]!=b.start[2]) return a.start[2]<b.start[2];
+		if (a.stop[2] !=b.stop[2])  return a.stop[2] <b.stop[2];
+		return a.start[1]<b.start[1];
+	});
+	// Merge contiguous y-runs sharing (x, z0, z1) into 2D (y, z) rectangles
+	std::vector<Engine_Box> rects;
+	rects.reserve(runs.size());
+	for (const Engine_Box& r : runs)
+	{
+		if (!rects.empty())
+		{
+			Engine_Box& prev = rects.back();
+			if ((prev.start[0]==r.start[0]) && (prev.stop[0]==r.stop[0]) &&
+			    (prev.start[2]==r.start[2]) && (prev.stop[2]==r.stop[2]) &&
+			    (prev.stop[1]==r.start[1]))
+			{
+				prev.stop[1] = r.stop[1];
+				continue;
+			}
+		}
+		rects.push_back(r);
+	}
+	// Sort by (y0, y1, z0, z1, x0) and merge contiguous x-slices into 3D boxes
+	std::sort(rects.begin(), rects.end(), [](const Engine_Box& a, const Engine_Box& b) {
+		if (a.start[1]!=b.start[1]) return a.start[1]<b.start[1];
+		if (a.stop[1] !=b.stop[1])  return a.stop[1] <b.stop[1];
+		if (a.start[2]!=b.start[2]) return a.start[2]<b.start[2];
+		if (a.stop[2] !=b.stop[2])  return a.stop[2] <b.stop[2];
+		return a.start[0]<b.start[0];
+	});
+	size_t out_start = boxes.size();
+	for (const Engine_Box& r : rects)
+	{
+		if (boxes.size()>out_start)
+		{
+			Engine_Box& prev = boxes.back();
+			if ((prev.start[1]==r.start[1]) && (prev.stop[1]==r.stop[1]) &&
+			    (prev.start[2]==r.start[2]) && (prev.stop[2]==r.stop[2]) &&
+			    (prev.stop[0]==r.start[0]))
+			{
+				prev.stop[0] = r.stop[0];
+				continue;
+			}
+		}
+		boxes.push_back(r);
+	}
+}
+
 template <typename T>
 T* Upload(GPU_Backend* b, const std::vector<T>& v)
 {
@@ -126,6 +202,14 @@ public:
 
 	virtual void Hook(bool currents, GPU_Hook h, const Engine_Box& box, unsigned int ts) {if (h==GPU_APPLY) Apply(currents, box, ts);}
 	virtual bool MidStepNodes(std::vector<uint64_t>& volt, std::vector<uint64_t>&) const {AddNodes(volt, m_Src[0].flat, numLines); return true;}
+	virtual bool ActiveBoxes(std::vector<Engine_Box>& boxes) const
+	{
+		std::vector<uint64_t> nodes;
+		AddNodes(nodes, m_Src[0].flat, numLines);
+		AddNodes(nodes, m_Src[1].flat, numLines);
+		AddNodeBoxes(boxes, std::move(nodes), numLines);
+		return true;
+	}
 
 protected:
 	struct Sources
@@ -185,6 +269,7 @@ public:
 		bool active = false;
 		bool superAbsorption = false;   //!< the apply hook of the currents of Engine_Ext_Absorbing_BC
 		unsigned int line, shift;       //!< along ny
+		Engine_Box box;                 //!< bounding box covering both line and shift
 		std::vector<uint64_t> nodes;    //!< the nodes on the sheet and next to it
 		GPU_PointList list;
 		Op_Sheet op;
@@ -207,6 +292,12 @@ public:
 		S.line = line;
 		S.shift = shift;
 		const int nyP = (m_ny+1)%3, nyPP = (m_ny+2)%3;
+		S.box.start[m_ny] = std::min(line, shift);
+		S.box.stop[m_ny]  = std::min(numLines[m_ny], std::max(line, shift) + 1);
+		S.box.start[nyP]  = p0P;
+		S.box.stop[nyP]   = std::min(numLines[nyP], p0P + ni);
+		S.box.start[nyPP] = p0PP;
+		S.box.stop[nyPP]  = std::min(numLines[nyPP], p0PP + nj);
 		const uint64_t nodes = (uint64_t)numLines[0]*numLines[1]*numLines[2];
 		std::vector<uint64_t> il, is;
 		std::vector<float> k1[2], k2[2];
@@ -249,6 +340,13 @@ public:
 			volt.insert(volt.end(), m_Sheet[0].nodes.begin(), m_Sheet[0].nodes.begin() + m_Sheet[0].nodes.size()/2);
 		if (m_Sheet[1].active)
 			curr.insert(curr.end(), m_Sheet[1].nodes.begin(), m_Sheet[1].nodes.end());
+		return true;
+	}
+	virtual bool ActiveBoxes(std::vector<Engine_Box>& boxes) const
+	{
+		for (int f=0; f<2; ++f)
+			if (m_Sheet[f].active && !m_Sheet[f].box.Empty())
+				boxes.push_back(m_Sheet[f].box);
 		return true;
 	}
 
@@ -315,6 +413,8 @@ class GPU_Ext_LumpedRLC : public GPU_Extension
 public:
 	GPU_Ext_LumpedRLC(Operator_Ext_LumpedRLC* op, GPU_Backend* b, const unsigned int numLines[3]) : m_B(b)
 	{
+		for (int a=0; a<3; ++a)
+			m_NumLines[a] = numLines[a];
 		const size_t count = op->RLC_count;
 		std::vector<uint64_t> flat(count);
 		std::set<uint64_t> edges;
@@ -354,6 +454,7 @@ public:
 			Run(box, ts, h==GPU_PRE);
 	}
 	virtual bool MidStepNodes(std::vector<uint64_t>& volt, std::vector<uint64_t>&) const {volt.insert(volt.end(), m_Nodes.begin(), m_Nodes.end()); return true;}
+	virtual bool ActiveBoxes(std::vector<Engine_Box>& boxes) const {AddNodeBoxes(boxes, m_Nodes, m_NumLines); return true;}
 
 protected:
 	// the rings hold timesteps ts, ts-1, ts-2 at [ts%3], [(ts+2)%3], [(ts+1)%3], see Engine_Ext_LumpedRLC
@@ -381,6 +482,7 @@ protected:
 	}
 
 	GPU_Backend* m_B;
+	unsigned int m_NumLines[3];
 	GPU_PointList m_List;
 	std::vector<uint64_t> m_Nodes;
 	bool m_Serial = false;
@@ -431,6 +533,27 @@ public:
 			}
 			if (volt)
 				AddNodes(m_VoltNodes, flat, numLines);
+			for (int n=0; n<3; ++n)
+			{
+				const int nP = (n+1)%3, nPP = (n+2)%3;
+				for (int side=0; side<2; ++side)
+				{
+					if (!op->m_ActiveDir[n][side])
+						continue;
+					const unsigned int p = (side==1) ? op->m_Stop[n] : (volt ? op->m_Start[n] : op->m_Start[n]-1);
+					if (p>=numLines[n])
+						continue;
+					Engine_Box b;
+					b.start[n] = p;
+					b.stop[n]  = p + 1;
+					b.start[nP]  = std::min(op->m_Start[nP], numLines[nP]);
+					b.stop[nP]   = std::min(op->m_Start[nP] + op->m_numLines[nP], numLines[nP]);
+					b.start[nPP] = std::min(op->m_Start[nPP], numLines[nPP]);
+					b.stop[nPP]  = std::min(op->m_Start[nPP] + op->m_numLines[nPP], numLines[nPP]);
+					if (!b.Empty())
+						m_ActiveBoxes.push_back(b);
+				}
+			}
 			// pass k: the k-th addition to a field value
 			std::map<uint64_t, unsigned int> seen;
 			std::vector<unsigned int> pass(flat.size());
@@ -466,6 +589,7 @@ public:
 
 	virtual void Hook(bool currents, GPU_Hook h, const Engine_Box& box, unsigned int ts) {if (h==GPU_POST) Run(currents, box, ts);}
 	virtual bool MidStepNodes(std::vector<uint64_t>& volt, std::vector<uint64_t>&) const {volt.insert(volt.end(), m_VoltNodes.begin(), m_VoltNodes.end()); return true;}
+	virtual bool ActiveBoxes(std::vector<Engine_Box>& boxes) const {boxes.insert(boxes.end(), m_ActiveBoxes.begin(), m_ActiveBoxes.end()); return true;}
 
 protected:
 	struct Pass
@@ -488,6 +612,7 @@ protected:
 	GPU_Backend* m_B;
 	std::vector<Pass> m_Pass[2];
 	std::vector<uint64_t> m_VoltNodes;
+	std::vector<Engine_Box> m_ActiveBoxes;
 };
 
 /***************************************************************************************************/
@@ -506,6 +631,9 @@ public:
 			flat[n] = FlatIndex(numLines, op->m_E_probe_dir.at(n), op->m_E_probe_pos[0].at(n), op->m_E_probe_pos[1].at(n), op->m_E_probe_pos[2].at(n));
 		}
 		m_List.Init(m_B, numLines, flat);
+		m_Flat = flat;
+		for (int a=0; a<3; ++a)
+			m_NumLines[a] = numLines[a];
 		m_Op.index = Upload(m_B, m_List.Sorted(flat));
 		m_Op.length = 2*m_Period;
 		m_Host.assign(std::max<size_t>(count, 1)*2*(size_t)m_Period, 0.0f);
@@ -532,6 +660,12 @@ public:
 	}
 	virtual bool NeedsFlatStep(unsigned int ts) const {return m_EngExt->NeedsFlatStep(ts);}
 	virtual bool MidStepNodes(std::vector<uint64_t>&, std::vector<uint64_t>&) const {return true;}   // reads voltages only
+	virtual bool ActiveBoxes(std::vector<Engine_Box>&) const {return true;}   // read-only: handled via ReadOnlyVoltNodes()
+	virtual bool ReadOnlyVoltNodes(std::vector<uint64_t>& nodes) const
+	{
+		AddNodes(nodes, m_Flat, m_NumLines);
+		return true;
+	}
 
 protected:
 	void Record(const Engine_Box& box, unsigned int ts)
@@ -544,6 +678,8 @@ protected:
 	Engine_Ext_SteadyState* m_EngExt;
 	GPU_Backend* m_B;
 	unsigned int m_Period;
+	unsigned int m_NumLines[3];
+	std::vector<uint64_t> m_Flat;
 	GPU_PointList m_List;
 	Op_SteadyState m_Op;
 	std::vector<float> m_Host;
@@ -583,6 +719,7 @@ public:
 			}
 		return true;
 	}
+	virtual bool ActiveBoxes(std::vector<Engine_Box>&) const {return !m_Closed;}
 
 protected:
 	// as Engine_Ext_Cylinder::BoxImpl(): the box spans the whole alpha axis
@@ -677,6 +814,15 @@ public:
 		for (int f=0; f<2; ++f)
 			for (const Order& o : m_Orders[f])
 				(f ? curr : volt).insert((f ? curr : volt).end(), o.nodes.begin(), o.nodes.end());
+		return true;
+	}
+	virtual bool ActiveBoxes(std::vector<Engine_Box>& boxes) const
+	{
+		std::vector<uint64_t> nodes;
+		for (int f=0; f<2; ++f)
+			for (const Order& o : m_Orders[f])
+				nodes.insert(nodes.end(), o.nodes.begin(), o.nodes.end());
+		AddNodeBoxes(boxes, std::move(nodes), numLines);
 		return true;
 	}
 

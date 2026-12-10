@@ -50,6 +50,7 @@ struct GPU_CellModel
 	unsigned int numLines[3];
 	Field field[2];
 
+	GPU_CellModel() = default;
 	//! Expand \a model (built along z, split x, mid y); throws if it was built along other axes
 	explicit GPU_CellModel(const CellModel& model, const unsigned int numLines[3]);
 
