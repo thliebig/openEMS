@@ -69,7 +69,7 @@ try
     if (isempty(sar_calc_bin))
         error('openEMS:CalcSAR','sar_calc binary not found!');
     end
-    cmd = [sar_calc_bin ' -i ' sar_fn ' -o ' sar_out bin_args];
+    cmd = ['"' sar_calc_bin '" -i "' sar_fn '" -o "' sar_out '"' bin_args];
     if isunix
         % remove LD_LIBRARY_PATH set by matlab
         system(['export LD_LIBRARY_PATH=; ' cmd]);

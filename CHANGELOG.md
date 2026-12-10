@@ -146,6 +146,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   cleanup there, stop with an error that says so.
 - `openems-view --figures DIR` writes the values of each figure's curves and
   maps as JSON next to its PNG, as plotted.
+- Octave/Matlab: `CalcNF2FF` and `CalcSAR` work with paths that contain
+  spaces.
 
 ### Changed
 

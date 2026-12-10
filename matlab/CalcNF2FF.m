@@ -130,9 +130,9 @@ try
     end
     if isunix
         % remove LD_LIBRARY_PATH set by matlab
-        system(['export LD_LIBRARY_PATH=; ' nf2ff_bin ' ' filename '.xml']);
+        system(['export LD_LIBRARY_PATH=; "' nf2ff_bin '" "' filename '.xml"']);
     else
-        system([nf2ff_bin ' ' filename '.xml']);
+        system(['"' nf2ff_bin '" "' filename '.xml"']);
     end
     nf2ff.hdf5;
     cd(savePath);
