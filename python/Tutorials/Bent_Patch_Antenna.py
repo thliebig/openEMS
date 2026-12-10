@@ -14,12 +14,12 @@
 ### Import Libraries
 import os, tempfile
 import numpy as np
-import matplotlib.pyplot as plt  # pip install matplotlib
-from mpl_toolkits.mplot3d import Axes3D
 
 from CSXCAD import CSXCAD
+from CSXCAD.Viewer import Viewer, Show, HaveViewer  # early: lets the 3D view open after matplotlib figures
 
 from openEMS.openEMS import openEMS
+from openEMS.results import Results
 from openEMS.physical_constants import *
 
 
@@ -27,6 +27,14 @@ from openEMS.physical_constants import *
 Sim_Path = os.path.join(tempfile.gettempdir(), 'Bent_Patch')
 
 post_proc_only = False
+# show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
+show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
+# show field results in 3D after simulating (needs vtk); set False here, or run with SHOW_FIELDS=0
+show_fields = os.environ.get('SHOW_FIELDS', '1') == '1' and HaveViewer()
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 unit = 1e-3 # all length in mm
 
@@ -57,7 +65,9 @@ SimBox_rad    = 2*100
 SimBox_height = 1.5*200
 
 ### Setup FDTD parameter & excitation function
-FDTD = openEMS(CoordSystem=1, EndCriteria=1e-4) # init a cylindrical FDTD
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=30000, CoordSystem=1, EndCriteria=1e-4) # init a cylindrical FDTD
 f0 = 2e9 # center frequency
 fc = 1e9 # 20 dB corner frequency
 FDTD.SetGaussExcite(f0, fc)
@@ -127,90 +137,78 @@ mesh.SmoothMeshLines(2, max_res, 1.4)
 ## Add the nf2ff recording box
 nf2ff = FDTD.CreateNF2FFBox()
 
+### Show the structure (see show_structure above)
+if show_structure:
+    Show(CSX, view='iso', render_mode='solid+edges')
+
+### One window for the structure, the run and the results (see run_control above)
+# (no viewer without vtk: the figures show in matplotlib windows then)
+# from the front (+x, where the patch radiates), turned 39 degrees to the side and
+# 25 degrees from above: the patch and the pattern in front of it; no mesh grid
+viewer = Viewer(CSX, view='+x', azimuth=39, elevation=25, render_mode='solid+edges', grid=False) if HaveViewer() else None
+
 ### Run the simulation
-if 0:  # debugging only
-    CSX_file = os.path.join(Sim_Path, 'bent_patch.xml')
-    if not os.path.exists(Sim_Path):
-        os.mkdir(Sim_Path)
-    CSX.Write2XML(CSX_file)
-    from CSXCAD import AppCSXCAD_BIN
-    os.system(AppCSXCAD_BIN + ' "{}"'.format(CSX_file))
-
-
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Postprocessing & plotting
-f = np.linspace(max(1e9,f0-fc),f0+fc,401)
-port.CalcPort(Sim_Path, f)
-Zin = port.uf_tot / port.if_tot
-s11 = port.uf_ref/port.uf_inc
+res = Results(FDTD, Sim_Path, f=np.linspace(max(1e9,f0-fc),f0+fc,401))
+
+# the input matching above the input impedance, over one frequency axis
+fig = res.AddFigure('Feed point', grid=(2, 1), sharex=True, title='Input matching and impedance')
+fig.AddCurve(res.S(1, 1), axes=0, style='k-', linewidth=2, label='dB(S11)')
+fig.SetAxes(0, ylabel='S11 (dB)')
+fig.AddCurve(res.Zin(1), fmt='real', axes=1, style='k-', linewidth=2, label='$\\Re(Z_{in})$')
+fig.AddCurve(res.Zin(1), fmt='imag', axes=1, style='r--', linewidth=2, label='$\\Im(Z_{in})$')
+fig.SetAxes(1, ylabel='Impedance ($\\Omega$)')
+
+## the feed port's voltage above its current, over one time axis
+fig = res.AddFigure('Port signals', grid=(2, 1), sharex=True, title='port 1 voltage and current')
+fig.AddCurve(res.U(1, domain='t'), axes=0, style='k-', label='$U_1$')
+fig.AddCurve(res.I(1, domain='t'), axes=1, style='r-', label='$I_1$')
+
+f, s11 = res.S(1, 1).GetXY()
 s11_dB = 20.0*np.log10(np.abs(s11))
-
-fig, axis = plt.subplots(num="S11", tight_layout=True)
-axis.plot(f/1e6, s11_dB, 'k-',  linewidth=2, label='dB(S11)')
-axis.grid()
-axis.set_xmargin(0)
-axis.set_xlabel('Frequency (MHz)')
-axis.set_ylabel('S11 (dB)')
-axis.set_title("Input matching")
-axis.legend()
-
-P_in = 0.5*np.real(port.uf_tot * np.conj(port.if_tot)) # antenna feed power
-
-# plot feed point impedance
-fig, axis = plt.subplots(num="Zin", tight_layout=True)
-axis.plot(f/1e6, np.real(Zin), 'k-', linewidth=2, label='$\\Re(Z_{in})$' )
-axis.plot(f/1e6, np.imag(Zin), 'r--', linewidth=2, label='$\\Im(Z_{in})$')
-axis.grid()
-axis.set_xmargin(0)
-axis.set_xlabel('Frequency (MHz)')
-axis.set_ylabel('Impedance ($\\Omega$)')
-axis.set_title("Input Impedance")
-axis.legend()
-
-
 idx = np.where((s11_dB<-10) & (s11_dB==np.min(s11_dB)))[0]
 if not len(idx)==1:
     print('No resonance frequency found for far-field calulation')
 else:
     f_res = f[idx[0]]
     theta = np.arange(-180.0, 180.0, 2.0)
-    print("Calculate NF2FF")
-    nf2ff_res_phi0 = nf2ff.CalcNF2FF(Sim_Path, f_res, theta, 0, center=np.array([patch_radius+substrate_thickness, 0, 0])*unit, read_cached=True, outfile='nf2ff_xz.h5')
-
-    # --- First subplot (xz-plane) ---
-    fig = plt.figure(figsize=(15, 7), tight_layout=True)
-
-    ax1 = fig.add_subplot(1, 2, 1, polar=True)
-    E_norm_xz = 20.0*np.log10(nf2ff_res_phi0.E_norm/np.max(nf2ff_res_phi0.E_norm)) + 10.0*np.log10(nf2ff_res_phi0.Dmax)
-    ax1.plot(np.deg2rad(theta), 10**(np.squeeze(E_norm_xz)/20), linewidth=2, label='xz-plane')
-    ax1.grid(True)
-    ax1.set_xlabel('theta (deg)')
-    ax1.set_theta_zero_location('N')
-    ax1.set_theta_direction(-1)
-    ax1.legend(loc=3)  # lower left
-
     phi = theta
-    nf2ff_res_theta90 = nf2ff.CalcNF2FF(Sim_Path, f_res, 90, phi, center=np.array([patch_radius+substrate_thickness, 0, 0])*unit, read_cached=True, outfile='nf2ff_xy.h5')
+    center = np.array([patch_radius+substrate_thickness, 0, 0])*unit
+    # the field pattern (the square root of the directivity) in the xz-
+    # and the xy-plane
+    fig = res.AddFigure('Pattern', kind='polar', grid=(1, 2),
+                        title='Bent Patch Antenna Pattern\nFrequency: {} GHz'.format(f_res/1e9))
+    fig.AddCurve(res.FarFieldCut(nf2ff.name, f_res, phi=0, angles=theta, center=center),
+                 fmt='amplitude', linewidth=2, label='xz-plane')
+    fig.AddCurve(res.FarFieldCut(nf2ff.name, f_res, theta=90, angles=phi, center=center),
+                 fmt='amplitude', linewidth=2, label='xy-plane', axes=1)
+    fig.SetAxes(0, xlabel='theta (deg)', theta_zero='N', theta_direction=-1)
+    fig.SetAxes(1, xlabel='phi (deg)')
 
-    # --- Second subplot (xy-plane) ---
-    ax2 = fig.add_subplot(1, 2, 2, polar=True)
-    E_norm_xy = 20.0*np.log10(nf2ff_res_theta90.E_norm/np.max(nf2ff_res_theta90.E_norm)) + 10.0*np.log10(nf2ff_res_theta90.Dmax)
-    
-    ax2.plot(np.deg2rad(phi), 10**(np.squeeze(E_norm_xy)/20), linewidth=2, label='xy-plane')
-    ax2.grid(True)
-    ax2.set_xlabel('phi (deg)')
-    ax2.legend(loc=3)
+    xy = dict(theta=[90], phi=phi, center=center)
+    Dmax = res.Dmax(nf2ff.name, f_res, **xy).GetValue()
+    print( 'radiated power: Prad = {:.2e} Watt'.format(res.Prad(nf2ff.name, f_res, **xy).GetValue()))
+    print( 'directivity:    Dmax = {:.1f} ({:.1f} dBi)'.format(Dmax, 10*np.log10(Dmax)))
+    print( 'efficiency:   nu_rad = {:.1f} %'.format(100*res.Efficiency(nf2ff.name, f_res, 1, **xy).GetValue()))
 
-    # --- Figure title ---
-    fig.suptitle('Bent Patch Antenna Pattern\nFrequency: {} GHz'.format(f_res/1e9), fontsize=14)
+    ### The current on the patch and the 3D far-field pattern next to it (see show_fields above)
+    if show_fields:
+        from openEMS.Viewer import FarField, FieldSlices
+        # the current density on the bent substrate surface at the resonance (a
+        # DFT of the time-domain dump), per volt of the incident port voltage;
+        # the patch metal is hidden, it would cover it
+        u_inc = res.U(1, part='inc').At(f_res)
+        viewer.SetVisible('properties/materials/patch', False)
+        viewer.AddItem(FieldSlices(os.path.join(Sim_Path, 'Jt_patch.h5'), domain='frequency', freq=f_res,
+                                   quantity='magnitude', scale='log', dynamic_range=30, norm=u_inc, unit='A/m²/V'))
+        # a 3D pattern needs a full theta/phi grid
+        nf2ff_3D = nf2ff.CalcNF2FF(Sim_Path, f_res, np.arange(0, 181, 3), np.arange(0, 361, 5),
+                                   center=center, outfile='nf2ff_3D.h5')
+        # moved out along its main lobe until it clears the bent patch (origin='auto')
+        viewer.AddItem(FarField(nf2ff_3D, quantity='directivity', scale='log', size='80%'))
+        viewer.Fit()   # the patch and the pattern
 
-    print( 'radiated power: Prad = {:.2e} Watt'.format(nf2ff_res_theta90.Prad[0]))
-    print( 'directivity:    Dmax = {:.1f} ({:.1f} dBi)'.format(nf2ff_res_theta90.Dmax[0], 10*np.log10(nf2ff_res_theta90.Dmax[0])))
-    print( 'efficiency:   nu_rad = {:.1f} %'.format(100*nf2ff_res_theta90.Prad[0]/np.real(P_in[idx[0]])))
-
-
-    # show all plots
-    plt.show()
-
+res.Show(viewer=viewer)

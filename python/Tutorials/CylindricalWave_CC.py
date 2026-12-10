@@ -32,6 +32,11 @@ Sim_Path = os.path.join(tempfile.gettempdir(), '2D_CC_Wave')
 print(f'{Sim_Path=}')
 
 post_proc_only = False
+# show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
+show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
+# run the simulation in a window showing its progress, with Stop; 'process': in the
+# console, 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'window')
 unit = 1e-3          # drawing unit in mm
 
 mesh_res = 10        # desired mesh resolution
@@ -49,7 +54,9 @@ excite_angle  = 45
 ## CoordSystem=1 selects cylindrical coordinates; MultiGrid activates the
 ## nested sub-grid engine. A PML on the outer radial face absorbs the
 ## outgoing cylindrical wave; all other boundaries default to PEC.
-FDTD = openEMS(NrTS=100000, EndCriteria=1e-4, CoordSystem=1, MultiGrid=split)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=40000, EndCriteria=1e-4, CoordSystem=1, MultiGrid=split)
 FDTD.SetGaussExcite(f0, f0/2)
 FDTD.SetBoundaryCond([0, 3, 0, 0, 0, 0])   # pml in positive r-direction
 
@@ -104,17 +111,14 @@ Ef = CSX.AddDump('Ef_ra', dump_type=10, file_type=1, sub_sampling=[2, 2, 2])
 Ef.SetFrequency([f0])
 Ef.AddBox(start, stop)
 
-### Run the simulation
-if 0:  # debugging only
-    CSX_file = os.path.join(Sim_Path, '2D_CC_Wave.xml')
-    if not os.path.exists(Sim_Path):
-        os.mkdir(Sim_Path)
-    CSX.Write2XML(CSX_file)
-    from CSXCAD import AppCSXCAD_BIN
-    os.system(AppCSXCAD_BIN + ' "{}"'.format(CSX_file))
+### Show the structure (see show_structure above)
+if show_structure:
+    from CSXCAD.Viewer import Show
+    Show(CSX, view='+z', grid=dict(outline=True))
 
+### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control)
 
 ### Paraview Visualization
 ## The time-domain VTK dump can be opened in Paraview to animate the

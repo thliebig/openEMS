@@ -13,17 +13,27 @@
 ### Import Libraries
 import os, tempfile
 import numpy as np
-import matplotlib.pyplot as plt  # pip install matplotlib
 
 from CSXCAD import CSXCAD
+from CSXCAD.Viewer import Viewer, Show, HaveViewer  # early: lets the 3D view open after matplotlib figures
 
 from openEMS import openEMS
+from openEMS.results import Results
 from openEMS.physical_constants import *
+
+# show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
+show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
+# show field results in 3D after simulating (needs vtk); set False here, or run with SHOW_FIELDS=0
+show_fields = os.environ.get('SHOW_FIELDS', '1') == '1' and HaveViewer()
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 
 ### Setup the simulation
 Sim_Path = os.path.join(tempfile.gettempdir(), 'Helical_Ant')
-force_re_sim = False
+post_proc_only = False
 
 unit = 1e-3 # all length in mm
 
@@ -32,7 +42,7 @@ lambda0 = round(C0/f0/unit) # wavelength in mm
 fc = 0.5e9 # 20 dB corner frequency
 
 Helix_radius = 20 # --> diameter is ~ lambda/pi
-Helix_turns = 10  # --> expected gain is G ~ 4 * 10 = 40 (16dBi)
+Helix_turns = 10  # --> Kraus: G ~ 4 * 10 = 40 (16 dBi), about 2-3 dB optimistic
 Helix_pitch = 30  # --> pitch is ~ lambda/4
 Helix_mesh_res = 3
 
@@ -46,7 +56,9 @@ feed_R = 120    #feed impedance
 SimBox = np.array([1, 1, 1.5])*2.0*lambda0
 
 ### Setup FDTD parameter & excitation function
-FDTD = openEMS(EndCriteria=1e-4)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=8000, EndCriteria=1e-4)
 FDTD.SetGaussExcite( f0, fc )
 FDTD.SetBoundaryCond( ['MUR', 'MUR', 'MUR', 'MUR', 'MUR', 'PML_8'] )
 
@@ -93,7 +105,7 @@ Helix_x=np.array([])
 Helix_y=np.array([])
 Helix_z=np.array([])
 zpos = feed_heigth
-for n in range(Helix_turns-1):
+for n in range(Helix_turns):
     Helix_x = np.r_[Helix_x, coil_x]
     Helix_y = np.r_[Helix_y, coil_y]
     Helix_z = np.r_[Helix_z ,coil_z+zpos]
@@ -118,84 +130,70 @@ port = FDTD.AddLumpedPort(1 ,feed_R, start, stop, 'z', 1.0, priority=5)
 # nf2ff calc
 nf2ff = FDTD.CreateNF2FFBox(opt_resolution=[lambda0/15]*3)
 
-### Run the simulation
-if 0:  # debugging only
-    CSX_file = os.path.join(Sim_Path, 'helix.xml')
-    if not os.path.exists(Sim_Path):
-        os.mkdir(Sim_Path)
-    CSX.Write2XML(CSX_file)
-    from CSXCAD import AppCSXCAD_BIN
-    os.system(AppCSXCAD_BIN + ' "{}"'.format(CSX_file))
+### Show the structure (see show_structure above)
+if show_structure:
+    Show(CSX, view='iso')
 
-if force_re_sim or not os.path.exists(os.path.join(Sim_Path, 'et')):
-    FDTD.Run(Sim_Path, cleanup=True)
+### One window for the structure, the run and the results (see run_control above)
+# (no viewer without vtk: the figures show in matplotlib windows then)
+viewer = Viewer(CSX, view='iso') if HaveViewer() else None
+
+### Run the simulation
+if not post_proc_only or not os.path.exists(os.path.join(Sim_Path, 'et')):
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Postprocessing & plotting
-freq = np.linspace( f0-fc, f0+fc, 501 )
-port.CalcPort(Sim_Path, freq)
+res = Results(FDTD, Sim_Path, f=np.linspace(f0-fc, f0+fc, 501))
 
-Zin = port.uf_tot / port.if_tot
-s11 = port.uf_ref / port.uf_inc
+## Plot the reflection coefficient S11 above the feed point impedance
+fig = res.AddFigure('Feed point', grid=(2, 1), sharex=True,
+                    title='reflection coefficient $S_{11}$ and feed point impedance')
+fig.AddCurve(res.S(1, 1), axes=0, style='k-', linewidth=2, label='$S_{11}$')
+fig.SetAxes(0, ylabel='S11 (dB)')
+fig.AddCurve(res.Zin(1), fmt='real', axes=1, style='k-', linewidth=2, label='$\\Re(Z_{in})$')
+fig.AddCurve(res.Zin(1), fmt='imag', axes=1, style='r--', linewidth=2, label='$\\Im(Z_{in})$')
+fig.SetAxes(1, ylabel='Zin (Ohm)')
 
-## Plot the feed point impedance
-
-fig, axis = plt.subplots(num="Zin", tight_layout=True)
-axis.plot(freq/1e6, np.real(Zin), 'k-',  linewidth=2, label='$\\Re(Z_{in})$')
-axis.plot(freq/1e6, np.imag(Zin), 'r--', linewidth=2, label='$\\Im(Z_{in})$')
-axis.grid()
-axis.set_xmargin(0)
-axis.set_xlabel('frequency (MHz)')
-axis.set_ylabel('Zin (Ohm)')
-axis.set_title("feed point impedance")
-axis.legend()
-
-
-## Plot reflection coefficient S11
-fig, axis = plt.subplots(num="S11", tight_layout=True)
-axis.plot(freq/1e6, 20*np.log10(abs(s11)), 'k-',  linewidth=2)
-axis.grid()
-axis.set_xmargin(0)
-axis.set_xlabel('frequency (MHz)')
-axis.set_ylabel('S11 (dB)')
-axis.set_title('reflection coefficient $S_{11}$' )
-
+## the feed port's voltage above its current, over one time axis
+fig = res.AddFigure('Port signals', grid=(2, 1), sharex=True, title='port 1 voltage and current')
+fig.AddCurve(res.U(1, domain='t'), axes=0, style='k-', label='$U_1$')
+fig.AddCurve(res.I(1, domain='t'), axes=1, style='r-', label='$I_1$')
 
 ### Create the NFFF contour
-## * calculate the far field at phi=0 degrees and at phi=90 degrees
-theta = np.arange(0.,180.,1.)
-phi = np.arange(-180,180,2)
-print( 'calculating the 3D far field...' )
-
-nf2ff_res = nf2ff.CalcNF2FF(Sim_Path, f0, theta, phi, read_cached=True, verbose=True )
-
-Dmax_dB = 10*np.log10(nf2ff_res.Dmax[0])
-E_norm = 20.0*np.log10(nf2ff_res.E_norm[0]/np.max(nf2ff_res.E_norm[0])) + 10*np.log10(nf2ff_res.Dmax[0])
-
-theta_HPBW = theta[ np.where(np.squeeze(E_norm[:,phi==0])<Dmax_dB-3)[0][0] ]
+## * the far field at phi=0 degrees, and on a grid over phi for Dmax
+theta = np.arange(0., 180., 1.)
+phi = np.arange(-180, 180, 2)
+Dmax_dB = 10*np.log10(res.Dmax(nf2ff.name, f0, theta=theta, phi=phi).GetValue())
+cut = res.FarFieldCut(nf2ff.name, f0, phi=0, angles=theta)
+D_cut = 10*np.log10(cut.GetXY()[1])
+# the half-power beam width: twice the angle from the axis (theta=0) at which
+# the cut falls 3 dB below its peak, interpolated between the samples
+k = np.where(D_cut < D_cut.max()-3)[0][0]
+theta_HPBW = 2*np.interp(D_cut.max()-3, [D_cut[k], D_cut[k-1]], [theta[k], theta[k-1]])
 
 ## * Display power and directivity
-print('radiated power: Prad = {:.5g} W'.format(nf2ff_res.Prad[0]))
+print('radiated power: Prad = {:.5g} W'.format(res.Prad(nf2ff.name, f0, theta=theta, phi=phi).GetValue()))
 print('directivity: Dmax = {:.2f} dBi'.format(Dmax_dB))
-print('efficiency: nu_rad = {:.1f} %'.format(100*nf2ff_res.Prad[0]/np.interp(f0, freq, port.P_acc)))
-print('theta_HPBW = {:.1f} °'.format(theta_HPBW))
+print('efficiency: nu_rad = {:.1f} %'.format(100*res.Efficiency(nf2ff.name, f0, 1, theta=theta, phi=phi).GetValue()))
+print('half-power beam width: HPBW = {:.1f} °'.format(theta_HPBW))
 
-E_norm = 20.0*np.log10(nf2ff_res.E_norm[0]/np.max(nf2ff_res.E_norm[0])) + 10*np.log10(nf2ff_res.Dmax[0])
-E_CPRH = 20.0*np.log10(np.abs(nf2ff_res.E_cprh[0])/np.max(nf2ff_res.E_norm[0])) + 10*np.log10(nf2ff_res.Dmax[0])
-E_CPLH = 20.0*np.log10(np.abs(nf2ff_res.E_cplh[0])/np.max(nf2ff_res.E_norm[0])) + 10*np.log10(nf2ff_res.Dmax[0])
+## * Plot the pattern: total and circular polarisations
+fig = res.AddFigure('Pattern', title='Frequency: {:.2f} GHz'.format(f0/1e9))
+fig.AddCurve(cut, style='k-', linewidth=2, label='|E total|')
+fig.AddCurve(res.FarFieldCut(nf2ff.name, f0, phi=0, angles=theta, component='cprh'),
+             style='r--', linewidth=2, label='|E CPRH|')
+fig.AddCurve(res.FarFieldCut(nf2ff.name, f0, phi=0, angles=theta, component='cplh'),
+             style='g-.', linewidth=2, label='|E CPLH|')
 
-## * Plot the pattern
-
-fig, axis = plt.subplots(num="Pattern", tight_layout=True)
-axis.plot(theta, E_norm[:,phi==0], 'k-',  linewidth=2, label='|E total|')
-axis.plot(theta, E_CPRH[:,phi==0], 'r--',  linewidth=2, label='|E CPRH|')
-axis.plot(theta, E_CPLH[:,phi==0], 'g-.',  linewidth=2, label='|E CPLH|')
-axis.grid()
-axis.set_xmargin(0)
-axis.set_xlabel('theta (deg)')
-axis.set_ylabel('directivity (dBi)')
-axis.set_title('Frequency: {:.2f} GHz'.format(nf2ff_res.freq[0]/1e9))
-axis.legend()
-
+### The 3D far-field pattern above the helix (see show_fields above)
+if show_fields:
+    from openEMS.Viewer import FarField
+    # a 3D pattern needs a full theta/phi grid; its settings offer the right-hand
+    # circular part (quantity 'RHCP'), the polarisation of the helix
+    nf2ff_3D = nf2ff.CalcNF2FF(Sim_Path, f0, np.arange(0, 181, 3), np.arange(0, 361, 5), outfile='nf2ff_3D.h5')
+    # 20 dB down from the peak: the main lobe and the first side lobes (about -10 dB)
+    viewer.AddItem(FarField(nf2ff_3D, quantity='directivity', scale='log', dynamic_range=20))
+    viewer.Fit()   # the helix and the pattern
 
 # show all plots
-plt.show()
+res.Show(viewer=viewer)

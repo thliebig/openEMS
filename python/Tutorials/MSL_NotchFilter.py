@@ -14,16 +14,25 @@
 ### Import Libraries
 import os, tempfile
 import numpy as np
-import matplotlib.pyplot as plt  # pip install matplotlib
 
 from CSXCAD  import ContinuousStructure
+from CSXCAD.Viewer import Viewer, Show, HaveViewer  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
+from openEMS.results import Results
 from openEMS.physical_constants import *
 
 
 ### Setup the simulation
 Sim_Path = os.path.join(tempfile.gettempdir(), 'NotchFilter')
 post_proc_only = False
+# show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
+show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
+# show field results in 3D after simulating (needs vtk); set False here, or run with SHOW_FIELDS=0
+show_fields = os.environ.get('SHOW_FIELDS', '1') == '1' and HaveViewer()
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 unit = 1e-6 # specify everything in um
 MSL_length = 50000
@@ -34,7 +43,9 @@ stub_length = 12e3
 f_max = 7e9
 
 ### Setup FDTD parameters & excitation function
-FDTD = openEMS()
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=40000)
 FDTD.SetGaussExcite( f_max/2, f_max/2 )
 FDTD.SetBoundaryCond( ['PML_8', 'PML_8', 'MUR', 'MUR', 'PEC', 'MUR'] )
 
@@ -91,38 +102,40 @@ start = [-MSL_width/2,  MSL_width/2, substrate_thickness]
 stop  = [ MSL_width/2,  MSL_width/2+stub_length, substrate_thickness]
 pec.AddBox(start, stop, priority=10 )
 
+if show_fields:
+    # the E-field in time domain as HDF5 dump, in a plane inside the substrate
+    # just below the traces, for the 3D view below
+    # cell interpolation: at the top surface it gives the centre of the top
+    # substrate cell, with all field components at the same point
+    Et = CSX.AddDump('Et', file_type=1, dump_mode=2)
+    z_dump = substrate_thickness
+    Et.AddBox([mesh.GetLine('x', 0), mesh.GetLine('y', 0), z_dump], [mesh.GetLine('x', -1), mesh.GetLine('y', -1), z_dump])
+
+### Show the structure (see show_structure above)
+if show_structure:
+    Show(CSX, view='iso', render_mode='solid+edges')
+
+### One window for the structure, the run and the results (see run_control above)
+# (no viewer without vtk: the figures show in matplotlib windows then)
+# only the see-through traces (to see the field below them), no mesh grid
+viewer = Viewer(CSX, view='iso', transparency=0.5, isolate='PEC', grid=False) if HaveViewer() else None
+
 ### Run the simulation
-if 0:  # debugging only
-    CSX_file = os.path.join(Sim_Path, 'notch.xml')
-    if not os.path.exists(Sim_Path):
-        os.mkdir(Sim_Path)
-    CSX.Write2XML(CSX_file)
-    from CSXCAD import AppCSXCAD_BIN
-    os.system(AppCSXCAD_BIN + ' "{}"'.format(CSX_file))
-
-
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Post-processing and plotting
-f = np.linspace( 1e6, f_max, 1601 )
+res = Results(FDTD, Sim_Path, f=np.linspace(1e6, f_max, 1601))
 for p in port:
-    p.CalcPort( Sim_Path, f, ref_impedance = 50)
+    res.SetPort(p.number, ref_impedance=50)
 
-s11 = port[0].uf_ref / port[0].uf_inc
-s21 = port[1].uf_ref / port[0].uf_inc
+fig = res.AddFigure('S-Parameter')
+fig.AddCurve(res.S(1, 1), style='k-', linewidth=2, label='$S_{11}$')
+fig.AddCurve(res.S(2, 1), style='r--', linewidth=2, label='$S_{21}$')
 
-## Plot s-parameter
-
-fig, axis = plt.subplots(num="S11", tight_layout=True)
-axis.plot(f/1e9, 20*np.log10(abs(s11)), 'k-',  linewidth=2, label='$S_{11}$')
-axis.plot(f/1e9, 20*np.log10(abs(s21)), 'r--',  linewidth=2, label='$S_{21}$')
-axis.grid()
-axis.set_xmargin(0)
-axis.set_xlabel('Frequency (GHz)')
-axis.set_ylabel('S-Parameter (dB)')
-axis.legend()
-
-# show all plots
-plt.show()
-
+### Show the results, with the field in 3D next to the structure (see show_fields above)
+## The pulse travels along the line and into the stub: press play.
+if show_fields:
+    from openEMS.Viewer import FieldSlices
+    viewer.AddItem(FieldSlices(os.path.join(Sim_Path, 'Et.h5'), quantity='E_z', warp=True))
+res.Show(viewer=viewer)

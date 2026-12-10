@@ -14,12 +14,20 @@
 ### Import Libraries
 import os, tempfile
 import numpy as np
-import matplotlib.pyplot as plt  # pip install matplotlib
 
 from CSXCAD  import ContinuousStructure
+from CSXCAD.Viewer import Viewer, Show, HaveViewer  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
+from openEMS.results import Results
 from openEMS.physical_constants import *
 from openEMS.automesh import mesh_hint_from_box
+
+# show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
+show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 ### Class to represent single CRLH unit cells
 class CRLH_Cells:
@@ -102,7 +110,9 @@ if __name__ == '__main__':
 
     ### Setup FDTD parameters & excitation function
     CSX  = ContinuousStructure()
-    FDTD = openEMS(EndCriteria=1e-5)
+    # max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+    # it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+    FDTD = openEMS(NrTS=30000, EndCriteria=1e-5)
     FDTD.SetCSX(CSX)
     mesh = CSX.GetGrid()
     mesh.SetDeltaUnit(unit)
@@ -160,46 +170,38 @@ if __name__ == '__main__':
     portstop  = [ +CRLH.LL/2 ,  CRLH.LW/2, 0]
     port[1] = FDTD.AddMSLPort( 2,  pec, portstart, portstop, 'x', 'z', MeasPlaneShift=feed_length/2, priority=10)
 
-    ### Run the simulation
-    if 1:  # debugging only
-        CSX_file = os.path.join(Sim_Path, 'CRLH_Extraction.xml')
-        if not os.path.exists(Sim_Path):
-            os.mkdir(Sim_Path)
-        CSX.Write2XML(CSX_file)
-        from CSXCAD import AppCSXCAD_BIN
-        os.system(AppCSXCAD_BIN + ' "{}"'.format(CSX_file))
+    ### Show the structure (see show_structure above)
+    if show_structure:
+        Show(CSX, view='iso', render_mode='solid+edges')
 
+    ### One window for the structure, the run and the results (see run_control above)
+    # (no viewer without vtk: the figures show in matplotlib windows then)
+    viewer = Viewer(CSX, view='iso', render_mode='solid+edges') if HaveViewer() else None
+
+    ### Run the simulation
     if not post_proc_only:
-        FDTD.Run(Sim_Path, cleanup=True)
+        FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
     ### Post-Processing
-    f = np.linspace( f_start, f_stop, 1601 )
+    res = Results(FDTD, Sim_Path, f=np.linspace(f_start, f_stop, 1601))
     for p in port:
-        p.CalcPort( Sim_Path, f, ref_impedance = 50, ref_plane_shift = feed_length)
+        res.SetPort(p.number, ref_impedance=50, ref_plane_shift=feed_length)
 
-    # calculate and plot scattering parameter
-    s11 = port[0].uf_ref / port[0].uf_inc
-    s21 = port[1].uf_ref / port[0].uf_inc
-
-    fig, axis = plt.subplots(num="S11", tight_layout=True)
-    axis.plot(f/1e9, 20*np.log10(abs(s11)), 'k-',  linewidth=2, label='S11')
-    axis.plot(f/1e9, 20*np.log10(abs(s21)), 'r--',  linewidth=2, label='S21')
-    axis.grid()
-    axis.set_xmargin(0)
-    axis.set_xlabel('Frequency (GHz)')
-    axis.set_ylabel('S-Parameter (dB)')
-    axis.legend()
+    # scattering parameter
+    fig = res.AddFigure('S-Parameter')
+    fig.AddCurve(res.S(1, 1), style='k-', linewidth=2, label='S11')
+    fig.AddCurve(res.S(2, 1), style='r--', linewidth=2, label='S21')
 
     ### Extract CRLH parameter form ABCD matrix
+    f, s11 = res.S(1, 1).GetXY()
+    s21 = res.S(2, 1).GetXY()[1]
     A = ((1+s11)*(1-s11) + s21*s21)/(2*s21)
     C = ((1-s11)*(1-s11) - s21*s21)/(2*s21) / port[1].Z_ref
-
     Y = C
     Z = 2*(A-1)/C
 
     iZ = np.imag(Z)
     iY = np.imag(Y)
-
     fse = np.interp(0, iZ, f)
     fsh = np.interp(0, iY, f)
 
@@ -222,19 +224,16 @@ if __name__ == '__main__':
     wsh = 2*np.pi*fsh
     beta_calc = np.real(np.arccos(1-(w**2-wse**2)*(w**2-wsh**2)/(2*w**2/CR/LR)))
 
-    # plot
+    # dispersion diagram: frequency over the phase per cell
     beta = -np.angle(s21)/CRLH.LL/unit
-    fig, axis = plt.subplots(num="beta", tight_layout=True)
-    axis.plot(np.abs(beta)*CRLH.LL*unit/np.pi,f*1e-9, 'k-',  linewidth=2, label=r'$\beta_{CRLH,\ 1\ cell}$')
-    axis.plot(beta_calc/np.pi,f*1e-9,'c--',  linewidth=2, label=r'$\beta_{CRLH,\ \infty\ cells}$')
-    axis.plot(np.real(port[1].beta)*CRLH.LL*unit/np.pi,f*1e-9,'g-',  linewidth=2, label=r'$\beta_{MSL}$')
-    axis.grid()
-    # axis.set_xmargin(0)
-    axis.set_ylim([1, 6])
-    axis.set_xlabel(r'$|\beta| p / \pi$')
-    axis.set_ylabel('S-Parameter (dB)')
-    axis.legend(loc='upper left')
-
+    beta_msl = res.Beta(2).GetXY()[1]
+    fig = res.AddFigure('beta', xlabel=r'$|\beta| p / \pi$', ylabel='frequency (GHz)', ylim=(1, 6))
+    fig.AddCurve(res.Array(np.abs(beta)*CRLH.LL*unit/np.pi, f*1e-9, domain=None),
+                 style='k-', linewidth=2, label=r'$\beta_{CRLH,\ 1\ cell}$')
+    fig.AddCurve(res.Array(beta_calc/np.pi, f*1e-9, domain=None),
+                 style='c--', linewidth=2, label=r'$\beta_{CRLH,\ \infty\ cells}$')
+    fig.AddCurve(res.Array(np.real(beta_msl)*CRLH.LL*unit/np.pi, f*1e-9, domain=None),
+                 style='g-', linewidth=2, label=r'$\beta_{MSL}$')
 
     # show all plots
-    plt.show()
+    res.Show(viewer=viewer)

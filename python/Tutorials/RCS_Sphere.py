@@ -14,13 +14,22 @@ import os, tempfile
 from pylab import *
 
 from CSXCAD  import ContinuousStructure
+from CSXCAD.Viewer import Viewer, Show, HaveViewer  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
 from openEMS.physical_constants import *
-from openEMS.ports  import UI_data
+from openEMS.results import Results
 
 ### Setup the simulation
 Sim_Path = os.path.join(tempfile.gettempdir(), 'RCS_Sphere')
 post_proc_only = False
+# show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
+show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
+# show field results in 3D after simulating (needs vtk); set False here, or run with SHOW_FIELDS=0
+show_fields = os.environ.get('SHOW_FIELDS', '1') == '1' and HaveViewer()
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 unit = 1e-3 # all length in mm
 
@@ -33,7 +42,9 @@ SimBox = 1200
 PW_Box = 750
 
 ### Setup FDTD parameters & excitation function
-FDTD = openEMS(EndCriteria=1e-5)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=2500, EndCriteria=1e-5)
 
 f_start =  50e6 # start frequency
 f_stop  = 1000e6 # stop  frequency
@@ -73,55 +84,50 @@ pw_exc.AddBox(start, stop)
 # nf2ff calc
 nf2ff = FDTD.CreateNF2FFBox()
 
+pw_exc.SetRenderMode('edges')  # see the sphere inside the excitation box
+
+### Show the structure (see show_structure above)
+if show_structure:
+    Show(CSX, view='iso')
+
+### One window for the structure, the run and the results (see run_control above)
+# (no viewer without vtk: the figures show in matplotlib windows then)
+viewer = Viewer(CSX, view='iso') if HaveViewer() else None
+
 ### Run the simulation
-if 0:  # debugging only
-    CSX_file = os.path.join(Sim_Path, 'RCS_Sphere.xml')
-    if not os.path.exists(Sim_Path):
-        os.mkdir(Sim_Path)
-    CSX.Write2XML(CSX_file)
-    from CSXCAD import AppCSXCAD_BIN
-    os.system(AppCSXCAD_BIN + ' "{}"'.format(CSX_file))
-
-
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True)
+    FDTD.Run(Sim_Path, cleanup=True, control=run_control, viewer=viewer)
 
 ### Postprocessing & plotting
-# get Gaussian pulse strength at frequency f0
-ef = UI_data('et', Sim_Path, freq=f0)
+# the incident field is the excitation signal 'et' of the plane wave
+res = Results(FDTD, Sim_Path)
+E_amp = norm(E_dir)
 
-Pin = 0.5*norm(E_dir)**2/Z0 * abs(ef.ui_f_val[0])**2
-#
-nf2ff_res = nf2ff.CalcNF2FF(Sim_Path, f0, 90, arange(-180, 180.1, 2))
-RCS = 4*pi/Pin[0]*nf2ff_res.P_rad[0]
+## the bistatic RCS at f0 in the xy-plane
+fig = res.AddFigure('RCS pattern', kind='polar', title='RCS at {:g} MHz'.format(f0/1e6))
+fig.AddCurve(res.RCS(nf2ff.name, f0, 'et', theta=90, angles=arange(-180, 180.1, 2), E_amp=E_amp),
+             style='k-', linewidth=2, label='xy-plane')
 
-fig = figure()
-ax  = fig.add_subplot(111, polar=True)
-ax.plot( nf2ff_res.phi, RCS[0], 'k-', linewidth=2 )
-ax.grid(True)
+## the backscatter over frequency
+freq = linspace(f_start, f_stop, 100)
+back = res.RCS(nf2ff.name, freq, 'et', theta=90, phi=180+inc_angle, E_amp=E_amp)
+fig = res.AddFigure('RCS', title='radar cross section')
+fig.AddCurve(back, linewidth=2, label='backscatter')
 
-# calculate RCS over frequency
-freq = linspace(f_start,f_stop,100)
-ef = UI_data( 'et', Sim_Path, freq ) # time domain/freq domain voltage
-Pin = 0.5*norm(E_dir)**2/Z0 * abs(np.array(ef.ui_f_val[0]))**2
+## normalized to the sphere's cross section, over its radius in wavelengths
+f, back_scat = back.GetXY()
+a = sphere_rad*unit
+fig = res.AddFigure('normalized RCS', title='normalized radar cross section',
+                    xlabel='sphere radius / wavelength', ylabel='RCS / ($\\pi a^2$)',
+                    yscale='log', ylim=(0.01, 10))
+fig.AddCurve(res.Array(a/C0*f, back_scat/(pi*a**2), domain=None), linewidth=2, label='backscatter')
 
-nf2ff_res = nf2ff.CalcNF2FF(Sim_Path, freq, 90, 180+inc_angle, outfile='back_nf2ff.h5')
+## the scattered far field at f0 in 3D next to the sphere (see show_fields
+## above): its directivity is the shape of the bistatic RCS in all directions
+if show_fields:
+    from openEMS.Viewer import FarField
+    ff_3D = nf2ff.CalcNF2FF(Sim_Path, f0, np.arange(0, 181, 3), np.arange(0, 361, 5), outfile='nf2ff_3D.h5')
+    viewer.AddItem(FarField(ff_3D, quantity='directivity', scale='log', size='80%', name='scattered field'))
+    viewer.Fit()
 
-back_scat = np.array([4*pi/Pin[fn]*nf2ff_res.P_rad[fn][0][0] for fn in range(len(freq))])
-
-figure()
-plot(freq/1e6,back_scat, linewidth=2)
-grid()
-xlabel('frequency (MHz)')
-ylabel('RCS ($m^2$)')
-title('radar cross section')
-
-figure()
-semilogy(sphere_rad*unit/C0*freq,back_scat/(pi*sphere_rad*unit*sphere_rad*unit), linewidth=2)
-ylim([0.01, 10])
-grid()
-xlabel('sphere radius / wavelength')
-ylabel('RCS / ($\\pi a^2$)')
-title('normalized radar cross section')
-
-show()
+res.Show(viewer=viewer)

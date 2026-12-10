@@ -183,6 +183,25 @@ to what a user notices, in a few lines; the details belong in the commit.
   current through a lumped resistor, instead of the material around them.
 - The progress line shows timesteps per second (`TS/s`) instead of seconds
   per timestep.
+- The Python tutorials and examples show their structure with the CSXCAD
+  viewer (`CSXCAD.Viewer.Show`), straight from memory instead of writing XML
+  for AppCSXCAD, each with a baked-in view. Switch it on with the
+  `show_structure` flag at the top of the script, or `SHOW_STRUCTURE=1`.
+- The Python tutorials post-process with `openEMS.results.Results` instead
+  of hand-written matplotlib code: Simple_Patch_Antenna, MSL_NotchFilter,
+  StripLine2MSL, Rect_Waveguide, Circ_Waveguide, CRLH_Extraction,
+  Helical_Antenna, Horn_Antenna, Conical_Horn_Antenna, Bent_Patch_Antenna,
+  RadarUWBTutorial, Dipole_SAR, MRI_Loop_Coil, RCS_Sphere and the example
+  rectangular_resonant_cavity. Where fields
+  are shown, the figures are tabs next to them in one viewer window;
+  Conical_Horn_Antenna shows its 3D pattern there instead of a matplotlib
+  surface plot.
+- The Python tutorials run their simulation in their viewer window, with
+  its progress, energy decay and Stop next to the structure, and show their
+  figures and fields in the same window afterwards: `run_control` at the
+  top of each script, or `OPENEMS_RUN_CONTROL` (`window` for a run window of
+  its own, `process` for the console, `none` for the script's own process
+  as before).
 - The viewer's Python packages: `pip install openEMS[gui]` (`[viewer]`: vtk
   only) from the sources, and `update_openEMS.sh --python` installs vtk and
   PySide6 into its venv (with a warning where pip has none for the
@@ -271,6 +290,11 @@ to what a user notices, in a few lines; the details belong in the commit.
   `model.json` next to it, and `Run()` writes `openEMS_setup.xml` and
   `openEMS_setup.json` into the simulation path. A file of yours with such a
   name is left as it is, with a warning.
+- The Python tutorials show their structure and results in the viewer, which
+  needs `vtk` and `matplotlib`, and `PySide6` (`PySide6-Essentials`) for its
+  window (`pip install openEMS[gui]`). Without a display they warn and go on.
+  With matplotlib alone they run as well: without the 3D views, with their
+  figures in matplotlib windows, as `Results.Show()` shows them without `vtk`.
 
 ## 0.37.0 — 2026-10-09
 

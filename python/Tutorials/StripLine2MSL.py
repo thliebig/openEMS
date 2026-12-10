@@ -15,15 +15,22 @@
 
 import os, tempfile
 import numpy as np
-import matplotlib.pyplot as plt
 
 from CSXCAD  import ContinuousStructure
+from CSXCAD.Viewer import Viewer, Show, HaveViewer  # early: lets the 3D view open after matplotlib figures
 from openEMS import openEMS
+from openEMS.results import Results
 from openEMS.physical_constants import *
 
 ### Setup the simulation
 Sim_Path = os.path.join(tempfile.gettempdir(), 'StripLine2MSL')
 post_proc_only = False
+# show the structure before simulating; set True here, or run with SHOW_STRUCTURE=1
+show_structure = os.environ.get('SHOW_STRUCTURE', '0') == '1'
+# run the simulation in the viewer window with the structure, where the results show
+# up after it ('viewer'); 'window': in a window of its own, 'process': in the console,
+# 'none': in this process; set it here, or run with OPENEMS_RUN_CONTROL=...
+run_control = os.environ.get('OPENEMS_RUN_CONTROL', 'viewer')
 
 unit = 1e-6  # drawing unit in um
 
@@ -50,7 +57,9 @@ feed_shift  = 2500
 meas_shift  = 5000
 
 ### Setup FDTD parameters & excitation
-FDTD = openEMS(EndCriteria=1e-4)
+# max. timesteps (NrTS): about 3x what this setup needs to reach the end criteria; raise
+# it when you change the setup, e.g. a finer mesh (openEMS warns when it stops short)
+FDTD = openEMS(NrTS=40000, EndCriteria=1e-4)
 FDTD.SetGaussExcite(f_max/2, f_max/2)
 FDTD.SetBoundaryCond(['PML_8', 'PML_8', 'MUR', 'MUR', 'PEC', 'MUR'])
 
@@ -135,34 +144,24 @@ pts_x = np.concatenate([[0, x1, x1, 0], connect_via_gap * np.sin(theta_r)])
 pts_y = np.concatenate([[y0, y0, y1, y1], connect_via_gap * np.cos(theta_r)])
 gnd.AddPolygon([pts_x, pts_y], norm_dir=2, elevation=strip_substrate_thickness, priority=100)
 
-if 1:  # debugging only
-    CSX_file = os.path.join(Sim_Path, 'simp_patch.xml')
-    if not os.path.exists(Sim_Path):
-        os.mkdir(Sim_Path)
-    CSX.Write2XML(CSX_file)
-    from CSXCAD import AppCSXCAD_BIN
-    os.system(AppCSXCAD_BIN + ' "{}"'.format(CSX_file))
+### Show the structure (see show_structure above)
+if show_structure:
+    Show(CSX, view='iso', render_mode='solid+edges')
+
+### One window for the structure, the run and the results (see run_control above)
+# (no viewer without vtk: the figures show in matplotlib windows then)
+viewer = Viewer(CSX, view='iso', render_mode='solid+edges') if HaveViewer() else None
 
 ### Run the simulation
 if not post_proc_only:
-    FDTD.Run(Sim_Path, cleanup=True, debug_PEC=True)
+    FDTD.Run(Sim_Path, cleanup=True, debug_PEC=True, control=run_control, viewer=viewer)
 
 ### Post-processing
-f = np.linspace(0, f_max, 1601)
+res = Results(FDTD, Sim_Path, f=np.linspace(0, f_max, 1601))
 for port in ports:
-    port.CalcPort(Sim_Path, f, ref_impedance=50)
+    res.SetPort(port.number, ref_impedance=50)
 
-s11 = ports[0].uf_ref / ports[0].uf_inc
-s21 = ports[1].uf_ref / ports[0].uf_inc
-
-fig, axis = plt.subplots(num='S-Parameters', tight_layout=True)
-axis.plot(f/1e9, 20*np.log10(abs(s11)), 'k-',  linewidth=2, label='$S_{11}$')
-axis.plot(f/1e9, 20*np.log10(abs(s21)), 'r--', linewidth=2, label='$S_{21}$')
-axis.grid()
-axis.set_xmargin(0)
-axis.set_ylim([-40, 2])
-axis.set_xlabel('Frequency (GHz) $\\rightarrow$')
-axis.set_ylabel('S-Parameter (dB)')
-axis.legend()
-
-plt.show()
+fig = res.AddFigure('S-Parameters', ylim=(-40, 2))
+fig.AddCurve(res.S(1, 1), style='k-', linewidth=2, label='$S_{11}$')
+fig.AddCurve(res.S(2, 1), style='r--', linewidth=2, label='$S_{21}$')
+res.Show(viewer=viewer)
