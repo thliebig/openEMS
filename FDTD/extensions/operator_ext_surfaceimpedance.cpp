@@ -421,6 +421,11 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 		m_FitThickness[f] = FitThickness(fitKeys[f]);
 		m_Fits[f] = SurfaceImpedance::FitFace(prop->GetConductivity(), m_FitThickness[f], std::max(prop->GetRoughness(), 0.0), m_f_max, m_w_k);
 	});
+	for (size_t f=0; f<m_Fits.size(); ++f)
+		if (m_Fits[f].a.empty())
+			cerr << "Operator_Ext_SurfaceImpedance::BuildExtension: Error: the surface impedance fit failed for \""
+				 << fitKeys[f].prop->GetName() << "\" (conductivity " << fitKeys[f].prop->GetConductivity()
+				 << " S/m, roughness " << fitKeys[f].prop->GetRoughness() << " m), its edges fall back to PEC!" << endl;
 
 	m_Order = m_NumBranches;
 	m_volt_ADE_On = new bool[m_Order];
@@ -464,6 +469,18 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 			const std::vector<Contribution>& contrib = v_contrib.at(i)[n];
 			if (contrib.empty())
 				continue;
+			bool failed = false;
+			for (size_t c=0; c<contrib.size(); ++c)
+				failed = failed || m_Fits.at(m_FitIndex.at(contrib[c].fit)).a.empty();
+			if (failed)
+			{
+				state(n, pos[0], pos[1], pos[2]) = 1;
+				m_Op->SetVV(n,pos[0],pos[1],pos[2], 0 );
+				m_Op->SetVI(n,pos[0],pos[1],pos[2], 0 );
+				++m_Op->m_Nr_PEC[n];
+				++m_numPEC;
+				continue;
+			}
 			++m_numSurface;
 
 			// edge admittance: sum of the face admittances times width/length, all fits share the corner frequencies
@@ -544,6 +561,11 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 			cout << m_FitThickness.at(f)*1e6 << " um";
 		else
 			cout << "inf";
+		if (fit.a.empty())
+		{
+			cout << ": fit failed, PEC" << endl;
+			continue;
+		}
 		cout << ": max. error Re(Zs) " << fit.err_re*100 << "%, Im(Zs) " << fit.err_im*100 << "%";
 		if (fit.d_ref>0)
 			cout << ", referenced " << fit.d_ref*1e6 << " um outside the mean surface";

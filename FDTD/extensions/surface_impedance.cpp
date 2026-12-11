@@ -245,7 +245,9 @@ Fit FitFace(double sigma, double t, double rq, double f_max, const std::vector<d
 	}
 
 	Fit best;
-	best.err_re = std::numeric_limits<double>::max();
+	best.G = 0;
+	best.d_ref = 0;
+	best.err_re = best.err_im = std::numeric_limits<double>::max();
 	int numShift = (rq>0) ? 17 : 1;
 	for (int s=0; s<numShift; ++s)
 	{

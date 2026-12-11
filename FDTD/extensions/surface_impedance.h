@@ -59,6 +59,7 @@ std::vector<double> CornerFrequencies(double f_max, int num);
   A rough surface can have Im(Zs) < 0 in its mean plane, which no R-L network can represent.
   The fit is then done for the reference plane d_ref outside the mean plane, Zs + j w mu0 d_ref,
   with d_ref chosen from 0 ... 4 rq for the smallest error.
+  If no fit succeeds, the returned Fit has no branches (a is empty).
   */
 Fit FitFace(double sigma, double t, double rq, double f_max, const std::vector<double>& w_k);
 
