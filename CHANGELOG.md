@@ -40,6 +40,9 @@ to what a user notices, in a few lines; the details belong in the commit.
   `DUMP_FD` in the simulation folder (removed once they are written), or call
   `RequestFDDump()` in Python from another thread. They are written again at
   the end.
+- A ConductingSheet body (a 3D primitive) has the loss of its conductivity
+  now, as a surface impedance on its faces (PEC without a max. frequency).
+  Its `Roughness` adds the gradient roughness model, to bodies and sheets.
 
 ### Changed
 

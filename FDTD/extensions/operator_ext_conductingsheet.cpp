@@ -16,12 +16,16 @@
 */
 
 #include "operator_ext_conductingsheet.h"
+#include "operator_ext_surfaceimpedance.h"
 #include "tools/arraylib/array_nijk.h"
 #include "tools/constants.h"
+#include "tools/useful.h"
 #include "cond_sheet_parameter.h"
 
 #include "CSPropConductingSheet.h"
 
+#include <array>
+#include <map>
 #include <set>
 
 using std::cerr;
@@ -46,7 +50,6 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 {
 	double dT = m_Op->GetTimestep();
 	unsigned int pos[] = {0,0,0};
-	double coord[3];
 	unsigned int numLines[3] = {m_Op->GetNumberOfLines(0,true),m_Op->GetNumberOfLines(1,true),m_Op->GetNumberOfLines(2,true)};
 
 	m_Order = 0;
@@ -55,16 +58,34 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 	ArrayLib::ArrayNIJK<float> Conductivity("Conductivity", numLines);
 	ArrayLib::ArrayNIJK<float> Thickness("Thickness", numLines);
 
-	CSPrimitives* cs_sheet = NULL;
-	double box[6];
-	int nP, nPP;
-	bool b_pos_on;
-	bool disable_pos;
 	// fallbacks to PEC, reported once each after the scan instead of once per edge
-	std::set<unsigned int> notPlanar;  // primitive IDs
 	std::set<unsigned int> zeroValue;  // property IDs
-	for (pos[0]=0; pos[0]<numLines[0]; ++pos[0])
+
+	// dimensions and bounding boxes of the primitives, read before the threads start: GetBoundBox()
+	// rewrites the dimension of a primitive, and the primitive lookups on the threads call it
+	std::set<CSPrimitives*> sheets = Operator_Ext_SurfaceImpedance::SheetPrimitives(m_Op->GetGeometryCSX());
+	std::map<CSPrimitives*, std::array<double,6> > boxes;
+	for (CSPrimitives* prim : sheets)
+		prim->GetBoundBox(boxes[prim].data());
+
+	// the sheet edges of one x line
+	struct LineScan
 	{
+		std::vector<unsigned int> pos[3];
+		unsigned int numPEC[3] = {0,0,0};
+		std::set<unsigned int> zeroValue;
+		std::set<CSPrimitives*> used;
+		bool failed = false;
+	};
+	std::vector<LineScan> ls(numLines[0]);
+
+	// the x lines one by one to the build threads as they get done, the results joined in x order:
+	// the same as on one thread
+	ParallelForEach(numLines[0], m_Op->GetBuildThreads(), [&](unsigned int, size_t x) {
+		LineScan& line = ls[x];
+		unsigned int pos[3] = {(unsigned int)x,0,0};
+		double coord[3];
+		CSPrimitives* cs_sheet = NULL;
 		for (pos[1]=0; pos[1]<numLines[1]; ++pos[1])
 		{
 			std::vector<CSPrimitives*> vPrims = m_Op->GetPrimitivesBoundBox(
@@ -74,8 +95,8 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 
 			for (pos[2]=0; pos[2]<numLines[2]; ++pos[2])
 			{
-				b_pos_on = false;
-				disable_pos = false;
+				bool b_pos_on = false;
+				bool disable_pos = false;
 				// disable conducting sheet model inside the boundary conditions, especially inside a pml
 				for (int m=0;m<3;++m)
 					if ((pos[m]<=(unsigned int)m_Op->GetBCSize(2*m)) || (pos[m]>=(numLines[m]-m_Op->GetBCSize(2*m+1)-1)))
@@ -83,8 +104,8 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 
 				for (int n=0; n<3; ++n)
 				{
-					nP = (n+1)%3;
-					nPP = (n+2)%3;
+					int nP = (n+1)%3;
+					int nPP = (n+2)%3;
 
 					tanDir(n, pos[0], pos[1], pos[2]) = -1; //deactivate by default
 					Conductivity(n, pos[0], pos[1], pos[2]) = 0; //deactivate by default
@@ -97,28 +118,25 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 					if (m_CC_R0_included && (n==2) && (pos[0]==0))
 						disable_pos = true;
 
-//					CSProperties* prop = m_Op->GetGeometryCSX()->GetPropertyByCoordPriority(coord,(CSProperties::PropertyType)(CSProperties::METAL | CSProperties::MATERIAL), false, &cs_sheet);
 					CSProperties* prop = m_Op->GetGeometryCSX()->GetPropertyByCoordPriority(coord, vPrims, false, &cs_sheet);
 					CSPropConductingSheet* cs_prop = dynamic_cast<CSPropConductingSheet*>(prop);
 					if (cs_prop)
 					{
 						if (cs_sheet==NULL)
-							return false; //sanity check, this should never happen
-						if (cs_sheet->GetDimension()!=2)
 						{
-							notPlanar.insert(cs_sheet->GetID());
-							m_Op->SetVV(n,pos[0],pos[1],pos[2], 0 );
-							m_Op->SetVI(n,pos[0],pos[1],pos[2], 0 );
-							++m_Op->m_Nr_PEC[n];
-							continue;
+							line.failed = true; //sanity check, this should never happen
+							return;
 						}
-						cs_sheet->SetPrimitiveUsed(true);
+						// bodies and rough sheets get the surface impedance of Operator_Ext_SurfaceImpedance
+						if (Operator_Ext_SurfaceImpedance::UsesSurfaceImpedance(cs_prop, cs_sheet, sheets))
+							continue;
+						line.used.insert(cs_sheet);
 
 						if (disable_pos)
 						{
 							m_Op->SetVV(n,pos[0],pos[1],pos[2], 0 );
 							m_Op->SetVI(n,pos[0],pos[1],pos[2], 0 );
-							++m_Op->m_Nr_PEC[n];
+							++line.numPEC[n];
 							continue;
 						}
 
@@ -127,14 +145,14 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 
 						if ((Conductivity(n, pos[0], pos[1], pos[2])<=0) || (Thickness(n, pos[0], pos[1], pos[2])<=0))
 						{
-							zeroValue.insert(cs_prop->GetID());
+							line.zeroValue.insert(cs_prop->GetID());
 							m_Op->SetVV(n,pos[0],pos[1],pos[2], 0 );
 							m_Op->SetVI(n,pos[0],pos[1],pos[2], 0 );
-							++m_Op->m_Nr_PEC[n];
+							++line.numPEC[n];
 							continue;
 						}
 
-						cs_sheet->GetBoundBox(box);
+						const std::array<double,6>& box = boxes.at(cs_sheet);
 						if (box[2*nP]!=box[2*nP+1])
 							tanDir(n, pos[0], pos[1], pos[2]) = nP;
 						if (box[2*nPP]!=box[2*nPP+1])
@@ -145,14 +163,27 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 				if (b_pos_on)
 				{
 					for (int n=0; n<3; ++n)
-						v_pos[n].push_back(pos[n]);
+						line.pos[n].push_back(pos[n]);
 				}
 			}
 		}
-	}
+	});
 
-	for (unsigned int id : notPlanar)
-		cerr << "Operator_Ext_ConductingSheet::BuildExtension: A conducting sheet primitive (ID: " << id << ") with dimension: " << m_Op->GetGeometryCSX()->GetPrimitiveByID(id)->GetDimension() << " found, fallback to PEC!" << endl;
+	for (unsigned int x=0; x<numLines[0]; ++x)
+	{
+		if (ls[x].failed)
+			return false;
+		for (int n=0; n<3; ++n)
+		{
+			m_Op->m_Nr_PEC[n] += ls[x].numPEC[n];
+			v_pos[n].insert(v_pos[n].end(), ls[x].pos[n].begin(), ls[x].pos[n].end());
+		}
+		zeroValue.insert(ls[x].zeroValue.begin(), ls[x].zeroValue.end());
+		for (CSPrimitives* prim : ls[x].used)
+			prim->SetPrimitiveUsed(true);
+	}
+	ls.clear();
+
 	for (unsigned int id : zeroValue)
 		cerr << "Operator_Ext_ConductingSheet::BuildExtension: Warning: Zero conductivity or thickness in conducting sheet \"" << m_Op->GetGeometryCSX()->GetProperty(id)->GetName() << "\"... fallback to PEC!" << endl;
 
