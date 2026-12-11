@@ -53,6 +53,12 @@ public:
 	//! GPU device of the GPU engine (--gpu-device), -1: the best one
 	void SetGPUDevice(int device) {m_GPUDevice=device;}
 	int GetGPUDevice() const {return m_GPUDevice;}
+	//! GPU devices of the GPU engine (--gpu-devices), a comma separated list to split the grid over; empty: --gpu-device
+	void SetGPUDevices(const std::string& devices) {m_GPUDevices=devices;}
+	const std::string& GetGPUDevices() const {return m_GPUDevices;}
+	//! The x lines at which --gpu-devices splits the grid (--gpu-domain-cuts), a comma separated list; empty: equal parts
+	void SetGPUDomainCuts(const std::string& cuts) {m_GPUDomainCuts=cuts;}
+	const std::string& GetGPUDomainCuts() const {return m_GPUDomainCuts;}
 
 	//! Check the free memory before the setup (off with --no-memory-check)
 	void SetMemoryCheck(bool val) {m_MemoryCheck=val;}
@@ -142,6 +148,8 @@ protected:
 	int m_SavedVerboseLevel;
 	int m_GPUDevice;
 	bool m_MemoryCheck;
+	std::string m_GPUDevices;
+	std::string m_GPUDomainCuts;
 
 	boost::program_options::variables_map m_options;
 	boost::program_options::options_description* m_optionDesc;
