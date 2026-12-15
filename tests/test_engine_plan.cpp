@@ -155,6 +155,29 @@ static void CheckBlocked(const Engine_BlockedPlan& plan, const unsigned int numL
 
 int main()
 {
+	// The second current step moves the cut from 4 to 3. Voltage cuts
+	// at 5 do not matter, nor do groups along the uncut axis.
+	const unsigned int mesh[] = {15, 15, 9};
+	const auto drift = Engine_BlockedPlan::Parallelograms(mesh, 0, 1, 5, 5, 2);
+	Engine_CurrentCuts cuts;
+	cuts.KeepTogether(2, 0, 7);
+	cuts.KeepTogether(0, 4, 5);
+	CHECK(cuts.Allows(drift), "rejected a contained group");
+	cuts.KeepTogether(1, 3, 2);
+	CHECK(!cuts.Allows(drift), "missed a moving cut");
+	CHECK(!cuts.Allows(Engine_BlockedPlan::Tiles(mesh, 2, 0, 1, 5, 5, 2)), "missed a wedge cut");
+
+	// A shorter plan can run when a probe interrupts a block.
+	std::vector<Engine_BlockedPlan> plans;
+	auto makePlan = [&](unsigned int k) {
+		return Engine_BlockedPlan::Parallelograms(mesh, 0, 1, 9, 9, k);
+	};
+	CHECK(cuts.BuildCandidate(plans, 3, makePlan) && plans.size()==2, "missing a shorter plan");
+	plans.clear();
+	CHECK(!cuts.BuildCandidate(plans, 3, [&](unsigned int k) {
+		return k==2 ? drift : makePlan(k);
+	}), "accepted a candidate with an unsafe shorter plan");
+
 	// odd sizes, a split axis with fewer lines than threads, and the minimum of 2 lines
 	const unsigned int sizes[][3] = {{7, 5, 3}, {2, 9, 4}, {13, 2, 6}, {5, 6, 2}};
 	for (const auto& numLines : sizes)
