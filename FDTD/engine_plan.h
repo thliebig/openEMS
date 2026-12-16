@@ -124,6 +124,55 @@ struct Engine_BlockedPlan
 	                                unsigned int widthS, unsigned int widthM, unsigned int k);
 };
 
+//! Current boxes must keep each coupled group together. Both planners cut
+//! whole axes, so a cut anywhere between two members splits their group.
+struct Engine_CurrentCuts
+{
+	std::vector<bool> forbidden[3];
+
+	void KeepTogether(int axis, unsigned int a, unsigned int b)
+	{
+		if (a>b)
+			std::swap(a, b);
+		if (a==b)
+			return;
+		auto& cuts = forbidden[axis];
+		if (cuts.size()<=b)
+			cuts.resize(b+1);
+		std::fill(cuts.begin()+a+1, cuts.begin()+b+1, true);
+	}
+
+	// Both engines index the shorter plans by kmax-k, so keep a complete set.
+	template <typename MakePlan>
+	bool BuildCandidate(std::vector<Engine_BlockedPlan>& plans, unsigned int kmax, MakePlan make) const
+	{
+		for (unsigned int k=kmax; k>=2; --k)
+		{
+			plans.push_back(make(k));
+			if (!Allows(plans.back()))
+				return false;
+		}
+		return true;
+	}
+
+	bool Allows(const Engine_BlockedPlan& plan) const
+	{
+		if (forbidden[0].empty() && forbidden[1].empty() && forbidden[2].empty())
+			return true;
+		for (const auto& phase : plan.phases)
+			for (const auto& steps : phase)
+				for (const Engine_Step& step : steps)
+					if (!step.volt)
+						for (int d=0; d<3; ++d)
+						{
+							const unsigned int cut = step.box.stop[d];
+							if (cut<forbidden[d].size() && forbidden[d][cut])
+								return false;
+						}
+		return true;
+	}
+};
+
 //! The blocked plans an engine offers its thread pool (Engine::BuildBlockedPlans())
 /*!
   Each candidate is a set of plans, one per k by decreasing k (the processing

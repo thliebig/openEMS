@@ -344,6 +344,39 @@ struct Op_Dispersive
 	}
 };
 
+//! Save currents before the main update (0), then compute increments (1)
+//! before applying each row of the coupling matrix (2).
+struct Op_CoupledH
+{
+	CM_GLOBAL float* curr;
+	CM_GLOBAL const uint64_t* index;
+	CM_GLOBAL const float* ii;
+	CM_GLOBAL float* old;
+	CM_GLOBAL float* inc;
+	CM_GLOBAL const uint32_t* first;    //!< per point: its group, size[n] points from member[first[n]]
+	CM_GLOBAL const uint32_t* size;
+	CM_GLOBAL const uint32_t* member;
+	CM_GLOBAL const uint32_t* row;      //!< per point: its row of the coupling, size[n] values from C[row[n]]
+	CM_GLOBAL const float* C;
+	int32_t mode;
+
+	CM_FN void operator()(uint64_t n) const
+	{
+		switch (mode)
+		{
+		case 0: old[n] = curr[index[n]]; break;
+		case 1: inc[n] = curr[index[n]] - ii[n]*old[n]; break;
+		default:
+		{
+			float sum = 0;
+			for (uint32_t b=0; b<size[n]; ++b)
+				sum += C[row[n]+b]*inc[member[first[n]+b]];
+			curr[index[n]] = curr[index[n]] + sum;
+		}
+		}
+	}
+};
+
 //! Every point operation as X(kind, struct, kernel): its GPU_PointOp (gpu_backend.h), its struct and the name of its kernels.
 //! The backends expand the list to their launches (GPU_Backend::RunPoints()), so a new operation goes here and into
 //! GPU_PointOp only
@@ -355,6 +388,7 @@ struct Op_Dispersive
 	X(GPU_OP_STEADY_STATE, Op_SteadyState, op_steady_state) \
 	X(GPU_OP_CYLINDER,     Op_Cylinder,    op_cylinder) \
 	X(GPU_OP_MULTIGRID,    Op_MultiGrid,   op_multigrid) \
-	X(GPU_OP_DISPERSIVE,   Op_Dispersive,  op_dispersive)
+	X(GPU_OP_DISPERSIVE,   Op_Dispersive,  op_dispersive) \
+	X(GPU_OP_COUPLED_H,    Op_CoupledH,    op_coupled_h)
 
 #endif // FDTD_KERNELS_EXT_OPS_H

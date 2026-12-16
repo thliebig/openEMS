@@ -71,6 +71,7 @@ public:
 	  on the flat sweep.
 	  */
 	virtual bool SupportsBoxes() const {return false;}
+	virtual void RestrictCurrentCuts(Engine_CurrentCuts&) const {}
 	//! The bytes of the extension's per-cell state a timestep touches, for the tile size of the blocked plans
 	virtual size_t BoxBytes() const {return 0;}
 	//! Called once, single-threaded, before the first box hook, e.g. to index the extension's cells by box

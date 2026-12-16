@@ -20,6 +20,9 @@
 
 #include "FDTD/operator.h"
 #include "operator_ext_lorentzmaterial.h"
+#include <memory>
+
+struct ConductingSheetModels;
 
 /*!
   FDTD extension for a conducting sheet model as described in:
@@ -30,7 +33,7 @@
 class Operator_Ext_ConductingSheet : public Operator_Ext_LorentzMaterial
 {
 public:
-	Operator_Ext_ConductingSheet(Operator* op, double f_max);
+	Operator_Ext_ConductingSheet(Operator* op, double f_max, std::shared_ptr<const ConductingSheetModels> models);
 
 	virtual Operator_Extension* Clone(Operator* op);
 
@@ -47,6 +50,7 @@ public:
 protected:
 	//! Copy constructor
 	Operator_Ext_ConductingSheet(Operator* op, Operator_Ext_ConductingSheet* op_ext);
+	std::shared_ptr<const ConductingSheetModels> m_Models;
 	double m_f_max;
 };
 

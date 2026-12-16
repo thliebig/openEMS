@@ -114,7 +114,7 @@ struct CellModel_Component
   engines the uncorrected one: a modelling conflict either way, warned about
   (a lumped element is no material, so priority does not separate them).
   With the cylinder extension (a closed alpha axis or r=0), a dispersive cell
-  in a UPML, more than MAX_POLES poles of a kind or a second Debye extension,
+  in a UPML, more than MAX_POLES poles in total or a second Debye extension,
   the extension stays.
 
   A lossless current inside metal, whose four voltages of the curl are ZERO
@@ -131,7 +131,7 @@ struct CellModel_Component
 class CellModel
 {
 public:
-	static const int MAX_POLES = 4;   //!< per kind, Drude/Lorentz and Debye
+	static const int MAX_POLES = 8;   //!< Drude/Lorentz and Debye combined
 
 	explicit CellModel(const Operator* op);
 
@@ -204,7 +204,7 @@ protected:
 		float uvv, ufo, ufn;   //!< UPML only, else 0
 		uint8_t nl, nd;        //!< DISP: the Drude/Lorentz poles, then the Debye poles (CellModel_Set); the others 0
 		float solve;           //!< DISP: CellModel_Set::solve, 1 without Debye poles
-		CellModel_Pole poles[2*MAX_POLES];   //!< k_ext, k_lor and solve rounded to 20 bits of mantissa
+		CellModel_Pole poles[MAX_POLES];   //!< k_ext, k_lor and solve rounded to 20 bits of mantissa
 		int NumPoles() const {return nl+nd;}
 		bool operator==(const CellKey& o) const
 		{

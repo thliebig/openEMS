@@ -78,6 +78,7 @@ enum GPU_PointOp
 	GPU_OP_CYLINDER,
 	GPU_OP_MULTIGRID,
 	GPU_OP_DISPERSIVE,
+	GPU_OP_COUPLED_H,
 };
 
 //! Abstract interface to the device used by Engine_GPU

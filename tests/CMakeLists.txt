@@ -7,6 +7,8 @@ set(TESTS
   test_arraylib
   test_engine_plan
   test_cell_model
+  test_linear_algebra
+  test_surface_impedance
 )
 
 foreach(test ${TESTS})

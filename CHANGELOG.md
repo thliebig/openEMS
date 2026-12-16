@@ -40,6 +40,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   `DUMP_FD` in the simulation folder (removed once they are written), or call
   `RequestFDDump()` in Python from another thread. They are written again at
   the end.
+- 3D `ConductingSheet` bodies now model conductor loss on their surfaces.
+  Set `Roughness` to include surface roughness on bodies or 2D sheets.
+  Without a maximum excitation frequency, both bodies and rough sheets
+  behave as perfect conductors.
 
 ### Changed
 
