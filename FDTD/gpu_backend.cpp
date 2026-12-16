@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <utility>
 #include <iomanip>
 #include <iostream>
 #include <sstream>
@@ -84,10 +85,10 @@ GPU_Backend* GPU_Backend::New(const std::string& name)
 		if (split.size()<2)
 			return new GPU_Backend_Reference();
 		// for tests: only the number of parts counts
-		std::vector<GPU_Backend*> parts;
+		std::vector<std::unique_ptr<GPU_Backend>> parts;
 		for (size_t n=0; n<split.size(); ++n)
-			parts.push_back(new GPU_Backend_Reference());
-		return new GPU_Backend_Split(parts);
+			parts.push_back(std::make_unique<GPU_Backend_Reference>());
+		return new GPU_Backend_Split(std::move(parts));
 	}
 	if (name!="auto")
 		std::cerr << "GPU_Backend::New: Warning: unknown GPU backend \"" << name << "\", using the best available" << std::endl;
@@ -145,21 +146,19 @@ GPU_Backend* GPU_Backend::New(const std::string& name)
 	else if (split.size()>1)
 	{
 		// a backend per part, on its device; a device may hold several parts
-		std::vector<GPU_Backend*> parts;
+		std::vector<std::unique_ptr<GPU_Backend>> parts;
 		for (unsigned int dev : split)
 		{
-			GPU_Backend* backend = devices.at(dev).plugin->NewBackend(devices.at(dev).index);
+			std::unique_ptr<GPU_Backend> backend(devices.at(dev).plugin->NewBackend(devices.at(dev).index));
 			if (backend==NULL)
 			{
-				for (GPU_Backend* b : parts)
-					delete b;
 				for (const std::string& msg : messages)
 					std::cerr << "GPU_Backend::New: Warning: " << msg << std::endl;
 				throw std::runtime_error(option + ": cannot run on device " + DeviceLine(dev, devices.at(dev)));
 			}
-			parts.push_back(backend);
+			parts.push_back(std::move(backend));
 		}
-		return new GPU_Backend_Split(parts);
+		return new GPU_Backend_Split(std::move(parts));
 	}
 	if ((chosen<-1) || (chosen>=(int)devices.size()))
 		no_such_device("--gpu-device=", chosen);

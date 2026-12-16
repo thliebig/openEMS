@@ -87,6 +87,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 
 ### Fixed
 
+- HIP kernel timing works across multiple GPUs. Invalid GPU device lists
+  and domain cuts now report errors instead of silently truncating values.
 - Any field dump made the setup store the permittivity and permeability of
   every cell, about 24 bytes per cell more peak memory than needed; only D-
   and B-field dumps need them.

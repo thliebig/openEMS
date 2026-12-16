@@ -18,7 +18,9 @@
 #include "gpu_split.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdlib>
+#include <utility>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -33,12 +35,7 @@ namespace
 class GPU_Ext_Split : public GPU_Extension
 {
 public:
-	GPU_Ext_Split(GPU_Backend_Split* split, const std::vector<GPU_Extension*>& parts) : m_Split(split), m_Parts(parts) {}
-	virtual ~GPU_Ext_Split()
-	{
-		for (GPU_Extension* e : m_Parts)
-			delete e;
-	}
+	GPU_Ext_Split(GPU_Backend_Split* split, std::vector<std::unique_ptr<GPU_Extension>> parts) : m_Split(split), m_Parts(std::move(parts)) {}
 
 	virtual void Hook(bool currents, GPU_Hook h, const Engine_Box& box, unsigned int ts)
 	{
@@ -58,7 +55,7 @@ public:
 	}
 	virtual bool NeedsFlatStep(unsigned int ts) const
 	{
-		for (const GPU_Extension* e : m_Parts)
+		for (const auto& e : m_Parts)
 			if (e->NeedsFlatStep(ts))
 				return true;
 		return false;
@@ -83,7 +80,7 @@ public:
 
 protected:
 	GPU_Backend_Split* m_Split;
-	std::vector<GPU_Extension*> m_Parts;
+	std::vector<std::unique_ptr<GPU_Extension>> m_Parts;
 };
 
 }
@@ -100,15 +97,19 @@ std::vector<unsigned int> GPU_NumberList(const std::string& value, const std::st
 		from_env = true;
 	}
 	std::vector<unsigned int> v;
-	std::istringstream items(list);
-	std::string item;
-	while (std::getline(items, item, ','))
+	size_t begin = 0;
+	while (!list.empty())
 	{
-		char* end = NULL;
-		const long n = strtol(item.c_str(), &end, 10);
-		if ((end==item.c_str()) || (*end!='\0') || (n<0))
+		const size_t comma = list.find(',', begin);
+		const char* end = list.data() + (comma==std::string::npos ? list.size() : comma);
+		unsigned int n;
+		const auto parsed = std::from_chars(list.data()+begin, end, n);
+		if (parsed.ec!=std::errc() || parsed.ptr!=end)
 			throw std::runtime_error(what + ": not a comma separated list of numbers");
-		v.push_back((unsigned int)n);
+		v.push_back(n);
+		if (comma==std::string::npos)
+			break;
+		begin = comma+1;
 	}
 	return v;
 }
@@ -145,14 +146,8 @@ std::vector<unsigned int> GPU_SplitCuts(unsigned int nx, size_t parts)
 	return cuts;
 }
 
-GPU_Backend_Split::GPU_Backend_Split(const std::vector<GPU_Backend*>& parts) : m_Parts(parts)
+GPU_Backend_Split::GPU_Backend_Split(std::vector<std::unique_ptr<GPU_Backend>> parts) : m_Parts(std::move(parts))
 {
-}
-
-GPU_Backend_Split::~GPU_Backend_Split()
-{
-	for (GPU_Backend* b : m_Parts)
-		delete b;
 }
 
 std::string GPU_Backend_Split::GetName() const
@@ -170,7 +165,7 @@ bool GPU_Backend_Split::Init(const Operator* op, const GPU_CellModel& model)
 		return false;
 	// before anything is on the devices: whether the parts can copy to each other at all
 	for (size_t p=0; p+1<P; ++p)
-		if (!m_Parts[p]->CanSendPlane(m_Parts[p+1]) || !m_Parts[p+1]->CanSendPlane(m_Parts[p]))
+		if (!m_Parts[p]->CanSendPlane(m_Parts[p+1].get()) || !m_Parts[p+1]->CanSendPlane(m_Parts[p].get()))
 			throw std::runtime_error("GPU_Backend_Split: the backends " + m_Parts[p]->GetName() + " and " + m_Parts[p+1]->GetName()
 			                         + " cannot split a grid between them");
 	const std::vector<unsigned int> cuts = GPU_SplitCuts(model.numLines[0], P);
@@ -266,21 +261,21 @@ bool GPU_Backend_Split::PrepareFused(const std::vector<uint64_t>& late)
 
 void GPU_Backend_Split::ReleaseFused()
 {
-	for (GPU_Backend* b : m_Parts)
+	for (const auto& b : m_Parts)
 		b->ReleaseFused();
 }
 
 void GPU_Backend_Split::FusedUpdate()
 {
 	Exchange(true, 1);
-	for (GPU_Backend* b : m_Parts)
+	for (const auto& b : m_Parts)
 		b->FusedUpdate();
 }
 
 void GPU_Backend_Split::SeamUpdate()
 {
 	Exchange(false, 2);
-	for (GPU_Backend* b : m_Parts)
+	for (const auto& b : m_Parts)
 		b->SeamUpdate();
 }
 
@@ -296,9 +291,9 @@ void GPU_Backend_Split::ExchangeCut(size_t c, bool currents, int halos)
 	const GPU_Slab& hi = m_Slabs.at(c+1);
 	const unsigned int cut = lo.x1;   // the first line of the part above
 	if (halos & 1)
-		m_Parts[c]->SendPlane(currents, cut-1-lo.off, m_Parts[c+1], cut-1-hi.off);
+		m_Parts[c]->SendPlane(currents, cut-1-lo.off, m_Parts[c+1].get(), cut-1-hi.off);
 	if (halos & 2)
-		m_Parts[c+1]->SendPlane(currents, cut-hi.off, m_Parts[c], cut-lo.off);
+		m_Parts[c+1]->SendPlane(currents, cut-hi.off, m_Parts[c].get(), cut-lo.off);
 }
 
 bool GPU_Backend_Split::LocalBox(size_t p, const Engine_Box& box, Engine_Box& local) const
@@ -350,7 +345,7 @@ void GPU_Backend_Split::ReadLine(bool currents, unsigned int n, unsigned int x, 
 
 void GPU_Backend_Split::Synchronize()
 {
-	for (GPU_Backend* b : m_Parts)
+	for (const auto& b : m_Parts)
 		b->Synchronize();
 }
 
@@ -380,17 +375,14 @@ GPU_Backend* GPU_Backend_Split::NewSubGridBackend()
 
 GPU_Extension* GPU_Backend_Split::CreateExtension(Engine_Extension* eng_ext)
 {
-	std::vector<GPU_Extension*> parts;
+	std::vector<std::unique_ptr<GPU_Extension>> parts;
 	for (size_t p=0; p<m_Parts.size(); ++p)
 	{
-		GPU_Extension* e = GPU_CreatePartExtension(eng_ext, m_Parts[p], m_Slabs[p], parts.empty() ? NULL : parts.front());
-		if (e==NULL)
-		{
-			for (GPU_Extension* q : parts)
-				delete q;
+		std::unique_ptr<GPU_Extension> e(GPU_CreatePartExtension(eng_ext, m_Parts[p].get(), m_Slabs[p],
+		                                                        parts.empty() ? NULL : parts.front().get()));
+		if (!e)
 			return NULL;
-		}
-		parts.push_back(e);
+		parts.push_back(std::move(e));
 	}
-	return new GPU_Ext_Split(this, parts);
+	return new GPU_Ext_Split(this, std::move(parts));
 }

@@ -359,7 +359,7 @@ void GPU_Backend_HIP::FusedUpdate()
 {
 	const bool timed = HIP_KernelTimes::Enabled();
 	if (timed)
-		HIP_KernelTimes::Begin(d->Stream());
+		HIP_KernelTimes::Begin(*d->ctx);
 	// the index arithmetic in 32 bit where all values of a field have such an index (fewer instructions)
 	const bool a32 = 3*d->numCells <= UINT32_MAX;
 	if (d->cm_index16)
@@ -368,7 +368,7 @@ void GPU_Backend_HIP::FusedUpdate()
 		a32 ? HIP_LaunchFused<uint32_t, uint32_t>(d) : HIP_LaunchFused<uint32_t, uint64_t>(d);
 	d->CheckLaunch("cm_fused");
 	if (timed)
-		HIP_KernelTimes::End(d->Stream(), "cm_fused");
+		HIP_KernelTimes::End(*d->ctx, "cm_fused");
 	// the new voltages for the hooks; the old currents stay until SeamUpdate(), the hooks between read them
 	std::swap(d->volt, d->fused.volt);
 	std::swap(d->cm_field[0].state, d->fused.vstate);

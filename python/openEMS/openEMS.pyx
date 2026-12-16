@@ -595,8 +595,11 @@ cdef class openEMS:
             key = key.replace("setup-only", "no-simulation")
 
             # a list, e.g. gpu_devices=[0, 1], as the comma separated list of --gpu-devices
-            if isinstance(val, (list, tuple)):
-                val = ",".join(str(int(v)) for v in val)
+            if key.lower() in ("gpu-devices", "gpu-domain-cuts") and isinstance(val, (list, tuple)):
+                from operator import index
+                if not val:
+                    raise ValueError(f"{key} cannot be empty")
+                val = ",".join(str(index(v)) for v in val)
 
             # Using 1/0 instead of True/False is tolerated, but only
             # if the option is not an integer (which is ambiguous)

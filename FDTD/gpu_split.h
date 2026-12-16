@@ -18,6 +18,7 @@
 #ifndef GPU_SPLIT_H
 #define GPU_SPLIT_H
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -47,8 +48,7 @@ class GPU_Backend_Split : public GPU_Backend
 {
 public:
 	//! The grid split over \a parts, which it takes over: at least two, which can copy to each other (GPU_Backend::CanSendPlane())
-	explicit GPU_Backend_Split(const std::vector<GPU_Backend*>& parts);
-	virtual ~GPU_Backend_Split();
+	explicit GPU_Backend_Split(std::vector<std::unique_ptr<GPU_Backend>> parts);
 
 	virtual std::string GetName() const;
 
@@ -96,7 +96,7 @@ public:
 	bool LocalBox(size_t p, const Engine_Box& box, Engine_Box& local) const;
 
 protected:
-	std::vector<GPU_Backend*> m_Parts;
+	std::vector<std::unique_ptr<GPU_Backend>> m_Parts;
 	std::vector<GPU_Slab> m_Slabs;
 };
 

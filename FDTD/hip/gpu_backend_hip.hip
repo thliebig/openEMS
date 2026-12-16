@@ -93,7 +93,6 @@ namespace
 {
 struct KernelTimeTable
 {
-	hipEvent_t start = NULL, stop = NULL;
 	std::map<std::string, std::pair<double, size_t>> times;   // total ms, launches
 	~KernelTimeTable()
 	{
@@ -123,25 +122,23 @@ bool HIP_KernelTimes::Enabled()
 	return enabled;
 }
 
-void HIP_KernelTimes::Begin(hipStream_t stream)
+void HIP_KernelTimes::Begin(HIP_Context& ctx)
 {
-	KernelTimeTable& t = KernelTimes();
-	if (!t.start)
-	{
-		(void)hipEventCreate(&t.start);
-		(void)hipEventCreate(&t.stop);
-	}
-	(void)hipEventRecord(t.start, stream);
+	ctx.MakeCurrent();
+	if (!ctx.timing_start)
+		HIP_Check(hipEventCreate(&ctx.timing_start), "hipEventCreate");
+	if (!ctx.timing_stop)
+		HIP_Check(hipEventCreate(&ctx.timing_stop), "hipEventCreate");
+	HIP_Check(hipEventRecord(ctx.timing_start, ctx.stream), "hipEventRecord");
 }
 
-void HIP_KernelTimes::End(hipStream_t stream, const char* name)
+void HIP_KernelTimes::End(HIP_Context& ctx, const char* name)
 {
-	KernelTimeTable& t = KernelTimes();
-	(void)hipEventRecord(t.stop, stream);
-	(void)hipEventSynchronize(t.stop);
+	HIP_Check(hipEventRecord(ctx.timing_stop, ctx.stream), "hipEventRecord");
+	HIP_Check(hipEventSynchronize(ctx.timing_stop), "hipEventSynchronize");
 	float ms = 0;
-	(void)hipEventElapsedTime(&ms, t.start, t.stop);
-	std::pair<double, size_t>& entry = t.times[name];
+	HIP_Check(hipEventElapsedTime(&ms, ctx.timing_start, ctx.timing_stop), "hipEventElapsedTime");
+	std::pair<double, size_t>& entry = KernelTimes().times[name];
 	entry.first += ms;
 	++entry.second;
 }
@@ -161,14 +158,18 @@ HIP_Context::HIP_Context()
 
 void HIP_Context::MakeCurrent() const
 {
-	// errors not here: the call that needs the device reports them
 	int current = -1;
-	if ((hipGetDevice(&current)!=hipSuccess) || (current!=device))
-		(void)hipSetDevice(device);
+	HIP_Check(hipGetDevice(&current), "hipGetDevice");
+	if (current!=device)
+		HIP_Check(hipSetDevice(device), "hipSetDevice");
 }
 
 HIP_Context::~HIP_Context()
 {
+	if (timing_start)
+		(void)hipEventDestroy(timing_start);
+	if (timing_stop)
+		(void)hipEventDestroy(timing_stop);
 	if (stream)
 	{
 		(void)hipStreamSynchronize(stream);
@@ -192,6 +193,10 @@ GPU_Backend_HIP::Impl::Impl()
 	snap_dev = NULL;
 	snap_host = NULL;
 	snap_taken = false;
+}
+
+void GPU_Backend_HIP::Impl::InitEvents()
+{
 	HIP_Check(hipEventCreateWithFlags(&snap_evaluated, hipEventDisableTiming), "hipEventCreate");
 	HIP_Check(hipEventCreateWithFlags(&snap_done, hipEventDisableTiming), "hipEventCreate");
 	HIP_Check(hipEventCreateWithFlags(&plane_event, hipEventDisableTiming), "hipEventCreate");
@@ -201,14 +206,19 @@ GPU_Backend_HIP::Impl::~Impl()
 {
 	if (ctx)
 	{
-		ctx->MakeCurrent();
+		(void)hipSetDevice(ctx->device);   // best effort during destruction
 		(void)hipStreamSynchronize(ctx->stream);
 		(void)hipStreamSynchronize(ctx->copy_stream);
 	}
-	FreeSnapshots();
-	(void)hipEventDestroy(snap_evaluated);
-	(void)hipEventDestroy(snap_done);
-	(void)hipEventDestroy(plane_event);
+	// The snapshot line buffers are freed with m_Allocations below.
+	(void)hipFree(snap_dev);
+	(void)hipHostFree(snap_host);
+	if (snap_evaluated)
+		(void)hipEventDestroy(snap_evaluated);
+	if (snap_done)
+		(void)hipEventDestroy(snap_done);
+	if (plane_event)
+		(void)hipEventDestroy(plane_event);
 	for (size_t n=0; n<m_Allocations.size(); ++n)
 		(void)hipFree(m_Allocations.at(n));
 	for (std::set<void*>::iterator it=m_Pinned.begin(); it!=m_Pinned.end(); ++it)
@@ -399,7 +409,7 @@ GPU_Backend_HIP* GPU_Backend_HIP::New(int device)
 		(void)hipGetLastError();
 		return NULL;
 	}
-	Impl* impl = new Impl();
+	auto impl = std::make_unique<Impl>();
 	impl->ctx = std::make_shared<HIP_Context>();
 	impl->ctx->device = device;
 	hipDeviceProp_t prop;
@@ -423,7 +433,6 @@ GPU_Backend_HIP* GPU_Backend_HIP::New(int device)
 	{
 		std::cerr << "GPU_Backend_HIP: no kernels for " << impl->ctx->name << " (" << prop.gcnArchName
 		          << ") in this build, which is for " << OPENEMS_HIP_ARCHITECTURES << std::endl;
-		delete impl;
 		return NULL;
 	}
 #endif
@@ -447,18 +456,19 @@ GPU_Backend_HIP* GPU_Backend_HIP::New(int device)
 		std::cerr << "GPU_Backend_HIP: no kernels for " << impl->ctx->name << arch
 		          << " in this build: " << hipGetErrorString(err) << std::endl;
 		(void)hipGetLastError();
-		delete impl;
 		return NULL;
 	}
-	return new GPU_Backend_HIP(impl);
+	impl->InitEvents();
+	return new GPU_Backend_HIP(impl.release());
 }
 
 GPU_Backend* GPU_Backend_HIP::NewSubGridBackend()
 {
 	d->ctx->MakeCurrent();   // the events of Impl belong to the current device
-	Impl* impl = new Impl();
+	auto impl = std::make_unique<Impl>();
 	impl->ctx = d->ctx;
-	return new GPU_Backend_HIP(impl);
+	impl->InitEvents();
+	return new GPU_Backend_HIP(impl.release());
 }
 
 GPU_Backend_HIP::GPU_Backend_HIP(Impl* impl)

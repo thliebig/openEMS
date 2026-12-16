@@ -434,14 +434,56 @@ grid.SetDeltaUnit(1e-3)
 for d in 'xyz':
     grid.SetLines(d, range(10))
 csx.AddExcitation('ex', 0, [0, 0, 1]).AddBox([4, 4, 4], [4, 4, 6])
-fdtd.Run(sys.argv[1], verbose=0, engine='gpu', **eval(sys.argv[2]))
+fdtd.Run(sys.argv[1], verbose=0, engine=sys.argv[3], **eval(sys.argv[2]))
 """
 
 
-def _run_gpu_engine(tmp, kw, env):
-    return subprocess.run([sys.executable, '-c', _GPU_ENGINE_SCRIPT, os.path.join(tmp, 'sim'), repr(kw)],
+def _run_gpu_engine(tmp, kw, env, engine='gpu'):
+    return subprocess.run([sys.executable, '-c', _GPU_ENGINE_SCRIPT, os.path.join(tmp, 'sim'), repr(kw), engine],
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           universal_newlines=True, env=env, cwd=tmp)
+
+
+class Test_GPUSplit(unittest.TestCase):
+    def test_integer_lists(self):
+        for key in ('gpu_devices', 'gpu_domain_cuts'):
+            with self.subTest(key=key):
+                with self.assertRaises(TypeError):
+                    openEMS()._SetLibraryArguments({key: [0, 1.5]})
+                with self.assertRaises(ValueError):
+                    openEMS()._SetLibraryArguments({key: []})
+
+    def test_split_kernel_timing(self):
+        # Use the same device pair as Engine_Compare, or two contexts on one GPU.
+        devices = os.environ.get('OPENEMS_TEST_GPU_DEVICES', '0,0').split(',')[:2]
+        if len(devices) != 2:
+            self.skipTest('requires two GPU partitions')
+        env = dict(os.environ, OPENEMS_HIP_KERNEL_TIMES='1')
+        with tempfile.TemporaryDirectory() as tmp:
+            out = _run_gpu_engine(tmp, {'gpu_devices': [int(d) for d in devices],
+                                        'gpu_domain_cuts': [0, 4, 10]}, env)
+        if '2 parts: HIP' not in out.stdout:
+            self.skipTest('requires the HIP backend')
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertIn('HIP kernel times', out.stderr)
+        self.assertIn('op_excitation', out.stderr)
+
+    def test_invalid_split(self):
+        cases = [
+            ({'gpu_devices': '0,'}, 'not a comma separated list'),
+            ({'gpu_devices': [0, -1]}, 'not a comma separated list'),
+            ({'gpu_devices': [0, 4294967296]}, 'not a comma separated list'),
+            ({'gpu_device': 0}, 'use one of them'),
+            ({'gpu_domain_cuts': [0, 10]}, '3 x lines for 2 devices'),
+            ({'gpu_domain_cuts': [0, 5, 9]}, 'from 0 to the number of x lines'),
+            ({'gpu_domain_cuts': [0, 2, 10]}, 'fewer than 3 x lines'),
+            ({'gpu_devices': [0, 0, 0], 'gpu_domain_cuts': [0, 6, 3, 10]}, 'fewer than 3 x lines'),
+        ]
+        for options, message in cases:
+            with self.subTest(options=options), tempfile.TemporaryDirectory() as tmp:
+                kw = {'gpu_devices': [0, 0], **options}
+                out = _run_gpu_engine(tmp, kw, os.environ, 'gpu-reference')
+                self.assertIn(message, out.stderr)
 
 
 class Test_GPUPlugins(unittest.TestCase):
