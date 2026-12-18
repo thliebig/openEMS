@@ -420,6 +420,52 @@ class Test_FDDumpRequest(unittest.TestCase):
         np.testing.assert_allclose(f0[0], f0[1], rtol=0, atol=1e-6*np.abs(f0[1]).max())
 
 
+_SHEET_SCRIPT = """
+import sys
+import numpy as np
+from CSXCAD import ContinuousStructure
+from openEMS.openEMS import openEMS
+fdtd = openEMS(NrTS=10, EndCriteria=0)
+fdtd.SetGaussExcite(1e9, 1e9)
+fdtd.SetBoundaryCond(['PEC'] * 6)
+csx = ContinuousStructure()
+fdtd.SetCSX(csx)
+grid = csx.GetGrid()
+grid.SetDeltaUnit(1e-3)
+for d in 'xyz':
+    grid.SetLines(d, np.linspace(-10, 10, 21))
+csx.AddExcitation('ex', 0, [0, 0, 1]).AddBox([0, 0, -2], [0, 0, 2])
+sheet = csx.AddConductingSheet('sheet', conductivity=5.8e7, thickness=35e-6)
+# curved: the z edges at (5, 0), (3, 4), ... lie on it
+ids = [sheet.AddCylindricalShell([0, 0, -5], [0, 0, 5], radius=5, shell_width=0).GetID()]
+# tilted (z = x) and flat (z = 0) open surfaces
+for z in ([-8, 8, 8, -8], [0, 0, 0, 0]):
+    ph = sheet.AddPolyhedron()
+    for v in zip([-8, 8, 8, -8], [-8, -8, 8, 8], z):
+        ph.AddVertex(*v)
+    ph.AddFace([0, 1, 2])
+    ph.AddFace([0, 2, 3])
+    ids.append(ph.GetID())
+print('ids', *ids)
+fdtd.Run(sys.argv[1], verbose=0)
+"""
+
+
+class Test_ConductingSheet(unittest.TestCase):
+    def test_only_in_a_mesh_plane(self):
+        # the sheet model only for a sheet in a mesh plane: curved and tilted ones fall back to PEC
+        with tempfile.TemporaryDirectory() as tmp:
+            out = subprocess.run([sys.executable, '-c', _SHEET_SCRIPT, os.path.join(tmp, 'sim')],
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 universal_newlines=True, check=True, cwd=tmp)
+        curved, tilted, flat = out.stdout.split('ids')[1].split()[:3]
+        pec = lambda i: any('(ID: {})'.format(i) in line and 'fallback to PEC' in line
+                            for line in out.stderr.splitlines())
+        self.assertTrue(pec(curved), out.stderr)
+        self.assertTrue(pec(tilted), out.stderr)
+        self.assertFalse(pec(flat), out.stderr)
+
+
 _GPU_ENGINE_SCRIPT = """
 import sys
 from CSXCAD import ContinuousStructure

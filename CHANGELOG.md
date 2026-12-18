@@ -119,6 +119,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   put up to about 0.5 % of its source voltage on the axis.
 - A conducting sheet with a zero conductivity or thickness, or with a 3D
   primitive, reports its fallback to PEC once, not once for every mesh edge.
+- A conducting sheet on a revolved polygon falls back to PEC, like other
+  curved sheets, instead of being modelled as a flat sheet. On a flat open
+  polyhedron in a mesh plane, e.g. from an STL file, it gets the sheet model
+  instead of PEC.
 
 ### Build
 
