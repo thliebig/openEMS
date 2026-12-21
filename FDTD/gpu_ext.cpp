@@ -329,7 +329,7 @@ public:
 		m_Op.index = Upload(m_B, m_List.Sorted(flat));
 		m_Op.ilv = up(op->v_RLC_ilv);
 		m_Op.i2v = up(op->v_RLC_i2v);
-		m_Op.vvd = up(op->v_RLC_vvd);
+		m_Op.share = up(op->v_RLC_share);
 		m_Op.vv1 = up(op->v_RLC_vv1);
 		m_Op.vv2 = up(op->v_RLC_vv2);
 		m_Op.vj1 = up(op->v_RLC_vj1);

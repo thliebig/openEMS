@@ -138,12 +138,12 @@ void Engine_Ext_LumpedRLC::Apply2VoltagesImpl(EngType* eng, unsigned int ts, con
 	m_Index.ForEach(box, [&](size_t pIdx)
 	{
 		// Calculate updated node voltage, with series and parallel additions
-		Vd0[pIdx] = (op->v_RLC_vvd[pIdx])*(
-						Vd0[pIdx] - v_Il[pIdx]					// Addition for Parallel inductor
+		const FDTD_FLOAT Y = Vd0[pIdx] - v_Il[pIdx]					// Addition for Parallel inductor
 						+ (op->v_RLC_vv1[pIdx])*Vd1[pIdx]
 						+ (op->v_RLC_vv2[pIdx])*Vd2[pIdx]
 						+ (op->v_RLC_vj1[pIdx])*J1[pIdx]
-						+ (op->v_RLC_vj2[pIdx])*J2[pIdx]);
+						+ (op->v_RLC_vj2[pIdx])*J2[pIdx];
+		Vd0[pIdx] = Y - (op->v_RLC_share[pIdx])*Y;
 
 		// Update J[0]
 		J0[pIdx] =	(op->v_RLC_jv0[pIdx])*Vd0[pIdx] + (op->v_RLC_jv1[pIdx])*Vd1[pIdx] + (op->v_RLC_jv2[pIdx])*Vd2[pIdx]

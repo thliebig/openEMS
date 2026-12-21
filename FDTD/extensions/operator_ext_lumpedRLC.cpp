@@ -40,7 +40,7 @@ Operator_Ext_LumpedRLC::Operator_Ext_LumpedRLC(Operator* op) : Operator_Extensio
 	v_RLC_i2v = NULL;
 
 	// Series circuit coefficients
-	v_RLC_vvd	= NULL;
+	v_RLC_share	= NULL;
 	v_RLC_vv1	= NULL;
 	v_RLC_vv2	= NULL;
 	v_RLC_vj1	= NULL;
@@ -62,7 +62,7 @@ Operator_Ext_LumpedRLC::Operator_Ext_LumpedRLC(Operator* op, Operator_Ext_Lumped
 {
 	RLC_count = 0;
 	v_RLC_ilv = NULL; v_RLC_i2v = NULL;
-	v_RLC_vvd = NULL; v_RLC_vv1 = NULL; v_RLC_vv2 = NULL; v_RLC_vj1 = NULL; v_RLC_vj2 = NULL;
+	v_RLC_share = NULL; v_RLC_vv1 = NULL; v_RLC_vv2 = NULL; v_RLC_vj1 = NULL; v_RLC_vj2 = NULL;
 	v_RLC_jv0 = NULL; v_RLC_jv1 = NULL; v_RLC_jv2 = NULL; v_RLC_jj1 = NULL; v_RLC_jj2 = NULL;
 	v_RLC_dir = NULL;
 	v_RLC_pos = NULL;
@@ -77,7 +77,7 @@ Operator_Ext_LumpedRLC::~Operator_Ext_LumpedRLC()
 		delete[] v_RLC_i2v;
 
 		// Series circuit coefficients
-		delete[] v_RLC_vvd;
+		delete[] v_RLC_share;
 		delete[] v_RLC_vv1;
 		delete[] v_RLC_vv2;
 		delete[] v_RLC_vj1;
@@ -124,7 +124,7 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 	std::vector<double>  v_ilv;
 	std::vector<double>	v_i2v;
 
-	std::vector<double>	v_vvd;
+	std::vector<double>	v_share;
 	std::vector<double>	v_vv1;
 	std::vector<double>	v_vv2;
 	std::vector<double>	v_vj1;
@@ -147,7 +147,7 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 	v_ilv.clear();
 	v_i2v.clear();
 
-	v_vvd.clear();
+	v_share.clear();
 	v_vv1.clear();
 	v_vv2.clear();
 	v_vj1.clear();
@@ -372,7 +372,7 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 									// Update coefficients with respect to the parallel inductance
 									v_ilv.push_back((L > 0) ? dT/dL : 0.0);
 
-									v_vvd.push_back(1.0);
+									v_share.push_back(0.0);
 									v_vv1.push_back(0.0);
 									v_vv2.push_back(0.0);
 									v_vj1.push_back(0.0);
@@ -420,7 +420,7 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 									// node takes Cd*(Vd[n]-Vd[n-1])/dT = I - (J[n]+J[n-1])/2, with
 									// J[n] from above
 									const double k = 0.5*dT/Cd;
-									v_vvd.push_back(1.0/(1.0 + k*jv0));
+									v_share.push_back(k*jv0/(1.0 + k*jv0));
 									v_vv1.push_back(-k*jv1);
 									v_vv2.push_back(-k*jv2);
 									v_vj1.push_back(-k*(jj1 + 1.0));
@@ -507,7 +507,7 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 		v_RLC_i2v 	= new FDTD_FLOAT[RLC_count];
 
 		// Series circuit coefficients
-		v_RLC_vvd = new FDTD_FLOAT[RLC_count];
+		v_RLC_share = new FDTD_FLOAT[RLC_count];
 		v_RLC_vv1 = new FDTD_FLOAT[RLC_count];
 		v_RLC_vv2 = new FDTD_FLOAT[RLC_count];
 		v_RLC_vj1 = new FDTD_FLOAT[RLC_count];
@@ -528,7 +528,7 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 		COPY_V2A(v_ilv, v_RLC_ilv);
 		COPY_V2A(v_i2v, v_RLC_i2v);
 
-		COPY_V2A(v_vvd,v_RLC_vvd);
+		COPY_V2A(v_share,v_RLC_share);
 		COPY_V2A(v_vv1,v_RLC_vv1);
 		COPY_V2A(v_vv2,v_RLC_vv2);
 		COPY_V2A(v_vj1,v_RLC_vj1);

@@ -68,8 +68,10 @@ protected:
 	FDTD_FLOAT		*v_RLC_i2v;
 
 	// Series circuit coefficients
-	// Vd[n] = vvd*(V + vv1*Vd[n-1] + vv2*Vd[n-2] + vj1*J[n-1] + vj2*J[n-2]), V the engine's update
-	FDTD_FLOAT		*v_RLC_vvd;
+	// Vd[n] = Y - share*Y, Y = V + vv1*Vd[n-1] + vv2*Vd[n-2] + vj1*J[n-1] + vj2*J[n-2], V the engine's update,
+	// share = x/(1 + x) with x = jv0*dT/(2 Cd). Not the factor 1/(1 + x): (1 + x) times it must be 1, or the
+	// element gains or loses energy every timestep, and near 1 a float misses that by up to 3e-8
+	FDTD_FLOAT		*v_RLC_share;
 	FDTD_FLOAT		*v_RLC_vv1;
 	FDTD_FLOAT		*v_RLC_vv2;
 	FDTD_FLOAT		*v_RLC_vj1;
