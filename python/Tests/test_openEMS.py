@@ -81,6 +81,10 @@ class Test_Constructor(unittest.TestCase):
         fdtd = openEMS(CellConstantMaterial=1)
         self.assertIsNotNone(fdtd)
 
+    def test_seamless_metal(self):
+        fdtd = openEMS(SeamlessMetal=True)
+        self.assertIsNotNone(fdtd)
+
     def test_multigrid(self):
         fdtd = openEMS(MultiGrid=[10.0])
         self.assertIsNotNone(fdtd)

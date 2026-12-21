@@ -34,6 +34,7 @@ cdef extern from "openEMS/openems.h":
         void SetEndCriteria(double val)
         void SetOverSampling(int val)
         void SetCellConstantMaterial(bool val)
+        void SetSeamlessMetal(bool val)
 
         void SetCylinderCoords(bool val)
         void SetupCylinderMultiGrid(string val)

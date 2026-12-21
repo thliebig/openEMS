@@ -134,6 +134,7 @@ void openEMS::Reset()
 	CylinderCoords = false;
 	m_CC_MultiGrid.clear();
 	m_CellConstantMaterial=false;
+	m_SeamlessMetal=false;
 	endCrit = 1e-6;
 	m_OverSampling = 4;
 
@@ -1062,6 +1063,10 @@ bool openEMS::Parse_XML_FDTDSetup(TiXmlElement* FDTD_Opts)
 	if (FDTD_Opts->QueryIntAttribute("CellConstantMaterial",&ihelp)==TIXML_SUCCESS)
 		this->SetCellConstantMaterial(ihelp==1);
 
+	// check for metal meshed without gaps
+	if (FDTD_Opts->QueryIntAttribute("SeamlessMetal",&ihelp)==TIXML_SUCCESS)
+		this->SetSeamlessMetal(ihelp==1);
+
 	TiXmlElement* BC = FDTD_Opts->FirstChildElement("BoundaryCond");
 	if (BC==NULL)
 	{
@@ -1198,6 +1203,8 @@ bool openEMS::Write2XML(TiXmlNode* rootNode)
 	fdtd.SetAttribute("OverSampling", this->m_OverSampling);
 	if (this->m_CellConstantMaterial)
 		fdtd.SetAttribute("CellConstantMaterial", this->m_CellConstantMaterial);
+	if (this->m_SeamlessMetal)
+		fdtd.SetAttribute("SeamlessMetal", this->m_SeamlessMetal);
 
 
 	TiXmlElement exc("Excitation");
@@ -1377,6 +1384,7 @@ int openEMS::SetupFDTD()
 		if (g_settings.GetVerboseLevel()>0)
 			cout << "Enabling constant cell material assumption." << endl;
 	}
+	FDTD_Op->SetSeamlessMetal(m_SeamlessMetal);
 
 	if (m_Exc==NULL)
 	{

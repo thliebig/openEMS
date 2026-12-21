@@ -65,6 +65,7 @@ cdef class openEMS:
     :param TimeStepFactor: reduce the timestep by a given factor (>0 to <=1)
     :param TimeStepMethod: 1 or 3 chose timestep method (1=CFL, 3=Rennigs (default))
     :param CellConstantMaterial: set to 1 to assume a material is constant inside a cell (material probing in cell center). Required for SAR, see :meth:`SetCellConstantMaterial`.
+    :param SeamlessMetal:  set to True to mesh metal without gaps, see :meth:`SetSeamlessMetal`.
     """
     @staticmethod
     def WelcomeScreen():
@@ -106,6 +107,9 @@ cdef class openEMS:
         if 'CellConstantMaterial' in kw:
             self.SetCellConstantMaterial(kw['CellConstantMaterial'])
             del kw['CellConstantMaterial']
+        if 'SeamlessMetal' in kw:
+            self.SetSeamlessMetal(kw['SeamlessMetal'])
+            del kw['SeamlessMetal']
         if 'MultiGrid' in kw:
             self.SetMultiGrid(kw['MultiGrid'])
             del kw['MultiGrid']
@@ -165,6 +169,23 @@ cdef class openEMS:
         :param val: bool -- Enable or Disable (default disabled)
         """
         self.thisptr.SetCellConstantMaterial(val)
+
+    def SetSeamlessMetal(self, val):
+        """ SetSeamlessMetal(val)
+
+        Mesh metal without gaps: each surface goes to the nearest mesh
+        planes, and what is connected stays connected. A sheet stays open at
+        its rim, a solid is closed. By default an edge of the mesh is metal if
+        its midpoint is inside, which leaves stray edges on curved, rotated or
+        imported bodies and can lose metal thinner than a cell.
+
+        This is the default for every metal that does not say so itself;
+        ``CSX.AddMetal(name, seamless=...)`` decides for one of them. Conducting
+        sheets are not affected, and it needs a Cartesian mesh.
+
+        :param val: bool -- Enable or Disable (default disabled)
+        """
+        self.thisptr.SetSeamlessMetal(val)
 
     def SetCoordSystem(self, val):
         """ SetCoordSystem(val)

@@ -35,6 +35,8 @@
 #include "extensions/operator_ext_excitation.h"
 #include "Common/processfields.h"
 #include "tools/vtk_file_writer.h"
+#include "surface_snap.h"
+#include "CSPropMetal.h"
 #include "fparser.hh"
 #include "extensions/operator_ext_excitation.h"
 
@@ -2513,6 +2515,39 @@ double Operator::CalcTimestep_Var3()
 bool Operator::CalcPEC()
 {
 	unsigned int numThreads = GetBuildThreads();
+
+	std::vector<CSProperties*> seamless;
+	for (CSProperties* prop : CSX->GetPropertyByType(CSProperties::METAL))
+	{
+		CSPropMetal* metal = prop->ToMetal();
+		if (metal==NULL)
+			continue;
+		if (metal->GetType()==CSProperties::METAL)
+		{
+			if (metal->GetSeamless(m_SeamlessMetal))
+				seamless.push_back(metal);
+		}
+		else if (metal->GetSeamless())
+			cerr << "Operator::CalcPEC: Warning: seamless is not supported for the conducting sheet \"" << metal->GetName() << "\", it is meshed by its edges" << endl;
+	}
+	if (!seamless.empty() && (m_MeshType!=CARTESIAN))
+	{
+		cerr << "Operator::CalcPEC: Warning: seamless metal needs a Cartesian mesh, the metal is meshed by its edges" << endl;
+		seamless.clear();
+	}
+	std::unique_ptr<SurfaceSnap> snap;
+	if (!seamless.empty())
+	{
+		std::vector<double> lines[3];
+		for (int n=0; n<3; ++n)
+			lines[n].assign(discLines[n], discLines[n]+numLines[n]);
+		snap.reset(new SurfaceSnap(CSX, lines, numThreads));
+		snap->Run(seamless);
+		if (g_settings.GetVerboseLevel()>0)
+			snap->ShowStat(cout);
+		m_Snap = snap.get();
+	}
+
 	std::vector<unsigned int> start, stop;
 	CalcStartStopLines(numThreads, start, stop);
 
@@ -2534,6 +2569,7 @@ bool Operator::CalcPEC()
 	}
 
 	CalcPEC_Curves();
+	m_Snap = NULL;
 
 	return true;
 }
@@ -2555,16 +2591,26 @@ void Operator::CalcPEC_Range(unsigned int startX, unsigned int stopX, unsigned i
 			{
 				for (int n=0; n<3; ++n)
 				{
-					GetYeeCoords(n,pos,coord,false);
-					CSProperties* prop = CSX->GetPropertyByCoordPriority(coord, vPrims, true);
-					if (prop)
+					// on or inside seamless metal, or in metal that is meshed by its edges
+					bool pec = m_Snap && m_Snap->IsConductorEdge(n, pos);
+					if (!pec || m_Snap->HasEdgePrimitives())
 					{
-						if (prop->GetType()==CSProperties::METAL) //set to PEC
+						GetYeeCoords(n,pos,coord,false);
+						CSPrimitives* prim = NULL;
+						CSProperties* prop = CSX->GetPropertyByCoordPriority(coord, vPrims, false, &prim);
+						// a snapped primitive is used if it gave something, not by the edges in it
+						if (prop && !(m_Snap && m_Snap->IsSnapped(prim)))
 						{
-							SetVV(n,pos[0],pos[1],pos[2], 0 );
-							SetVI(n,pos[0],pos[1],pos[2], 0 );
-							++counter[n];
+							if (!prim->GetPrimitiveUsed())
+								prim->SetPrimitiveUsed(true);
+							pec |= prop->GetType()==CSProperties::METAL;
 						}
+					}
+					if (pec) //set to PEC
+					{
+						SetVV(n,pos[0],pos[1],pos[2], 0 );
+						SetVI(n,pos[0],pos[1],pos[2], 0 );
+						++counter[n];
 					}
 				}
 			}
@@ -2578,6 +2624,11 @@ void Operator::CalcPEC_Curves()
 	double p1[3];
 	double p2[3];
 	Grid_Path path;
+	auto setPEC = [&](size_t t) {
+		SetVV(path.dir.at(t),path.posPath[0].at(t),path.posPath[1].at(t),path.posPath[2].at(t), 0 );
+		SetVI(path.dir.at(t),path.posPath[0].at(t),path.posPath[1].at(t),path.posPath[2].at(t), 0 );
+		++m_Nr_PEC[path.dir.at(t)];
+	};
 	std::vector<CSProperties*> vec_prop = CSX->GetPropertyByType(CSProperties::METAL);
 	for (size_t p=0; p<vec_prop.size(); ++p)
 	{
@@ -2596,13 +2647,28 @@ void Operator::CalcPEC_Curves()
 					if (path.dir.size()>0)
 						prim->SetPrimitiveUsed(true);
 					for (size_t t=0; t<path.dir.size(); ++t)
-					{
-						SetVV(path.dir.at(t),path.posPath[0].at(t),path.posPath[1].at(t),path.posPath[2].at(t), 0 );
-						SetVI(path.dir.at(t),path.posPath[0].at(t),path.posPath[1].at(t),path.posPath[2].at(t), 0 );
-						++m_Nr_PEC[path.dir.at(t)];
-					}
+						setPEC(t);
 				}
 			}
+		}
+	}
+	if (!m_Snap)
+		return;
+	// the thin bodies of seamless metal: unlike a curve only where they win by their priority
+	for (const SurfaceSnap::Segment& seg : m_Snap->GetSegments())
+	{
+		std::copy(seg.p[0], seg.p[0]+3, p1);
+		std::copy(seg.p[1], seg.p[1]+3, p2);
+		path = FindPath(p1,p2);
+		for (size_t t=0; t<path.dir.size(); ++t)
+		{
+			unsigned int pos[3] = {path.posPath[0].at(t), path.posPath[1].at(t), path.posPath[2].at(t)};
+			double coord[3];
+			GetYeeCoords(path.dir.at(t), pos, coord, false);
+			if (!m_Snap->SegmentWins(seg, coord))
+				continue;
+			setPEC(t);
+			m_Snap->GetPrimitive(seg)->SetPrimitiveUsed(true);
 		}
 	}
 }

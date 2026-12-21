@@ -7,6 +7,8 @@ set(TESTS
   test_arraylib
   test_engine_plan
   test_cell_model
+  test_exact_predicates
+  test_surface_snap
 )
 
 foreach(test ${TESTS})

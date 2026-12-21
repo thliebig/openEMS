@@ -71,6 +71,8 @@ public:
 	void SetEndCriteria(double val) {endCrit=val;}
 	void SetOverSampling(int val) {m_OverSampling=val;}
 	void SetCellConstantMaterial(bool val) {m_CellConstantMaterial=val;}
+	//! Mesh metal without gaps, unless its property says otherwise
+	void SetSeamlessMetal(bool val) {m_SeamlessMetal=val;}
 
 	void SetCylinderCoords(bool val) {CylinderCoords=val;}
 	void SetupCylinderMultiGrid(std::vector<double> val) {m_CC_MultiGrid=val;}
@@ -163,6 +165,7 @@ protected:
 	double endCrit;
 	int m_OverSampling;
 	bool m_CellConstantMaterial;
+	bool m_SeamlessMetal;
 	Operator* FDTD_Op;
 	Engine* FDTD_Eng;
 	Engine_Ext_SteadyState* Eng_Ext_SSD; //!< non-owning observer; owned/deleted by the engine (m_Eng_exts)

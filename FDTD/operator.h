@@ -39,6 +39,7 @@ class Operator_Ext_Excitation;
 class Engine;
 class GPU_Backend;
 class TiXmlElement;
+class SurfaceSnap;
 
 //! Basic FDTD-operator
 class Operator : public Operator_Base
@@ -131,6 +132,9 @@ public:
 
 	//! Set operator to assume a constant material inside a cell (material probing in the cell center)
 	void SetCellConstantMaterial() {m_MatAverageMethod=CentralCell;}
+
+	//! Set whether a metal that does not say so itself (CSPropMetal::SetSeamless()) is meshed without gaps, see SurfaceSnap
+	void SetSeamlessMetal(bool val) {m_SeamlessMetal=val;}
 
 	virtual double GetNumberCells() const;
 
@@ -310,6 +314,9 @@ protected:
 	virtual bool CalcPEC();
 	virtual void CalcPEC_Range(unsigned int startX, unsigned int stopX, unsigned int* counter);	//internal to CalcPEC
 	virtual void CalcPEC_Curves();	//internal to CalcPEC
+	bool m_SeamlessMetal = false;
+	//! while CalcPEC() runs: the seamless metal, see SurfaceSnap
+	SurfaceSnap* m_Snap = NULL;
 
 	//Calc timestep only internal use
 	int m_TimeStepVar;
