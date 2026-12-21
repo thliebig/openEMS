@@ -55,14 +55,13 @@ Engine_Plan Engine_Plan::Flat(const unsigned int numLines[3], unsigned int numTh
 	return plan;
 }
 
-//! The tile borders along an axis of \a N lines, tiles of \a width lines: 0, width, ..., N, a short last tile folded into the one before
+//! The tile borders along an axis of \a N lines, tiles of \a width lines at least, equally wide to a line
 static std::vector<unsigned int> TileBorders(unsigned int N, unsigned int width)
 {
 	const unsigned int tiles = Engine_BlockedPlan::TileCount(N, width);
 	std::vector<unsigned int> border;
-	for (unsigned int i=0; i<tiles; ++i)
-		border.push_back(i*width);
-	border.push_back(N);
+	for (unsigned int i=0; i<=tiles; ++i)
+		border.push_back((unsigned long long)i*N/tiles);
 	return border;
 }
 

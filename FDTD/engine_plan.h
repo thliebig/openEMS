@@ -90,7 +90,7 @@ struct Engine_BlockedPlan
 	std::vector< std::vector< std::vector<Engine_Step> > > phases;   //!< [phase][thread] its steps
 
 	unsigned int GetNumThreads() const {return phases.empty() ? 0 : phases[0].size();}
-	//! The tiles of \a width lines along an axis of \a N lines: a short last tile is folded into the one before
+	//! The tiles of \a width lines at least along an axis of \a N lines; the lines left over are spread over the tiles
 	static unsigned int TileCount(unsigned int N, unsigned int width) {return (std::max)(1u, N/(std::max)(1u, width));}
 
 	//! Parallelograms of \a widthS lines along \a splitAxis by \a widthM along \a midAxis, one tile after the other, for a single thread (a GPU)
@@ -102,8 +102,8 @@ struct Engine_BlockedPlan
 	  no wedges are needed, but the tiles run in order, along the mid axis
 	  first, each through all k timesteps; one phase. The first tile of an axis
 	  starts at line 0 at every step, the last reaches its end. Needs widths
-	  >= 2k+1; a short last tile is folded into the one before; a width of
-	  the whole axis does not cut it.
+	  >= 2k+1, the tiles are equally wide to a line; a width of the whole
+	  axis does not cut it.
 	  */
 	static Engine_BlockedPlan Parallelograms(const unsigned int numLines[3], int splitAxis, int midAxis,
 	                                         unsigned int widthS, unsigned int widthM, unsigned int k);
@@ -118,7 +118,7 @@ struct Engine_BlockedPlan
 	  timesteps on its own: four barriers per block, and the tile size no longer
 	  grows with the cross-section. The pieces of a phase are dealt to the
 	  threads in order, about the same number of cells each. Needs widths
-	  >= 2k+1; a short last tile is folded into the one before.
+	  >= 2k+1, the tiles are equally wide to a line.
 	  */
 	static Engine_BlockedPlan Tiles(const unsigned int numLines[3], unsigned int numThreads, int splitAxis, int midAxis,
 	                                unsigned int widthS, unsigned int widthM, unsigned int k);

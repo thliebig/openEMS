@@ -217,6 +217,19 @@ int main()
 						const unsigned int tS = std::max(1u, numLines[S]/std::max(p[1], 2*p[0]+1));
 						const unsigned int tM = std::max(1u, numLines[M]/std::max(p[2], 2*p[0]+1));
 						CHECK(plan.tiles[0]==tS && plan.tiles[1]==tM, what.str() << ": " << plan.tiles[0] << "x" << plan.tiles[1] << " tiles, not " << tS << "x" << tM);
+						// the first voltages of the cores are whole tiles
+						for (int a : {S, M})
+						{
+							unsigned int lo = numLines[a], hi = 0;
+							for (const auto& steps : plan.phases[0])
+								for (const Engine_Step& st : steps)
+									if (st.volt && (st.t==0))
+									{
+										lo = std::min(lo, st.box.stop[a]-st.box.start[a]);
+										hi = std::max(hi, st.box.stop[a]-st.box.start[a]);
+									}
+							CHECK(hi<=lo+1, what.str() << ": tiles of " << lo << " to " << hi << " lines along " << "xyz"[a]);
+						}
 						CHECK(plan.GetNumThreads()==threads, what.str() << ": " << plan.GetNumThreads() << " threads in the plan");
 						CHECK(plan.phases.size()<=4, what.str() << ": " << plan.phases.size() << " phases");
 						CheckBlocked(plan, numLines, what.str());
