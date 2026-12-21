@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -122,6 +123,22 @@ struct Engine_BlockedPlan
 	  */
 	static Engine_BlockedPlan Tiles(const unsigned int numLines[3], unsigned int numThreads, int splitAxis, int midAxis,
 	                                unsigned int widthS, unsigned int widthM, unsigned int k);
+	//! Trapezoids of \a width lines at least along \a splitAxis, each swept along \a midAxis by a wavefront on one thread
+	/*!
+	  The cores and the wedges of Tiles() along the split axis only, in two
+	  phases. A thread takes its piece along the mid axis in slabs of SLAB
+	  lines, one after the other, each through all k timesteps, a line down per
+	  timestep (as the tiles of Parallelograms()). So a line stays in the cache
+	  from its first to its last timestep of a phase: it is read from memory
+	  twice per block, not once in each of the four phases of Tiles(). But only
+	  the split axis feeds the threads: with fewer tiles than threads some are
+	  idle. The tiles are a multiple of the threads if there are enough.
+	  */
+	static Engine_BlockedPlan Wavefronts(const unsigned int numLines[3], unsigned int numThreads, int splitAxis, int midAxis,
+	                                     unsigned int width, unsigned int k);
+	enum {SLAB = 2};   //!< the lines a wavefront advances by along the mid axis
+	//! The tiles of Wavefronts() along a split axis of \a N lines
+	static unsigned int WavefrontCount(unsigned int N, unsigned int width, unsigned int numThreads);
 };
 
 //! The blocked plans an engine offers its thread pool (Engine::BuildBlockedPlans())
@@ -132,7 +149,8 @@ struct Engine_BlockedPlan
   window the pool runs, at the start of the run, candidates for that many
   seconds each (after a warm-up of \a start): \a start, then on to the next
   as long as each is faster than the one before; if already the one after
-  \a start is slower, from \a start towards the first. Then the flat sweep,
+  \a start is slower, from \a start towards the first. Then each of the last
+  \a others candidates, which are not part of that search, and the flat sweep,
   and it keeps the fastest: the blocked and the flat sweep compute the same,
   so it may switch between two chunks of the trials. Without a window it runs
   \a start.
@@ -140,7 +158,9 @@ struct Engine_BlockedPlan
 struct Engine_BlockedChoice
 {
 	std::vector< std::vector<Engine_BlockedPlan> > candidates;
+	std::vector<std::string> names;   //!< of each candidate, for the report of the trials
 	unsigned int start = 0;    //!< the candidate expected fastest
+	unsigned int others = 0;   //!< the candidates at the end that are of another kind, all tried
 	double trialSeconds = 0;   //!< 0: no trials, \a start
 };
 
@@ -148,9 +168,10 @@ struct Engine_BlockedChoice
 /*!
   For OPENEMS_CPU_TBLOCK and OPENEMS_GPU_TBLOCK. Returns false if the variable is
   unset or empty (the engine chooses), true with \a tiles empty for "0". Throws
-  std::invalid_argument for anything else.
+  std::invalid_argument for anything else. With \a waves a tile may end in "w"
+  (Engine_BlockedPlan::Wavefronts()), which sets its entry there.
   */
-bool Engine_TilesFromEnv(const char* name, std::vector< std::pair<unsigned int, unsigned int> >& tiles);
+bool Engine_TilesFromEnv(const char* name, std::vector< std::pair<unsigned int, unsigned int> >& tiles, std::vector<bool>* waves=NULL);
 //! The number the environment variable \a name sets, \a fallback if it is unset or empty; throws std::invalid_argument if it is no number, negative, or 0 and not \a zero
 double Engine_NumberFromEnv(const char* name, double fallback, bool zero);
 

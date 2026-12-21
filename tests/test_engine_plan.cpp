@@ -236,6 +236,37 @@ int main()
 					}
 			}
 
+	// wavefronts: a multiple of the threads as tiles if there are enough lines, and at the ends of the mid axis
+	// two lines at least in every voltage box (the Mur hooks), also of the shorter blocks
+	for (const auto& numLines : tsizes)
+		for (int S=0; S<3; ++S)
+			for (int M=0; M<3; ++M)
+			{
+				if (M==S)
+					continue;
+				for (const auto& p : kww)
+					for (unsigned int threads : {1u, 2u, 3u, 8u})
+						for (unsigned int k=p[0]; k>=2; --k)
+						{
+							std::ostringstream what;
+							what << numLines[0] << "x" << numLines[1] << "x" << numLines[2] << ", wavefronts along " << "xyz"[M] << ", split "
+							     << "xyz"[S] << ", k " << k << ", width " << p[1] << ", " << threads << " threads";
+							const Engine_BlockedPlan plan = Engine_BlockedPlan::Wavefronts(numLines, threads, S, M, p[1], k);
+							const unsigned int count = std::max(1u, numLines[S]/std::max(p[1], 2*k+1));
+							CHECK(plan.tiles[0]==((count>threads) ? count/threads*threads : count), what.str() << ": " << plan.tiles[0] << " tiles");
+							CHECK(plan.k==k && plan.GetNumThreads()==threads, what.str() << ": k " << plan.k << ", " << plan.GetNumThreads() << " threads");
+							CHECK(plan.phases.size()<=2, what.str() << ": " << plan.phases.size() << " phases");
+							bool thin = false;
+							for (const auto& phase : plan.phases)
+								for (const auto& steps : phase)
+									for (const Engine_Step& st : steps)
+										if (st.volt && ((st.box.start[M]==0) || (st.box.stop[M]==numLines[M])))
+											thin = thin || (st.box.stop[M]-st.box.start[M]<2);
+							CHECK(!thin, what.str() << ": a single line at an end of the mid axis");
+							CheckBlocked(plan, numLines, what.str());
+						}
+			}
+
 	if (fails==0)
 		std::cout << "all Engine_Plan checks passed\n";
 	return fails ? 1 : 0;
