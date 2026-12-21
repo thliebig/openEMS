@@ -282,6 +282,15 @@ static void TestCorner()
 	const int k = errors.Best();
 	Check("corner poles", thick[k].w_k==foil[k].w_k, "different branch frequencies");
 	Check("corner fit", errors.worst[k]<0.015, "common grid exceeds 1.5 %");
+
+	const auto rough = FitConnectedFaces(SIGMA_CU, {18e-6, 100e-6}, 1e-6, 95e9, CornerFrequencies(95e9, 8));
+	GridErrors shared;
+	for (const Fits& face : rough)
+		shared.Add(face);
+	const int grid = shared.Best();
+	Check("rough corner fit", shared.worst[grid]<0.03, "common grid exceeds 3 %");
+	Check("rough corner plane", std::abs(rough[0][grid].d_ref-rough[1][grid].d_ref)<1e-15,
+	      "different shifts at a shared edge");
 }
 
 int main()

@@ -159,7 +159,7 @@ protected:
 		double thickness;
 		std::array<bool, SurfaceImpedance::NumGrids> used = {};
 	};
-	std::vector<FaceFit> FitFaces(const std::vector<FitKey>& keys) const;
+	std::vector<FaceFit> FitFaces(const std::vector<FitKey>& keys, const Contributions& edges) const;
 	void BuildCoefficients(const std::vector<unsigned int>* pos, Contributions& contributions,
 	                       EdgeStates& state, std::vector<FaceFit>& faces);
 	void ReportFits(const std::vector<FaceFit>& faces) const;

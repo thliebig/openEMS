@@ -78,6 +78,10 @@ std::vector<double> CornerFrequencies(double f_max, int num);
   */
 Fits FitFace(double sigma, double t, double rq, double f_max, const std::vector<double>& w_k);
 
+//! Choose a common reference plane for rough faces sharing edges.
+std::vector<Fits> FitConnectedFaces(double sigma, const std::vector<double>& thickness,
+                                    double rq, double f_max, const std::vector<double>& w_k);
+
 }
 
 #endif // SURFACE_IMPEDANCE_H

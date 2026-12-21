@@ -230,10 +230,10 @@ bool Operator_Ext_SurfaceImpedance::AddContributions(const SurfaceEdge& edge, Th
 		int e = dirs[1-m]; // the other direction, normal of a face lying along the segment
 		for (int s=0; s<2; ++s)
 		{
-			// Match ConductingSheet at a 2D border, including on graded meshes.
+			// Match ConductingSheet at a sheet or subcell border, including on graded meshes.
 			// Each occupied side contributes half the dual width.
 			double width = h[d][s];
-			if (sheet && thin[1-m] && (covered[m][0]!=covered[m][1]))
+			if (thin[1-m] && (covered[m][0]!=covered[m][1]))
 				width = covered[m][s] ? (h[d][0]+h[d][1])/2 : 0;
 			else if (!covered[m][s])
 				width = InsideLength(coord, d, 2*s-1, width, prims);
@@ -247,7 +247,7 @@ bool Operator_Ext_SurfaceImpedance::AddContributions(const SurfaceEdge& edge, Th
 				if (thick[1-m]<0)
 					thick[1-m] = std::max(0.0, Arc(e, coord, InsideLength(coord, e, -1, h[e][0], prims) + InsideLength(coord, e, +1, h[e][1], prims)) - 2*tol)*delta;
 				double t = thick[1-m];
-				if (t <= tol*delta)
+				if (sheet && t <= tol*delta)
 					t = prop->GetThickness(); // a 2D primitive
 				if (t<=0)
 				{
@@ -424,14 +424,43 @@ void Operator_Ext_SurfaceImpedance::DisableInteriorCurrents(const EdgeStates& st
 		m_numH += numH[t];
 }
 
-std::vector<Operator_Ext_SurfaceImpedance::FaceFit> Operator_Ext_SurfaceImpedance::FitFaces(const std::vector<FitKey>& keys) const
+std::vector<Operator_Ext_SurfaceImpedance::FaceFit> Operator_Ext_SurfaceImpedance::FitFaces(const std::vector<FitKey>& keys, const Contributions& edges) const
 {
 	const auto poles = SurfaceImpedance::CornerFrequencies(m_f_max, NumBranches);
 	std::vector<FaceFit> faces(keys.size());
-	ParallelForEach(keys.size(), m_Op->GetBuildThreads(), [&](unsigned int, size_t f) {
-		CSPropConductingSheet* prop = keys[f].prop;
+	// Link thickness fits that meet at a shared edge of the conductor.
+	std::vector<size_t> parent(keys.size());
+	for (size_t f=0; f<keys.size(); ++f)
+	{
+		parent[f] = f;
 		faces[f].thickness = FitThickness(keys[f]);
-		faces[f].grids = SurfaceImpedance::FitFace(prop->GetConductivity(), faces[f].thickness, std::max(prop->GetRoughness(), 0.0), m_f_max, poles);
+	}
+	auto root = [&](size_t i) {
+		while (parent[i]!=i)
+			i = parent[i] = parent[parent[i]];
+		return i;
+	};
+	for (const auto& pos : edges)
+		for (const auto& edge : pos)
+			for (size_t i=1; i<edge.size(); ++i)
+				if (edge[i].fit_index!=edge[0].fit_index && edge[0].fit.prop->GetRoughness()>0)
+					parent[root(edge[i].fit_index)] = root(edge[0].fit_index);
+
+	std::vector<std::vector<size_t>> groups(keys.size());
+	for (size_t f=0; f<keys.size(); ++f)
+		groups[root(f)].push_back(f);
+	ParallelForEach(groups.size(), m_Op->GetBuildThreads(), [&](unsigned int, size_t f) {
+		const auto& group = groups[f];
+		if (group.empty())
+			return;
+		CSPropConductingSheet* prop = keys[f].prop;
+		const double sigma = prop->GetConductivity(), rq = std::max(prop->GetRoughness(), 0.0);
+		std::vector<double> thickness;
+		for (size_t i : group)
+			thickness.push_back(faces[i].thickness);
+		auto fits = SurfaceImpedance::FitConnectedFaces(sigma, thickness, rq, m_f_max, poles);
+		for (size_t i=0; i<group.size(); ++i)
+			faces[group[i]].grids = std::move(fits[i]);
 	});
 	for (size_t f=0; f<faces.size(); ++f)
 		if (faces[f].grids[0].a.empty())
@@ -631,11 +660,12 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 	if (v_contrib.empty())
 		return false;
 
-	auto faces = FitFaces(fitKeys);
+	auto faces = FitFaces(fitKeys, v_contrib);
 	BuildCoefficients(v_pos, v_contrib, state, faces);
-	CompensateReferencePlanes(v_pos, v_contrib, state);
-
+	// Exclude interior currents before selecting H groups. Otherwise the
+	// coupled post-update can drive a current disabled in the main update.
 	DisableInteriorCurrents(state, numLines, numThreads);
+	CompensateReferencePlanes(v_pos, v_contrib, state);
 
 	ReportFits(faces);
 	if (m_numComp>0)

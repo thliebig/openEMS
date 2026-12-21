@@ -42,6 +42,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   the end.
 - 3D `ConductingSheet` bodies now model conductor loss on their surfaces.
   Set `Roughness` to include surface roughness on bodies or 2D sheets.
+  A 2D sheet shares one electric field between both faces and omits the
+  sidewalls. Use a mesh-resolved body when edge loss or phase matters.
   Without a maximum excitation frequency, both bodies and rough sheets
   behave as perfect conductors.
 

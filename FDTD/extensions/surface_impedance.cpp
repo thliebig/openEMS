@@ -248,21 +248,13 @@ static Fit FitGrid(const std::vector<double>& f, const std::vector<cplx>& Zm, do
 	return best;
 }
 
-Fits FitFace(double sigma, double t, double rq, double f_max, const std::vector<double>& w_k)
+static Fits FitPoles(const std::vector<double>& f, const std::vector<cplx>& Zm,
+                     double rq, const std::vector<double>& w_k, double shift)
 {
-	const int numF = 100;
-	std::vector<double> f(numF);
-	std::vector<cplx> Zm(numF);
-	for (int i=0; i<numF; ++i)
-	{
-		f[i] = f_max/1000*std::pow(1000.0, (double)i/(numF-1));
-		Zm[i] = FaceImpedance(f[i], sigma, t, rq);
-	}
-
 	// Changing the reference plane can exceed the H cell compensation allowed
 	// by the timestep. Keep it fixed while refining the pole locations.
 	Fits fits;
-	fits[0] = FitGrid(f, Zm, rq, w_k, -1);
+	fits[0] = FitGrid(f, Zm, rq, w_k, shift);
 	for (int i=1; i<NumGrids; ++i)
 	{
 		if (fits[0].a.empty() || w_k.size()<2)
@@ -278,6 +270,52 @@ Fits FitFace(double sigma, double t, double rq, double f_max, const std::vector<
 		fits[i] = FitGrid(f, Zm, rq, poles, fits[0].d_ref);
 	}
 	return fits;
+}
+
+Fits FitFace(double sigma, double t, double rq, double f_max, const std::vector<double>& w_k)
+{
+	return FitConnectedFaces(sigma, {t}, rq, f_max, w_k).front();
+}
+
+std::vector<Fits> FitConnectedFaces(double sigma, const std::vector<double>& thickness,
+                                    double rq, double f_max, const std::vector<double>& w_k)
+{
+	// Parallel admittances at a corner have one series inductance to remove.
+	// Score each plane on the worst face at a common set of poles.
+	std::vector<double> f(100);
+	std::vector<std::vector<cplx>> Z(thickness.size(), std::vector<cplx>(f.size()));
+	for (size_t i=0; i<f.size(); ++i)
+	{
+		f[i] = f_max/1000*std::pow(1000.0, double(i)/(f.size()-1));
+		for (size_t j=0; j<thickness.size(); ++j)
+			Z[j][i] = FaceImpedance(f[i], sigma, thickness[j], rq);
+	}
+	if (thickness.size()==1)
+		return {FitPoles(f, Z.front(), rq, w_k, -1)};
+
+	double error = std::numeric_limits<double>::max();
+	std::vector<Fits> best(thickness.size());
+	for (int step=0; step<=16; ++step)
+	{
+		GridErrors errors;
+		std::vector<Fits> trial;
+		for (const auto& spectrum : Z)
+		{
+			trial.push_back(FitPoles(f, spectrum, rq, w_k, step*0.25*rq));
+			errors.Add(trial.back());
+		}
+		const double worst = errors.worst[errors.Best()];
+		if (worst<error)
+		{
+			error = worst;
+			best.swap(trial);
+			// Prefer a short shift once the common grid meets the smooth
+			// fit target. Larger shifts consume more timestep margin.
+			if (error<=0.015)
+				break;
+		}
+	}
+	return best;
 }
 
 void GridErrors::Add(const Fits& fits)
