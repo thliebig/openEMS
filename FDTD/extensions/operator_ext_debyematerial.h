@@ -53,7 +53,8 @@
 
   and the cell's total decrement is just sum_k (W_k^(n+1) - W_k^n). V^(n+1)
   appears on the right, so the implicit term is folded in per cell: with
-  S = sum_k d_k, the single stored coefficient is 1/(1+S). See
+  S = sum_k d_k, V^(n+1) = Y/(1+S) of the raw voltage Y, and the single stored
+  coefficient is the poles' share S/(1+S) of Y (v_share_ADE). See
   Engine_Ext_DebyeMaterial for the resulting update.
   */
 class Operator_Ext_DebyeMaterial : public Operator_Ext_Dispersive
@@ -112,9 +113,11 @@ protected:
 	//! Array setup: coeff[N_poles][direction][index]
 	FDTD_FLOAT ***v_drive_ADE;
 
-	//! Implicit solve factor 1/(1 + sum_k v_drive_ADE_k), which turns the raw
-	//! updated voltage into V^(n+1). Array setup: coeff[direction][index]
-	FDTD_FLOAT **v_solve_ADE;
+	//! The poles' share S/(1 + S) of the raw updated voltage Y, S = sum_k v_drive_ADE_k:
+	//! V^(n+1) = Y - share*Y. Not the factor 1/(1 + S): (1 + S) times it must be 1, or
+	//! the voltage grows or decays every timestep, and near 1 a float misses that by
+	//! more than a weak pole's S. Array setup: coeff[direction][index]
+	FDTD_FLOAT **v_share_ADE;
 };
 
 #endif // OPERATOR_EXT_DEBYEMATERIAL_H

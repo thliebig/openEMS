@@ -41,7 +41,7 @@ Operator_Ext_DebyeMaterial::Operator_Ext_DebyeMaterial(Operator* op) : Operator_
 	m_PoleCount = 0;
 	v_relax_ADE = NULL;
 	v_drive_ADE = NULL;
-	v_solve_ADE = NULL;
+	v_share_ADE = NULL;
 }
 
 Operator_Ext_DebyeMaterial::Operator_Ext_DebyeMaterial(Operator* op, Operator_Ext_DebyeMaterial* op_ext) : Operator_Ext_Dispersive(op,op_ext)
@@ -49,7 +49,7 @@ Operator_Ext_DebyeMaterial::Operator_Ext_DebyeMaterial(Operator* op, Operator_Ex
 	m_PoleCount = 0;
 	v_relax_ADE = NULL;
 	v_drive_ADE = NULL;
-	v_solve_ADE = NULL;
+	v_share_ADE = NULL;
 }
 
 void Operator_Ext_DebyeMaterial::DeleteArrays()
@@ -72,11 +72,11 @@ void Operator_Ext_DebyeMaterial::DeleteArrays()
 	v_relax_ADE = NULL;
 	v_drive_ADE = NULL;
 
-	if (v_solve_ADE!=NULL)
+	if (v_share_ADE!=NULL)
 		for (int n=0; n<3; ++n)
-			delete[] v_solve_ADE[n];
-	delete[] v_solve_ADE;
-	v_solve_ADE = NULL;
+			delete[] v_share_ADE[n];
+	delete[] v_share_ADE;
+	v_share_ADE = NULL;
 }
 
 Operator_Ext_DebyeMaterial::~Operator_Ext_DebyeMaterial()
@@ -112,7 +112,7 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 	struct Cells
 	{
 		std::vector<unsigned int> pos[3];
-		std::vector<FDTD_FLOAT> solve[3];
+		std::vector<FDTD_FLOAT> share[3];
 		std::vector<std::vector<FDTD_FLOAT> > relax[3], drive[3];
 	};
 	std::atomic<bool> warn_once(true);
@@ -228,7 +228,7 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 				for (int n=0; n<3; ++n)
 				{
 					c.pos[n].push_back(pos[n]);
-					c.solve[n].push_back(1.0/(1.0 + S[n]));
+					c.share[n].push_back(S[n]/(1.0 + S[n]));
 					for (int o=0; o<m_PoleCount; ++o)
 					{
 						c.relax[n][o].push_back(relax[n][o]);
@@ -257,7 +257,7 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 	m_LM_pos = new unsigned int**[1];
 	m_LM_pos[0] = new unsigned int*[3];
 
-	v_solve_ADE = new FDTD_FLOAT*[3];
+	v_share_ADE = new FDTD_FLOAT*[3];
 	v_relax_ADE  = new FDTD_FLOAT**[m_PoleCount];
 	v_drive_ADE   = new FDTD_FLOAT**[m_PoleCount];
 	for (int o=0; o<m_PoleCount; ++o)
@@ -268,7 +268,7 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 	for (int n=0; n<3; ++n)
 	{
 		m_LM_pos[0][n] = new unsigned int[count];
-		v_solve_ADE[n] = new FDTD_FLOAT[count];
+		v_share_ADE[n] = new FDTD_FLOAT[count];
 		for (int o=0; o<m_PoleCount; ++o)
 		{
 			v_relax_ADE[o][n] = new FDTD_FLOAT[count];
@@ -285,7 +285,7 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 		for (int n=0; n<3; ++n)
 		{
 			std::copy(c.pos[n].begin(), c.pos[n].end(), m_LM_pos[0][n]+offset);
-			std::copy(c.solve[n].begin(), c.solve[n].end(), v_solve_ADE[n]+offset);
+			std::copy(c.share[n].begin(), c.share[n].end(), v_share_ADE[n]+offset);
 			for (int o=0; o<m_PoleCount; ++o)
 			{
 				std::copy(c.relax[n][o].begin(), c.relax[n][o].end(), v_relax_ADE[o][n]+offset);

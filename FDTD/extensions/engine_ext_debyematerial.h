@@ -38,7 +38,7 @@ class Operator_Ext_DebyeMaterial;
         W_k    = h_k
     main voltage update    (V becomes V_raw)
     DoPostVoltageUpdates   (V_raw visible, V^n gone)
-        V^(n+1) = inv (V_raw - g);  volt_ADE[0] = V_raw - V^(n+1)
+        Y = V_raw - g;  V^(n+1) = Y - share Y;  volt_ADE[0] = V_raw - V^(n+1)
         W_k   += d_k V^(n+1)
     Apply2Voltages          (inherited from Engine_Ext_Dispersive)
         V     -= volt_ADE[0]

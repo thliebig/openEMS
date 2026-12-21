@@ -109,7 +109,8 @@ void Engine_Ext_DebyeMaterial::DoPostVoltageUpdatesImpl(EngType* eng, const Engi
 		{
 			FDTD_FLOAT v_raw = eng->EngType::GetVolt(n,pos[0][i],pos[1][i],pos[2][i]);
 			// solved for the V^(n+1) the poles themselves depend on
-			FDTD_FLOAT volt = (v_raw - volt_pre_ADE[n][i]) * m_Op_Ext_Deb->v_solve_ADE[n][i];
+			FDTD_FLOAT volt = v_raw - volt_pre_ADE[n][i];
+			volt -= m_Op_Ext_Deb->v_share_ADE[n][i]*volt;
 			volt_ADE[0][n][i] = v_raw - volt;   // what Apply2Voltages() subtracts
 			// V^(n+1) is now known, so the pole states can be finished
 			for (int o=0; o<poles; ++o)

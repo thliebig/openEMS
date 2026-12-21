@@ -101,9 +101,12 @@ static ENGINE_CPU_NOINLINE void UpdateRunDisp(const CellModel_Run& run, const Ce
 			X[k] = vv*X[k] + a*gf[k]*(A[k] - A[k+dA] - B[k] + B[k+dB]);
 		if (set.nd>0)
 		{
-			const float solve = set.solve;
+			const float share = set.share;
 			for (unsigned int k=c0; k<c1; ++k)
-				X[k] = (X[k] - pre[k-c0])*solve;
+			{
+				const float y = X[k] - pre[k-c0];
+				X[k] = y - share*y;
+			}
 			for (unsigned int p=0; p<set.nd; ++p)
 			{
 				const float kd = D[p].k_ext;

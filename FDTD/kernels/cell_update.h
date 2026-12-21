@@ -67,7 +67,7 @@ typedef uchar uint8_t;
 struct CM_Comp
 {
 	float uvv, ufo, ufn;      //!< UPML
-	float solve;              //!< DISP: Debye solve
+	float share;              //!< DISP: the Debye poles' share (CellModel_Set::share)
 	int32_t p0;               //!< UPML_PROFILE: profile index of z = 0 (set.offset - run.start), DISP: first pole
 	uint16_t state;           //!< first float of this component in the node's state slot
 	uint8_t nl, nd;           //!< DISP: Drude/Lorentz poles, Debye poles
@@ -195,7 +195,8 @@ CM_FN float cm_apply_component(CM_GLOBAL const CM_Combo& cb, CM_PRIVATE const CM
 		X0 = cb.vv[n]*X0 + a*gf*curl;
 		if (c.nd>0)
 		{
-			X0 = (X0 - pre)*c.solve;
+			X0 = X0 - pre;
+			X0 = X0 - c.share*X0;
 			if (store)
 				for (unsigned int p=0; p<c.nd; ++p)
 					sout[(jd+p)*ns + slot] += D[p].k_ext*X0;

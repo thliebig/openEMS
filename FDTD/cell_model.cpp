@@ -404,7 +404,7 @@ void CellModel::FreeDispersive()
 				if (D->v_drive_ADE)
 					free3(D->v_drive_ADE[o]);
 			}
-			free3(D->v_solve_ADE);
+			free3(D->v_share_ADE);
 		}
 	}
 }
@@ -444,6 +444,7 @@ void CellModel::GetCellPoles(int f, int n, const unsigned int pos[3], CellKey& k
 		const int64_t i = d.cells[0].Find(lin);
 		if (i<0)
 			continue;
+		double S = 0;
 		for (int o=0; o<D->m_PoleCount; ++o)
 		{
 			const float drive = D->v_drive_ADE[o][n][i];
@@ -453,9 +454,11 @@ void CellModel::GetCellPoles(int f, int n, const unsigned int pos[3], CellKey& k
 			p.k_int = D->v_relax_ADE[o][n][i];
 			p.k_ext = RoundMantissa(drive);
 			p.k_lor = 0;
+			S += p.k_ext;
 		}
+		// v_share_ADE of the rounded drives: (1 + S)(1 - share) = 1 as far as a float holds it
 		if (key.nd>0)
-			key.solve = RoundMantissa(D->v_solve_ADE[n][i]);
+			key.share = (float)(S/(1.0 + S));
 	}
 }
 
@@ -549,7 +552,7 @@ uint32_t CellModel::CellKey::Hash() const
 	mix(&ufn, sizeof(ufn));
 	mix(&nl, sizeof(nl));
 	mix(&nd, sizeof(nd));
-	mix(&solve, sizeof(solve));
+	mix(&share, sizeof(share));
 	mix(poles, NumPoles()*sizeof(CellModel_Pole));
 	return h;
 }
@@ -564,7 +567,7 @@ CellModel::CellKey CellModel::GetCellKey(int f, int n, const unsigned int pos[3]
 	key.sign = 0;
 	key.uvv = key.ufo = key.ufn = 0;
 	key.nl = key.nd = 0;
-	key.solve = 1;
+	key.share = 0;
 	std::memset(key.poles, 0, sizeof(key.poles));
 	unsigned int loc[3];
 	const Operator_Ext_UPML* upml = FindUPML(pos, loc);
@@ -712,7 +715,7 @@ void CellModel::BuildLines(int f, int n, int A, int B, uint32_t chunk, unsigned 
 				}
 				std::vector<float> pk;
 				pk.push_back(key.nl);
-				pk.push_back(key.solve);
+				pk.push_back(key.share);
 				for (int p=0; p<key.NumPoles(); ++p)
 				{
 					pk.push_back(key.poles[p].k_int);
@@ -733,7 +736,7 @@ void CellModel::BuildLines(int f, int n, int A, int B, uint32_t chunk, unsigned 
 					set.offset = (uint32_t)P.poles.size();
 					set.nl = key.nl;
 					set.nd = key.nd;
-					set.solve = key.solve;
+					set.share = key.share;
 					P.poles.insert(P.poles.end(), key.poles, key.poles+key.NumPoles());
 					it = P.setIndex.insert(std::make_pair(sk, (uint32_t)P.sets.size())).first;
 					P.sets.push_back(set);
@@ -796,7 +799,6 @@ void CellModel::BuildLines(int f, int n, int A, int B, uint32_t chunk, unsigned 
 					CellModel_Set set = CellModel_Set();
 					set.cls = CellModel_Set::UPML_PROFILE;
 					set.m = 1;   // the kernel's a is then the slow factor, the profile has m
-					set.solve = 1;
 					set.offset = pit->second;
 					it = P.setIndex.insert(std::make_pair(sk, (uint32_t)P.sets.size())).first;
 					P.sets.push_back(set);
@@ -1076,14 +1078,14 @@ void CellModel::Dump(const std::string& filename) const
 			std::vector<double> tab;
 			for (const CellModel_Set& s : c.sets)
 			{
-				const double row[10] = {(double)s.cls, s.m, s.vv, s.uvv, s.ufo, s.ufn, (double)s.offset, (double)s.nl, (double)s.nd, s.solve};
+				const double row[10] = {(double)s.cls, s.m, s.vv, s.uvv, s.ufo, s.ufn, (double)s.offset, (double)s.nl, (double)s.nd, s.share};
 				tab.insert(tab.end(), row, row+10);
 			}
 			if (!c.sets.empty())
 			{
 				size_t dims[2] = {c.sets.size(), 10};
 				ok &= h5.WriteData("sets", tab.data(), 2, dims);
-				ok &= h5.WriteAttribute(cg + "/sets", "columns", std::string("class, m, vv, uvv, ufo, ufn, offset, nl, nd, solve"));
+				ok &= h5.WriteAttribute(cg + "/sets", "columns", std::string("class, m, vv, uvv, ufo, ufn, offset, nl, nd, share"));
 			}
 			tab.clear();
 			for (const CellModel_Run& r : c.runs)

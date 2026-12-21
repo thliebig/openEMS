@@ -182,7 +182,7 @@ GPU_CellModel::GPU_CellModel(const CellModel& model, const unsigned int lines[3]
 						cc.uvv = set.uvv;
 						cc.ufo = set.ufo;
 						cc.ufn = set.ufn;
-						cc.solve = set.solve;
+						cc.share = set.share;
 						cc.nl = set.nl;
 						cc.nd = set.nd;
 						cc.p0 = key.p0[n];

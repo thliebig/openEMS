@@ -37,7 +37,7 @@ struct CellModel_Set
 	float uvv, ufo, ufn;   //!< UPML: Operator_Ext_UPML::vv, vvfo, vvfn (ii, iifo, iifn); vv and m are the main update on the flux
 	uint32_t offset;       //!< DISP: its first pole in CellModel_Component::poles; UPML_PROFILE: its first cell in profile
 	uint8_t nl, nd;        //!< DISP: the number of Drude/Lorentz poles, then of Debye poles
-	float solve;           //!< DISP: the implicit solve of the Debye poles (Operator_Ext_DebyeMaterial::v_solve_ADE), 1 without
+	float share;           //!< DISP: the Debye poles' share of the raw voltage (Operator_Ext_DebyeMaterial::v_share_ADE), 0 without
 	Class cls;
 };
 

@@ -203,13 +203,13 @@ protected:
 		int sign;
 		float uvv, ufo, ufn;   //!< UPML only, else 0
 		uint8_t nl, nd;        //!< DISP: the Drude/Lorentz poles, then the Debye poles (CellModel_Set); the others 0
-		float solve;           //!< DISP: CellModel_Set::solve, 1 without Debye poles
-		CellModel_Pole poles[2*MAX_POLES];   //!< k_ext, k_lor and solve rounded to 20 bits of mantissa
+		float share;           //!< DISP: CellModel_Set::share, 0 without Debye poles
+		CellModel_Pole poles[2*MAX_POLES];   //!< k_ext and k_lor rounded to 20 bits of mantissa
 		int NumPoles() const {return nl+nd;}
 		bool operator==(const CellKey& o) const
 		{
 			if (!(cls==o.cls && vv==o.vv && q==o.q && sign==o.sign && uvv==o.uvv && ufo==o.ufo && ufn==o.ufn
-			      && nl==o.nl && nd==o.nd && solve==o.solve))
+			      && nl==o.nl && nd==o.nd && share==o.share))
 				return false;
 			for (int p=0; p<NumPoles(); ++p)
 				if (!(poles[p].k_int==o.poles[p].k_int && poles[p].k_ext==o.poles[p].k_ext && poles[p].k_lor==o.poles[p].k_lor))
@@ -256,7 +256,7 @@ protected:
 	//! a lossless current whose curl voltages are all IsZeroVolt()
 	bool IsInertCurr(int n, const unsigned int pos[3]) const;
 
-	//! Build(): what identifies a coefficient set (class, vv, q, sign, uvv, ufo, ufn, nl, solve and the poles)
+	//! Build(): what identifies a coefficient set (class, vv, q, sign, uvv, ufo, ufn, nl, share and the poles)
 	typedef std::tuple<int, float, int64_t, int, float, float, float, std::vector<float> > SetKey;
 	//! Build(): what a chunk of the lines of a component found: its sets (the runs refer to them) and UPML profiles
 	struct BuildPart
