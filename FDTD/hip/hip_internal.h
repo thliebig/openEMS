@@ -74,6 +74,7 @@ void HIP_Check(hipError_t err, const char* what);
 struct HIP_Context
 {
 	int device;
+	hipEvent_t timing_start = NULL, timing_stop = NULL;
 	hipStream_t stream;
 	hipStream_t copy_stream;   //!< downloads of field snapshots, overlapping the work (see GPU_Backend_HIP::SnapshotFields())
 	std::string name;
@@ -82,6 +83,10 @@ struct HIP_Context
 
 	HIP_Context();
 	~HIP_Context();
+
+	//! Make the device current on this thread: a launch, allocation or copy on a stream of another device
+	//! fails (a grid split over several devices, see GPU_Backend_Split)
+	void MakeCurrent() const;
 };
 
 //! State of one grid
@@ -89,7 +94,7 @@ struct GPU_Backend_HIP::Impl
 {
 	std::shared_ptr<HIP_Context> ctx;
 
-	HIP_GridDim dim;
+	HIP_GridDim dim = {0, 0, 0};   //!< none before Init()
 	size_t numCells;    //!< nx*ny*nz, the field buffers hold 3*numCells values
 	unsigned int max_grid_z = 65535;   //!< the most blocks of a launch along z (x lines of the main updates)
 
@@ -122,8 +127,8 @@ struct GPU_Backend_HIP::Impl
 	size_t snap_nv, snap_n;           //!< number of raw voltages, of all raw values
 	float* snap_dev;                  //!< the raw values
 	float* snap_host;                 //!< the downloaded raw values
-	hipEvent_t snap_evaluated;       //!< snap_dev is written
-	hipEvent_t snap_done;            //!< the download is done
+	hipEvent_t snap_evaluated = NULL;       //!< snap_dev is written
+	hipEvent_t snap_done = NULL;            //!< the download is done
 	bool snap_taken;                  //!< a download from snap_dev was started
 	void FreeSnapshots();
 
@@ -139,16 +144,22 @@ struct GPU_Backend_HIP::Impl
 	void* UploadRegion(const Engine_GatherRegion& region, HIP_GatherRegion& dev);
 	std::vector<FieldDFT> field_dfts;
 
+	//! Orders the plane copies between the backends of a split grid with their work (see GPU_Backend_HIP::SendPlane())
+	hipEvent_t plane_event = NULL;
+
 	Impl();
+	void InitEvents();
 	~Impl();
 
-	hipStream_t Stream() const {return ctx->stream;}
+	//! The work stream, with its device made current: every launch and copy on it takes it from here
+	hipStream_t Stream() const {ctx->MakeCurrent(); return ctx->stream;}
 
 	//! Device buffer of \a count elements, initialized with \a host or zero; freed with this Impl
 	template <typename T>
 	T* Alloc(size_t count, const T* host=NULL)
 	{
 		T* ptr = NULL;
+		ctx->MakeCurrent();
 		HIP_Check(hipMalloc(&ptr, std::max(count, (size_t)1)*sizeof(T)), "hipMalloc");
 		m_Allocations.push_back(ptr);
 		// on the work stream: it does not synchronize with the legacy default stream
@@ -166,6 +177,7 @@ struct GPU_Backend_HIP::Impl
 	T* TryAlloc(size_t count)
 	{
 		T* ptr = NULL;
+		ctx->MakeCurrent();
 		if (hipMalloc(&ptr, std::max(count, (size_t)1)*sizeof(T))!=hipSuccess)
 		{
 			(void)hipGetLastError();   // not sticky, but reported by the next CheckLaunch()
@@ -180,6 +192,7 @@ struct GPU_Backend_HIP::Impl
 	{
 		if (ptr==NULL)
 			return;
+		ctx->MakeCurrent();
 		m_Allocations.erase(std::remove(m_Allocations.begin(), m_Allocations.end(), ptr), m_Allocations.end());
 		(void)hipFree(ptr);
 	}
@@ -208,8 +221,8 @@ protected:
 struct HIP_KernelTimes
 {
 	static bool Enabled();
-	static void Begin(hipStream_t stream);
-	static void End(hipStream_t stream, const char* name);
+	static void Begin(HIP_Context& ctx);
+	static void End(HIP_Context& ctx, const char* name);
 };
 
 //! Launch \a kernel with one thread per (i,j,k) on the stream of \a d; the kernel checks its bounds
@@ -221,11 +234,11 @@ void HIP_Launch(GPU_Backend_HIP::Impl* d, const char* name, Kernel kernel, size_
 	dim3 block = GPU_Backend_HIP::Impl::Block(ni, nj);
 	const bool timed = HIP_KernelTimes::Enabled();
 	if (timed)
-		HIP_KernelTimes::Begin(d->Stream());
+		HIP_KernelTimes::Begin(*d->ctx);
 	kernel<<<GPU_Backend_HIP::Impl::Grid(block, ni, nj, nk), block, 0, d->Stream()>>>(args...);
 	d->CheckLaunch(name);
 	if (timed)
-		HIP_KernelTimes::End(d->Stream(), name);
+		HIP_KernelTimes::End(*d->ctx, name);
 }
 
 #endif // HIP_INTERNAL_H
