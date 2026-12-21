@@ -63,11 +63,12 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 	// fallbacks to PEC, reported once each after the scan instead of once per edge
 	std::set<unsigned int> zeroValue;  // property IDs
 	std::set<unsigned int> unsupported;  // primitive IDs
+	std::set<unsigned int> roughIgnored;  // property IDs
 
 	using Model = ConductingSheetModels::Model;
 	std::map<CSPrimitives*, std::array<double,6>> boxes;
 	for (const auto& [prim, model] : m_Models->byPrimitive)
-		if (model==Model::SmoothSheet)
+		if (model==Model::Sheet)
 			prim->GetBoundBox(boxes[prim].data());
 
 	// the sheet edges of one x line
@@ -129,7 +130,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 							return;
 						}
 						const Model model = m_Models->byPrimitive.at(cs_sheet);
-						if (ConductingSheetModels::UsesSurfaceImpedance(model))
+						if (model==Model::Body)
 							continue;
 						line.used.insert(cs_sheet);
 
@@ -185,6 +186,8 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 			prim->SetPrimitiveUsed(true);
 			if (m_Models->byPrimitive.at(prim)==Model::PEC)
 				unsupported.insert(prim->GetID());
+			else if (static_cast<CSPropConductingSheet*>(prim->GetProperty())->GetRoughness()>0)
+				roughIgnored.insert(prim->GetProperty()->GetID());
 		}
 	}
 	ls.clear();
@@ -193,6 +196,8 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 		cerr << "Operator_Ext_ConductingSheet::BuildExtension: ConductingSheet primitive " << id
 		     << " has dimension " << m_Op->GetGeometryCSX()->GetPrimitiveByID(id)->GetDimension()
 		     << ", falling back to PEC!" << endl;
+	for (unsigned int id : roughIgnored)
+		cerr << "Operator_Ext_ConductingSheet::BuildExtension: Warning: Roughness is modeled on 3D bodies only, ignored on the sheets of \"" << m_Op->GetGeometryCSX()->GetProperty(id)->GetName() << "\"!" << endl;
 	for (unsigned int id : zeroValue)
 		cerr << "Operator_Ext_ConductingSheet::BuildExtension: Warning: Zero conductivity or thickness in conducting sheet \"" << m_Op->GetGeometryCSX()->GetProperty(id)->GetName() << "\"... fallback to PEC!" << endl;
 

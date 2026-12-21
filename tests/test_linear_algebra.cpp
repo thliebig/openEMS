@@ -47,18 +47,5 @@ int main()
 		std::cerr << "Accepted a zero column\n";
 		return 1;
 	}
-
-	// Two distinct right-hand sides catch transposed output.
-	std::vector<double> rhs = {4,7, 7,11};
-	if (!SolvePositiveDefinite({2,1,1,3}, rhs, 2) || !Close(rhs, {1,2, 2,3}))
-	{
-		std::cerr << "Wrong positive definite solution\n";
-		return 1;
-	}
-	if (SolvePositiveDefinite({1,2,2,1}, rhs, 2))
-	{
-		std::cerr << "Accepted an indefinite matrix\n";
-		return 1;
-	}
 	return 0;
 }

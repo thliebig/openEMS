@@ -16,7 +16,6 @@
 */
 
 #include "operator_ext_surfaceimpedance.h"
-#include "engine_ext_surfaceimpedance.h"
 #include "conducting_sheet.h"
 #include "FDTD/operator_cylinder.h"
 #include "tools/constants.h"
@@ -38,7 +37,7 @@ Operator_Ext_SurfaceImpedance::Operator_Ext_SurfaceImpedance(Operator* op, doubl
 {
 	m_f_max = f_max;
 	m_Cylindrical = (dynamic_cast<Operator_Cylinder*>(op)!=NULL);
-	m_numSurface = m_numFinite = m_numPEC = m_numH = m_numNoThickness = 0;
+	m_numSurface = m_numFinite = m_numPEC = m_numH = 0;
 }
 
 Operator_Ext_SurfaceImpedance::Operator_Ext_SurfaceImpedance(Operator* op, Operator_Ext_SurfaceImpedance* op_ext)
@@ -46,7 +45,7 @@ Operator_Ext_SurfaceImpedance::Operator_Ext_SurfaceImpedance(Operator* op, Opera
 {
 	m_f_max = op_ext->m_f_max;
 	m_Cylindrical = (dynamic_cast<Operator_Cylinder*>(op)!=NULL);
-	m_numSurface = m_numFinite = m_numPEC = m_numH = m_numNoThickness = 0;
+	m_numSurface = m_numFinite = m_numPEC = m_numH = 0;
 }
 
 Operator_Extension* Operator_Ext_SurfaceImpedance::Clone(Operator* op)
@@ -61,7 +60,7 @@ bool Operator_Ext_SurfaceImpedance::IsConductor(const double* coord, const std::
 	if (!prim)
 		return false;
 	const auto it = m_Models->byPrimitive.find(prim);
-	return it!=m_Models->byPrimitive.end() && ConductingSheetModels::UsesSurfaceImpedance(it->second);
+	return it!=m_Models->byPrimitive.end() && it->second==ConductingSheetModels::Model::Body;
 }
 
 bool Operator_Ext_SurfaceImpedance::IsMetal(const double* coord, const std::vector<CSPrimitives*>& prims) const
@@ -142,7 +141,7 @@ Operator_Ext_SurfaceImpedance::FitKey Operator_Ext_SurfaceImpedance::GetFitKey(C
 	FitKey key;
 	key.prop = prop;
 	key.t_index = -1;
-	if (thickness/2 < 6*rq + 15*delta_lo)
+	if (thickness/2 < SurfaceImpedance::ProfileExtent*rq + 15*delta_lo)
 		key.t_index = lround(log(thickness/1e-9)/log(1.005)); // 0.5% steps
 	return key;
 }
@@ -154,25 +153,9 @@ double Operator_Ext_SurfaceImpedance::FitThickness(const FitKey& key)
 	return 1e-9*pow(1.005, key.t_index);
 }
 
-void Operator_Ext_SurfaceImpedance::SetHCell(Contribution& c, const unsigned int* pos, const double* coord, int d, int e, bool open_forward, const double h[3][2]) const
+bool Operator_Ext_SurfaceImpedance::AddContributions(const SurfaceEdge& edge, ThreadScan& ts, std::vector<Contribution>& contrib) const
 {
-	// the H along d, half a cell off the face along e on the open side; its loop holds this edge
-	unsigned int numLines = m_Op->GetNumberOfLines(e,true);
-	if (open_forward ? (pos[e]+1>=numLines) : (pos[e]==0))
-		return;
-	double dual = Arc(d, coord, h[d][0] + h[d][1]);
-	if (dual<=0)
-		return;
-	c.h_dir = d;
-	c.h_axis = e;
-	c.h_pos[0] = pos[0]; c.h_pos[1] = pos[1]; c.h_pos[2] = pos[2];
-	if (!open_forward)
-		--c.h_pos[e];
-}
-
-bool Operator_Ext_SurfaceImpedance::AddContributions(const SurfaceEdge& edge, ThreadScan& ts, LineScan& ls, std::vector<Contribution>& contrib) const
-{
-	const auto& [n, pos, coord, sheet, prop, prims] = edge;
+	const auto& [n, pos, coord, prop, prims] = edge;
 	int dirs[2] = {(n+1)%3, (n+2)%3};
 	double len = m_Op->GetEdgeLength(n,pos)/m_Op->GetGridDelta(); // drawing units, as all lengths here
 	if (len<=0)
@@ -222,7 +205,6 @@ bool Operator_Ext_SurfaceImpedance::AddContributions(const SurfaceEdge& edge, Th
 		thin[m] = !covered[m][0] && !covered[m][1];
 	}
 
-	bool missingThickness = false;
 	// walk the four half segments of the dual face boundary, from the edge to the neighbouring cell centres
 	for (int m=0; m<2; ++m)
 	{
@@ -230,7 +212,7 @@ bool Operator_Ext_SurfaceImpedance::AddContributions(const SurfaceEdge& edge, Th
 		int e = dirs[1-m]; // the other direction, normal of a face lying along the segment
 		for (int s=0; s<2; ++s)
 		{
-			// Match ConductingSheet at a sheet or subcell border, including on graded meshes.
+			// Match ConductingSheet at a subcell border, including on graded meshes.
 			// Each occupied side contributes half the dual width.
 			double width = h[d][s];
 			if (thin[1-m] && (covered[m][0]!=covered[m][1]))
@@ -242,27 +224,18 @@ bool Operator_Ext_SurfaceImpedance::AddContributions(const SurfaceEdge& edge, Th
 				continue;
 			if (thin[1-m])
 			{
-				// a sheet: both faces open, thickness of the body along e
+				// a sheet for the mesh: both faces open, thickness of the body along e
 				// the drawing tolerance makes a body appear larger by tol on either side
 				if (thick[1-m]<0)
 					thick[1-m] = std::max(0.0, Arc(e, coord, InsideLength(coord, e, -1, h[e][0], prims) + InsideLength(coord, e, +1, h[e][1], prims)) - 2*tol)*delta;
 				double t = thick[1-m];
-				if (sheet && t <= tol*delta)
-					t = prop->GetThickness(); // a 2D primitive
 				if (t<=0)
-				{
-					missingThickness = true;
 					continue;
-				}
-				// both faces: one contribution per side
-				for (int side=0; side<2; ++side)
-				{
-					Contribution c;
-					c.fit = GetFitKey(prop, t);
-					c.weight = Lin/len;
-					SetHCell(c, pos, coord, d, e, side==1, h);
-					contrib.push_back(c);
-				}
+				// both faces
+				Contribution c;
+				c.fit = GetFitKey(prop, t);
+				c.weight = 2*Lin/len;
+				contrib.push_back(c);
 				continue;
 			}
 			// the two quarter cells on either side of this segment
@@ -275,12 +248,9 @@ bool Operator_Ext_SurfaceImpedance::AddContributions(const SurfaceEdge& edge, Th
 			Contribution c;
 			c.fit = GetFitKey(prop, t);
 			c.weight = Lin/len;
-			SetHCell(c, pos, coord, d, e, q0, h);
 			contrib.push_back(c);
 		}
 	}
-	if (missingThickness && contrib.empty())
-		++ls.numNoThickness;
 	return !contrib.empty();
 }
 
@@ -330,15 +300,13 @@ void Operator_Ext_SurfaceImpedance::ScanLine(unsigned int x, bool pec_only, Edge
 				CSPropConductingSheet* cs_prop = dynamic_cast<CSPropConductingSheet*>(prop);
 				if (!cs_prop || !prim)
 					continue;
-				const auto model = m_Models->byPrimitive.at(prim);
-				if (!ConductingSheetModels::UsesSurfaceImpedance(model))
+				if (m_Models->byPrimitive.at(prim)!=ConductingSheetModels::Model::Body)
 					continue;
 				ls.used.insert(prim);
 
 				state(n, pos[0], pos[1], pos[2]) = EdgeState::PEC;
-				const bool sheet = model==ConductingSheetModels::Model::RoughSheet;
 				if (!pec_only && !disable_edge && (cs_prop->GetConductivity()>0) &&
-				    AddContributions({n, pos, coord, sheet, cs_prop, vPrims}, ts, ls, contrib[n]))
+				    AddContributions({n, pos, coord, cs_prop, vPrims}, ts, contrib[n]))
 				{
 					state(n, pos[0], pos[1], pos[2]) = EdgeState::Surface;
 					b_pos_on = true;
@@ -424,43 +392,15 @@ void Operator_Ext_SurfaceImpedance::DisableInteriorCurrents(const EdgeStates& st
 		m_numH += numH[t];
 }
 
-std::vector<Operator_Ext_SurfaceImpedance::FaceFit> Operator_Ext_SurfaceImpedance::FitFaces(const std::vector<FitKey>& keys, const Contributions& edges) const
+std::vector<Operator_Ext_SurfaceImpedance::FaceFit> Operator_Ext_SurfaceImpedance::FitFaces(const std::vector<FitKey>& keys) const
 {
 	const auto poles = SurfaceImpedance::CornerFrequencies(m_f_max, NumBranches);
 	std::vector<FaceFit> faces(keys.size());
-	// Link thickness fits that meet at a shared edge of the conductor.
-	std::vector<size_t> parent(keys.size());
-	for (size_t f=0; f<keys.size(); ++f)
-	{
-		parent[f] = f;
-		faces[f].thickness = FitThickness(keys[f]);
-	}
-	auto root = [&](size_t i) {
-		while (parent[i]!=i)
-			i = parent[i] = parent[parent[i]];
-		return i;
-	};
-	for (const auto& pos : edges)
-		for (const auto& edge : pos)
-			for (size_t i=1; i<edge.size(); ++i)
-				if (edge[i].fit_index!=edge[0].fit_index && edge[0].fit.prop->GetRoughness()>0)
-					parent[root(edge[i].fit_index)] = root(edge[0].fit_index);
-
-	std::vector<std::vector<size_t>> groups(keys.size());
-	for (size_t f=0; f<keys.size(); ++f)
-		groups[root(f)].push_back(f);
-	ParallelForEach(groups.size(), m_Op->GetBuildThreads(), [&](unsigned int, size_t f) {
-		const auto& group = groups[f];
-		if (group.empty())
-			return;
+	ParallelForEach(keys.size(), m_Op->GetBuildThreads(), [&](unsigned int, size_t f) {
 		CSPropConductingSheet* prop = keys[f].prop;
-		const double sigma = prop->GetConductivity(), rq = std::max(prop->GetRoughness(), 0.0);
-		std::vector<double> thickness;
-		for (size_t i : group)
-			thickness.push_back(faces[i].thickness);
-		auto fits = SurfaceImpedance::FitConnectedFaces(sigma, thickness, rq, m_f_max, poles);
-		for (size_t i=0; i<group.size(); ++i)
-			faces[group[i]].grids = std::move(fits[i]);
+		faces[f].thickness = FitThickness(keys[f]);
+		faces[f].grids = SurfaceImpedance::FitFace(prop->GetConductivity(), faces[f].thickness,
+		                                            std::max(prop->GetRoughness(), 0.0), m_f_max, poles);
 	});
 	for (size_t f=0; f<faces.size(); ++f)
 		if (faces[f].grids[0].a.empty())
@@ -470,7 +410,7 @@ std::vector<Operator_Ext_SurfaceImpedance::FaceFit> Operator_Ext_SurfaceImpedanc
 	return faces;
 }
 
-void Operator_Ext_SurfaceImpedance::BuildCoefficients(const std::vector<unsigned int>* v_pos, Contributions& v_contrib,
+void Operator_Ext_SurfaceImpedance::BuildCoefficients(const std::vector<unsigned int>* v_pos, const Contributions& v_contrib,
                                                       EdgeStates& state, std::vector<FaceFit>& faces)
 {
 	const double dT = m_Op->GetTimestep();
@@ -488,7 +428,7 @@ void Operator_Ext_SurfaceImpedance::BuildCoefficients(const std::vector<unsigned
 				v_int_ADE[o][n][i] = 0;
 				v_ext_ADE[o][n][i] = 0;
 			}
-			auto& contrib = v_contrib.at(i)[n];
+			const auto& contrib = v_contrib.at(i)[n];
 			if (contrib.empty())
 				continue;
 			// Sum parallel branches only at matching poles, including at a corner
@@ -522,7 +462,6 @@ void Operator_Ext_SurfaceImpedance::BuildCoefficients(const std::vector<unsigned
 			{
 				int f = contrib[c].fit_index;
 				const SurfaceImpedance::Fit& fit = faces.at(f).grids[grid];
-				contrib[c].d_ref = fit.d_ref;
 				faces[f].used[grid] = true;
 				G += contrib[c].weight*fit.G;
 				for (int o=0; o<m_Order; ++o)
@@ -585,10 +524,7 @@ void Operator_Ext_SurfaceImpedance::ReportFits(const std::vector<FaceFit>& faces
 			cout << ": fit failed, PEC" << endl;
 			continue;
 		}
-		cout << ": max. error Re(Zs) " << err_re*100 << "%, Im(Zs) " << err_im*100 << "%";
-		if (fit.d_ref>0)
-			cout << ", referenced " << fit.d_ref*1e6 << " um outside the mean surface";
-		cout << endl;
+		cout << ": max. error Re(Zs) " << err_re*100 << "%, Im(Zs) " << err_im*100 << "%" << endl;
 	}
 }
 
@@ -598,8 +534,7 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 
 	// without a max. frequency there is no fit: PEC
 	bool pec_only = (m_f_max<=0);
-	m_CoupledH = CoupledH();
-	m_numSurface = m_numFinite = m_numPEC = m_numH = m_numNoThickness = 0;
+	m_numSurface = m_numFinite = m_numPEC = m_numH = 0;
 
 	m_Order = 0;
 	EdgeStates state("state", numLines);
@@ -626,7 +561,6 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 			m_numPEC += ls[x].numPEC[n];
 			v_pos[n].insert(v_pos[n].end(), ls[x].pos[n].begin(), ls[x].pos[n].end());
 		}
-		m_numNoThickness += ls[x].numNoThickness;
 		for (CSPrimitives* prim : ls[x].used)
 			prim->SetPrimitiveUsed(true);
 		for (size_t i=0; i<ls[x].contrib.size(); ++i)
@@ -654,22 +588,14 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 		return false;
 	}
 
-	if (m_numNoThickness>0)
-		cerr << "Operator_Ext_SurfaceImpedance::BuildExtension: Warning: " << m_numNoThickness << " edges of 2D ConductingSheet primitives without a Thickness, fallback to PEC!" << endl;
-
 	if (v_contrib.empty())
 		return false;
 
-	auto faces = FitFaces(fitKeys, v_contrib);
+	auto faces = FitFaces(fitKeys);
 	BuildCoefficients(v_pos, v_contrib, state, faces);
-	// Exclude interior currents before selecting H groups. Otherwise the
-	// coupled post-update can drive a current disabled in the main update.
 	DisableInteriorCurrents(state, numLines, numThreads);
-	CompensateReferencePlanes(v_pos, v_contrib, state);
 
 	ReportFits(faces);
-	if (m_numComp>0)
-		cout << "  reference planes compensated at " << m_numComp << " H, " << m_numCoupled << " of them coupled in " << m_CoupledH.start.size()-1 << " groups" << endl;
 	return true;
 }
 
@@ -680,30 +606,4 @@ void Operator_Ext_SurfaceImpedance::ShowStat(std::ostream &ostr) const
 	ostr << " Surface edges\t\t\t: " << m_numSurface << " (" << m_numFinite << " of finite thickness)" << endl;
 	ostr << " PEC edges inside\t\t: " << m_numPEC << endl;
 	ostr << " Disabled H edges inside\t: " << m_numH << endl;
-	ostr << " H compensated for d_ref\t: " << m_numComp << " (" << m_numCoupled << " coupled, " << m_numCompLimited << " limited)" << endl;
-}
-
-bool Operator_Ext_SurfaceImpedanceH::BuildExtension()
-{
-	for (size_t n=0; n<m_Op->GetNumberOfExtentions(); ++n)
-	{
-		auto* surface = dynamic_cast<Operator_Ext_SurfaceImpedance*>(m_Op->GetExtension(n));
-		if (!surface)
-			continue;
-
-		m_H = surface->TakeCoupledH();
-		return !m_H.dir.empty();
-	}
-	return false;
-}
-
-Engine_Extension* Operator_Ext_SurfaceImpedanceH::CreateEngineExtention()
-{
-	return new Engine_Ext_SurfaceImpedanceH(this);
-}
-
-void Operator_Ext_SurfaceImpedanceH::ShowStat(std::ostream &ostr) const
-{
-	Operator_Extension::ShowStat(ostr);
-	ostr << " Coupled H\t\t\t: " << m_H.dir.size() << " in " << m_H.start.size()-1 << " groups" << endl;
 }

@@ -81,34 +81,4 @@ bool SolveLeastSquares(const std::vector<double>& A, const std::vector<double>& 
 	}
 	return true;
 }
-
-bool SolvePositiveDefinite(std::vector<double> M, std::vector<double>& A, std::size_t m)
-{
-	if (m==0 || M.size()/m!=m || M.size()%m || A.size()!=M.size())
-		return false;
-	// Gauss-Jordan, M positive definite: no pivoting needed
-	for (size_t c=0; c<m; ++c)
-	{
-		const double piv = M[c*m+c];
-		if (!(piv>0) || !std::isfinite(piv))
-			return false;
-		for (size_t j=0; j<m; ++j)
-		{
-			M[c*m+j] /= piv;
-			A[c*m+j] /= piv;
-		}
-		for (size_t r=0; r<m; ++r)
-		{
-			if ((r==c) || (M[r*m+c]==0))
-				continue;
-			double f = M[r*m+c];
-			for (size_t j=0; j<m; ++j)
-			{
-				M[r*m+j] -= f*M[c*m+j];
-				A[r*m+j] -= f*A[c*m+j];
-			}
-		}
-	}
-	return true;
-}
 }

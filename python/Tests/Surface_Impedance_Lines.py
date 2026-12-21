@@ -1,10 +1,17 @@
-"""Wheeler incremental inductance check at 20 .. 80 GHz.
+"""Conductor loss and phase check at 20 .. 80 GHz.
 
 Symmetric stripline and dielectric-covered grounded coplanar waveguide.
 The signal is smooth or rough copper. All returns are PEC to isolate signal loss.
 Dimensions in um. A PMC symmetry plane bisects the signal at x=0.
 The outer PEC wall joins the returns. Leaving them separate allows a
 second TEM mode that the one-sided voltage source also excites.
+
+Smooth copper is checked against Wheeler's incremental inductance rule.
+The rule is first order in Zs and keeps the current of the PEC line. The
+reactance of rough copper takes current off the strip edges, and its loss
+stays 20 % below the rule on these lines. Rough copper is therefore
+checked against the series impedance of the cross-section with Zs on the
+signal surface (impedance_boundary).
 """
 import os
 import tempfile
@@ -23,8 +30,8 @@ er = 4
 speed = C0/np.sqrt(er)
 
 
-def electrostatic(cpw, t, recess, top, sheet=False):
-    """Return vacuum C/epsilon0 for a body or the sheet loss factor."""
+def electrostatic(cpw, t, recess, top):
+    """Return vacuum C/epsilon0."""
     x, z = np.mgrid[0:301, 0:top+1]
     signal = (x <= 100-recess) & (z >= 100+recess) & (z <= 100+t-recess)
     ground = (z == 0) | (x == 300)
@@ -32,10 +39,6 @@ def electrostatic(cpw, t, recess, top, sheet=False):
         ground |= (x >= 160) & (z >= 100) & (z <= 100+t)
     else:
         ground |= z == top
-    if sheet:
-        # Match the 10 um line mesh, including its edge current cutoff.
-        signal = (x[::10, ::10] <= 100) & (z[::10, ::10] == 100+t/2)
-        ground = ground[::10, ::10]
 
     # Red-black SOR. Mirror the potential at PMC walls.
     v = signal.astype(float)
@@ -60,21 +63,7 @@ def electrostatic(cpw, t, recess, top, sheet=False):
     dz = np.diff(v, axis=1)**2
     dx[:, [0, -1]] *= .5
     dz[[0, -1]] *= .5
-    c = 2*(dx.sum()+dz.sum())
-    if sheet:
-        # PEC charge per node in units of epsilon0, mirrored about x=0.
-        # TEM current fractions equal the corresponding charge fractions.
-        u = np.pad(v, 1, mode="reflect")
-        q = (4*v-u[:-2, 1:-1]-u[2:, 1:-1]-u[1:-1, :-2]-u[1:-1, 2:])[signal]
-        q[0] *= .5
-        assert np.isclose(2*q.sum(), c)
-        # Half widths at symmetry and at the rim. The two sheet faces
-        # share the total current, giving an effective impedance Zs/2.
-        widths = np.full(q.shape, 10*unit)
-        widths[[0, -1]] *= .5
-        z0 = speed*MUE0/c
-        return 2*np.sum((q/c)**2/widths)/(4*z0)
-    return c
+    return 2*(dx.sum()+dz.sum())
 
 
 def wheeler(cpw, t, top):
@@ -85,11 +74,78 @@ def wheeler(cpw, t, top):
     return slope/(2*MUE0*z0)
 
 
-def run(cpw, t, rq, dz, top, half_width=100, sheet=False):
-    # Leave timestep margin for the reference-plane correction.
-    fine = dz == 1 and not sheet
+def impedance_boundary(cpw, t, top, rq):
+    """Return gamma - gamma_PEC for a signal with the surface impedance Zs.
+
+    psi = j w A / E0 obeys Laplace on a 1 um grid, with psi = 0 on the
+    returns. The signal is at 1 behind lc = Zs/(j w mu0) per width of its
+    surface, so Z' = Zs/sum(width*(1-psi)).
+    """
+    x, z = np.mgrid[0:301, 0:top+1]
+    ground = (z == 0) | (x == 300)
+    if cpw:
+        ground |= (x >= 160) & (z >= 100) & (z <= 100+t)
+    else:
+        ground |= z == top
+    # Cells of the signal metal carry no flux. Pad with it beyond the PMC walls.
+    metal = np.zeros((x.shape[0]+1, x.shape[1]+1), bool)
+    xc, zc = x[:-1, :-1]+.5, z[:-1, :-1]+.5
+    metal[1:-1, 1:-1] = (xc < 100) & (zc > 100) & (zc < 100+t)
+    # Each node holds half of the surface segments that end on it.
+    width = np.zeros(x.shape)
+    along_x = metal[1:-1, :-1] != metal[1:-1, 1:]
+    along_z = metal[:-1, 1:-1] != metal[1:, 1:-1]
+    width[:-1] += along_x/2
+    width[1:] += along_x/2
+    width[:, :-1] += along_z/2
+    width[:, 1:] += along_z/2
+    air = ~metal
+    air[[0, -1]] = air[:, [0, -1]] = False
+    # Link conductances to the four neighbours: half per adjacent air cell.
+    east, north = np.zeros(x.shape), np.zeros(x.shape)
+    east[:-1] = (air[1:-1, :-1].astype(float)+air[1:-1, 1:])/2
+    north[:, :-1] = (air[:-1, 1:-1].astype(float)+air[1:, 1:-1])/2
+    west, south = np.roll(east, 1, axis=0), np.roll(north, 1, axis=1)
+    links = east+west+north+south
+    red = np.indices(x.shape).sum(axis=0) % 2 == 0
+
+    def neighbours(v):
+        u = np.pad(v, 1)
+        return east*u[2:, 1:-1]+west*u[:-2, 1:-1]+north*u[1:-1, 2:]+south*u[1:-1, :-2]
+
+    def solve(v, source):
+        # Red-black SOR on (links+source)*v = neighbours(v)+source.
+        free = ~ground & (links > 0) & (v != 1 if source is None else True)
+        source = 0 if source is None else source
+        diagonal = np.where(free, links+source, 1)
+        for iteration in range(20000):
+            if iteration % 50 == 0:
+                previous = v.copy()
+            for colour in (red, ~red):
+                update = free & colour
+                v[update] += 1.985*((neighbours(v)+source)/diagonal-v)[update]
+            if iteration % 50 == 49 and np.max(abs(v-previous)) < 1e-9:
+                return v
+        raise RuntimeError('Impedance boundary solve did not converge')
+
+    # PEC signal: its charge gives vacuum C/epsilon0 of the full line.
+    v = solve((width > 0).astype(float), None)
+    c = 2*np.sum((links*v-neighbours(v))[width > 0])
+    v = v.astype(complex)
+    gamma = []
+    for f in freq:
+        omega = 2*np.pi*f
+        zs = zs_gradient(f, sigma, rq)
+        v = solve(v, width/(zs/(1j*omega*MUE0)/unit))
+        series = zs/(2*np.sum(width*(1-v))*unit)
+        gamma.append((np.sqrt(series*1j*omega*c/MUE0)-1j*omega)/speed)
+    return np.array(gamma)
+
+
+def run(cpw, t, rq, dz, top, half_width=100):
+    fine = dz == 1
     # Cover the second probe's gate (122 ps) on either grid.
-    fdtd = openEMS(NrTS=25450 if fine else 4800, TimeStepFactor=0.8 if fine else 0.6, EndCriteria=0)
+    fdtd = openEMS(NrTS=20400 if fine else 2900, EndCriteria=0)
     fdtd.SetGaussExcite(50e9, 45e9)
     fdtd.SetBoundaryCond(['PMC', 'PEC', 'PEC', 'PEC', 'PEC', 'PMC' if cpw else 'PEC'])
     csx = ContinuousStructure()
@@ -98,28 +154,22 @@ def run(cpw, t, rq, dz, top, half_width=100, sheet=False):
     mesh.SetDeltaUnit(unit)
     mesh.AddLine('x', np.arange(0, 301, 10))
     mesh.AddLine('y', np.arange(-7000, 13001, 100))
-    if dz == 1 and sheet:
-        # Collapse the four metal cells. Leaving them in place limits
-        # reference-plane compensation at the sheet for this timestep.
-        mesh.AddLine('z', np.r_[np.arange(0, 100, 10), 100+t/2, np.arange(110+t, top+1, 10)])
-    elif fine:
+    if fine:
         mesh.AddLine('z', np.r_[np.arange(0, 100, 10), np.arange(100, 100+t, dz),
                                 np.arange(100+t, top+1, 10)])
     else:
         mesh.AddLine('z', np.arange(0, top+1, dz))
     csx.AddMaterial('fill', epsilon=er).AddBox([0, -7000, 0], [300, 13000, top])
     strip = (csx.AddMetal('strip') if rq is None else
-             csx.AddConductingSheet('strip', conductivity=sigma, roughness=rq,
-                                    thickness=t*unit if sheet else 0))
-    low, high = (100+t/2, 100+t/2) if sheet else (100, 100+t)
-    strip.AddBox([0, -7000, low], [half_width, 13000, high], priority=10)
+             csx.AddConductingSheet('strip', conductivity=sigma, roughness=rq))
+    strip.AddBox([0, -7000, 100], [half_width, 13000, 100+t], priority=10)
     if cpw:
         csx.AddMetal('return').AddBox([160, -7000, 100], [300, 13000, 100+t], priority=10)
-    csx.AddExcitation('source', 0, [0, 0, 1]).AddBox([0, 0, 0], [90, 0, low], priority=20)
+    csx.AddExcitation('source', 0, [0, 0, 1]).AddBox([0, 0, 0], [90, 0, 100], priority=20)
     planes = [2000, 6000]
     with tempfile.TemporaryDirectory() as path:
         for i, y in enumerate(planes):
-            csx.AddProbe(f'u{i}', p_type=0).AddBox([50, y, 0], [50, y, low])
+            csx.AddProbe(f'u{i}', p_type=0).AddBox([50, y, 0], [50, y, 100])
         if fdtd.Run(path, cleanup=True, numThreads=5):
             raise RuntimeError('Line simulation failed')
         volts = []
@@ -138,58 +188,32 @@ def check_line(cpw):
     pec = run(cpw, 20, None, 10, top)
     factor = wheeler(cpw, 20, top)
     for rq, tolerance in ((0, .05), (1e-6, .12)):
-        zs = np.array([zs_gradient(f, sigma, rq) for f in freq])
-        ref = factor*zs
+        if rq:
+            ref = impedance_boundary(cpw, 20, top, rq)
+        else:
+            ref = factor*np.array([zs_gradient(f, sigma, rq) for f in freq])
         gamma = -np.log(run(cpw, 20, rq, 10, top)/pec)/.004
-        if rq == 1e-6:
-            rough_body = gamma
         print('GCPW' if cpw else 'stripline', f'20 um copper, Rq = {rq*1e6:g} um')
-        print('GHz   alpha (Np/m)   Wheeler   delta_beta (rad/m)   Wheeler')
+        print('GHz   alpha (Np/m)   reference   delta_beta (rad/m)   reference')
         print(np.column_stack((freq/1e9, gamma.real, ref.real, gamma.imag, ref.imag)))
         assert np.max(abs(gamma.real/ref.real-1)) < tolerance, 'Attenuation outside tolerance'
         assert np.max(abs(gamma.imag/ref.imag-1)) < tolerance, 'Phase shift outside tolerance'
 
-    # A sheet has no sidewalls. Compare with the PEC sheet current on
-    # this mesh and report how far it is from the resolved rough body.
-    sheet_pec = run(cpw, 20, None, 10, top, sheet=True)
-    sheet_factor = electrostatic(cpw, 20, 0, top, sheet=True)
-    for rq in (.25e-6, 1e-6):
-        sheet = -np.log(run(cpw, 20, rq, 10, top, sheet=True)/sheet_pec)/.004
-        expected = sheet_factor*np.array([zs_gradient(f, sigma, rq) for f in freq])
-        print(f'Sheet Rq = {rq*1e6:g} um, GHz, alpha, PEC current estimate, delta_beta, estimate')
-        print(np.column_stack((freq/1e9, sheet.real, expected.real, sheet.imag, expected.imag)))
-        if rq == .25e-6:
-            assert np.max(abs(sheet.real/expected.real-1)) < .10
-            assert np.max(abs(sheet.imag-expected.imag)) < 2.0
-        else:
-            # Large roughness is a stress case, not an accuracy target.
-            print('Sheet / rough body, attenuation and phase')
-            print(np.column_stack((sheet.real/rough_body.real, sheet.imag/rough_body.imag)))
-            assert np.all(sheet.real > 0) and np.all(sheet.imag < 0)
-
 
 def check_thin_strip():
     # Four 1 um cells through the copper, 10 um outside. This stresses
-    # unequal face currents and the choice of H cells at a shared edge.
+    # unequal face currents.
     pec = run(False, 4, None, 1, 204)
     copper = run(False, 4, 0.25e-6, 1, 204)
     gamma = -np.log(copper/pec)/.004
-    ref = wheeler(False, 4, 204)*np.array([zs_gradient(f, sigma, 0.25e-6) for f in freq])
-    print('Thin stripline, GHz, alpha, Wheeler, delta_beta, Wheeler')
+    ref = impedance_boundary(False, 4, 204, 0.25e-6)
+    print('Thin stripline, GHz, alpha, reference, delta_beta, reference')
     print(np.column_stack((freq/1e9, gamma.real, ref.real, gamma.imag, ref.imag)))
-    assert np.max(abs(gamma.real/ref.real-1)) < .12
-    # The reference reactance crosses zero in this band.
-    assert np.max(abs(gamma.imag-ref.imag)) < 2.0, 'Phase error exceeds 2 rad/m'
+    # The 10 um cells across the strip do not resolve its edge current.
+    assert np.max(abs(gamma.real/ref.real-1)) < .15
+    assert np.max(abs(gamma.imag/ref.imag-1)) < .15, 'Phase shift outside tolerance'
 
-    sheet_pec = run(False, 4, None, 1, 204, sheet=True)
-    sheet = -np.log(run(False, 4, .25e-6, 1, 204, sheet=True)/sheet_pec)/.004
-    print('Thin sheet, GHz, alpha, resolved body, delta_beta, resolved body')
-    print(np.column_stack((freq/1e9, sheet.real, gamma.real, sheet.imag, gamma.imag)))
-    assert np.max(abs(sheet.real/ref.real-1)) < .15
-    assert np.max(abs(sheet.imag-ref.imag)) < 2.0
-
-    # This larger shift used to drive disabled interior currents and
-    # produce NaNs. At Rq = t/4 check stability only.
+    # At Rq = t/4 the profiles of both faces meet. Check stability only.
     stress = run(False, 4, 1e-6, 1, 204)
     assert np.all(abs(stress/pec) < 1), 'Expected attenuation on the rough strip'
 

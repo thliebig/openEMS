@@ -27,10 +27,6 @@ namespace LinearAlgebra
 //! Return false if the selected columns cannot be solved independently.
 bool SolveLeastSquares(const std::vector<double>& A, const std::vector<double>& b, int m,
                        const std::vector<int>& cols, std::vector<double>& z);
-
-//! Solve M X = A for symmetric positive definite M. Both matrices are
-//! m by m, row-major. On success A holds X. Discard A on failure.
-bool SolvePositiveDefinite(std::vector<double> M, std::vector<double>& A, std::size_t m);
 }
 
 #endif

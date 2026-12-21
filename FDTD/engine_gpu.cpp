@@ -180,7 +180,7 @@ void Engine_GPU::PrepareBlocking()
 		for (const std::pair<unsigned int, unsigned int>& t : given)
 			tiles.push_back(Tile{t.first, t.second, cutM ? t.second : numLines[M]});
 
-	double cache = 0;
+	std::string skipFused;   // why the fused step is not worth trying
 	if (why.empty() && !explicitTile)
 	{
 		// the tile: what the main updates read of its lines (GPU_CellModel::NodeBytes()) in the last-level cache. Of
@@ -188,7 +188,7 @@ void Engine_GPU::PrepareBlocking()
 		// tiles in 1/8, 1/4 and 1/2 (they drift along two axes, measured: smaller ones faster); else of 8 to 256 MiB.
 		// The trials keep the fastest
 		std::string source;
-		cache = (double)m_Backend->CacheBytes(source);
+		double cache = (double)m_Backend->CacheBytes(source);
 		if (const double mib = Engine_NumberFromEnv("OPENEMS_GPU_CACHE", 0, false))
 		{
 			cache = mib*1048576.0;
@@ -242,32 +242,11 @@ void Engine_GPU::PrepareBlocking()
 		tiles.insert(tiles.end(), planes.begin(), planes.end());
 		if (tiles.empty())
 			why = "the model fits the cache, or the smallest tile is too large for it";
+		// a tile of the full depth streams the fields once per 8 timesteps, the fused step once per timestep:
+		// with the cache known to hold one, the fused step cannot win, so neither its memory nor its trial
+		else if ((cache>0) && std::any_of(tiles.begin(), tiles.end(), [](const Tile& t) {return t.k>=8;}))
+			skipFused = "the cache holds tiles of 8 timesteps";
 	}
-	if (why.empty())
-	{
-		Engine_CurrentCuts cuts;
-		for (Engine_Extension* ext : m_Eng_exts)
-			ext->RestrictCurrentCuts(cuts);
-		for (auto it=tiles.begin(); it!=tiles.end(); )
-		{
-			std::vector<Engine_BlockedPlan> plans;
-			if (!cuts.BuildCandidate(plans, it->k, [&](unsigned int k) {
-				return Engine_BlockedPlan::Parallelograms(numLines, S, M, it->wS, it->wM, k);
-			}))
-			{
-				it = tiles.erase(it);
-				continue;
-			}
-			m_BlockCandidates.push_back(std::move(plans));
-			++it;
-		}
-		if (tiles.empty())
-			why = "tiles split coupled currents";
-	}
-	// Only a usable eight-step tile can rule out a fused-step trial.
-	std::string skipFused;
-	if ((cache>0) && std::any_of(tiles.begin(), tiles.end(), [](const Tile& t) {return t.k>=8;}))
-		skipFused = "the cache holds tiles of 8 timesteps";
 	PrepareFused(skipFused);
 	// the flat sweep: the fused step against the two updates, unless OPENEMS_GPU_FUSED=1 asks for it
 	m_FlatTrial = m_Fused && !m_FusedForced;
@@ -282,6 +261,13 @@ void Engine_GPU::PrepareBlocking()
 			StartTrials();
 		}
 		return;
+	}
+	for (const Tile& t : tiles)
+	{
+		std::vector<Engine_BlockedPlan> plans;
+		for (unsigned int k=t.k; k>=2; --k)
+			plans.push_back(Engine_BlockedPlan::Parallelograms(numLines, S, M, t.wS, t.wM, k));
+		m_BlockCandidates.push_back(plans);
 	}
 	if (g_settings.GetVerboseLevel()>0)
 	{

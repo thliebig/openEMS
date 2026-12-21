@@ -426,7 +426,7 @@ bool Engine_CPU::BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice
 	std::vector< std::pair<unsigned int, unsigned int> > tiles;   // OPENEMS_CPU_TBLOCK=k:W,k:W,...
 	const bool explicitTile = Engine_TilesFromEnv("OPENEMS_CPU_TBLOCK", tiles);
 	std::string why;
-	unsigned int k = 0;
+	unsigned int k = 0, W = 0;
 	if (explicitTile && tiles.empty())
 		why = "OPENEMS_CPU_TBLOCK=0";
 	else if (m_SubGrid)
@@ -447,7 +447,12 @@ bool Engine_CPU::BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice
 		else if (abc && (abc->GetNormalAxis()!=m_FastAxis))
 			why = "a local absorber not normal to the fast axis";
 	}
-	if (why.empty() && !explicitTile)
+	if (why.empty() && explicitTile)
+	{
+		k = tiles[0].first;
+		W = tiles[0].second;
+	}
+	else if (why.empty())
 	{
 		// each thread takes its own tiles through the timesteps of a block (Engine_BlockedPlan::Tiles()), so a
 		// tile has the share of a thread in the cache: the fields, the UPML and ADE state and the runs of its
@@ -502,6 +507,7 @@ bool Engine_CPU::BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice
 			if (k<2)
 				why = "too few tiles for the threads";
 		}
+		W = 2*k+1;
 	}
 	if (!why.empty())
 	{
@@ -509,9 +515,15 @@ bool Engine_CPU::BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice
 			cout << "Engine_CPU: no temporal blocking: " << why << endl;
 		return false;
 	}
-	Engine_CurrentCuts cuts;
-	for (Engine_Extension* ext : m_Eng_exts)
-		ext->RestrictCurrentCuts(cuts);
+	for (size_t n=0; n<m_Eng_exts.size(); ++n)
+		m_Eng_exts[n]->PrepareBoxes(numLines);
+	// a set of plans per tile, every k down to 2: the processing between two calls of IterateTS() may leave fewer timesteps
+	auto add = [&](unsigned int kmax, unsigned int width) {
+		std::vector<Engine_BlockedPlan> plans;
+		for (unsigned int kk=kmax; kk>=2; --kk)
+			plans.push_back(Engine_BlockedPlan::Tiles(numLines, numThreads, m_SplitAxis, m_MidAxis, width, width, kk));
+		choice.candidates.push_back(plans);
+	};
 	// the seconds per trial: OPENEMS_CPU_TRIAL, default 0.5 with the automatic tiles, none with given ones
 	choice.trialSeconds = Engine_NumberFromEnv("OPENEMS_CPU_TRIAL", explicitTile ? 0 : 0.5, true);
 	if (!explicitTile)
@@ -528,35 +540,10 @@ bool Engine_CPU::BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice
 			tiles.push_back(std::make_pair(kk, 2*kk+1));
 		}
 	}
-	for (size_t t=0; t<tiles.size(); )
-	{
-		const unsigned int width = tiles[t].second;
-		std::vector<Engine_BlockedPlan> plans;
-		if (!cuts.BuildCandidate(plans, tiles[t].first, [&](unsigned int kk) {
-			return Engine_BlockedPlan::Tiles(numLines, numThreads, m_SplitAxis, m_MidAxis, width, width, kk);
-		}))
-		{
-			if (t<choice.start)
-				--choice.start;
-			tiles.erase(tiles.begin()+t);
-			continue;
-		}
-		choice.candidates.push_back(std::move(plans));
-		++t;
-	}
-	if (tiles.empty())
-	{
-		if (g_settings.GetVerboseLevel()>0)
-			cout << "Engine_CPU: no temporal blocking: tiles split coupled currents" << endl;
-		return false;
-	}
-	choice.start = std::min(choice.start, (unsigned int)tiles.size()-1);
-	for (Engine_Extension* ext : m_Eng_exts)
-		ext->PrepareBoxes(numLines);
+	for (size_t t=0; t<tiles.size(); ++t)
+		add(tiles[t].first, tiles[t].second);
 	if (g_settings.GetVerboseLevel()>0)
 	{
-		k = tiles[choice.start].first;
-		const unsigned int W = tiles[choice.start].second;
 		const Engine_BlockedPlan& plan = choice.candidates[choice.start][0];
 		cout << "Engine_CPU: temporal blocking, up to " << k << " timesteps per block, tiles of " << W << " lines along "
 		     << (char)('x'+m_SplitAxis) << " and " << (char)('x'+m_MidAxis) << ", " << plan.tiles[0] << "x" << plan.tiles[1] << " tiles" << endl;

@@ -38,7 +38,7 @@ static cplx SafeTanh(cplx z)
 	return std::tanh(z);
 }
 
-cplx FaceImpedance(double f, double sigma, double t, double rq)
+cplx FaceImpedance(double f, double sigma, double t, double rq, double extent)
 {
 	double w = 2*s_pi*f;
 	cplx gamma = std::sqrt(cplx(0, w*s_mu0*sigma));
@@ -51,10 +51,10 @@ cplx FaceImpedance(double f, double sigma, double t, double rq)
 	}
 
 	// gradient model, integrate the admittance Y = 1/Z = -H/E from inside the metal
-	// to x0 outside the surface (x>0 is metal): Y' = j w mu0 Y^2 - sigma(x)
+	// to the outer surface x0 (x>0 is metal): Y' = j w mu0 Y^2 - sigma(x)
 	double delta = std::sqrt(2/(w*s_mu0*sigma));
-	double x0 = -6*rq;
-	double xd = 6*rq; // the conductivity is uniform beyond this depth
+	double x0 = -extent*rq;
+	double xd = extent*rq; // the conductivity is uniform beyond this depth
 	cplx Y;
 	if (xd<half)
 		Y = sigma/gamma*(std::isinf(t) ? cplx(1,0) : SafeTanh(gamma*(half-xd)));
@@ -84,8 +84,7 @@ cplx FaceImpedance(double f, double sigma, double t, double rq)
 		Y -= h/6*(k1 + 2.0*k2 + 2.0*k3 + k4);
 		x -= h;
 	}
-	// remove the air layer between x0 and the mean plane
-	return 1.0/Y - jwmu*std::fabs(x0);
+	return 1.0/Y;
 }
 
 bool NNLS(const std::vector<double>& A, const std::vector<double>& b, int m, int n, std::vector<double>& x)
@@ -176,85 +175,75 @@ std::vector<double> CornerFrequencies(double f_max, int num)
 	return w_k;
 }
 
-// A negative d_ref requests the initial reference-plane search.
-static Fit FitGrid(const std::vector<double>& f, const std::vector<cplx>& Zm, double rq, const std::vector<double>& w_k, double d_ref)
+static Fit FitGrid(const std::vector<double>& f, const std::vector<cplx>& Zm, const std::vector<double>& w_k)
 {
 	const int numF = f.size();
 	int N = w_k.size();
 	int numCol = N+1;
-	Fit best;
-	best.G = 0;
-	best.d_ref = 0;
-	best.err_re = best.err_im = std::numeric_limits<double>::max();
-	int numShift = (rq>0 && d_ref<0) ? 17 : 1;
-	for (int s=0; s<numShift; ++s)
+	Fit fit;
+	fit.G = 0;
+	fit.err_re = fit.err_im = std::numeric_limits<double>::max();
+	fit.w_k = w_k;
+	// weighted rows: (fit - Y)/|Y|, real and imaginary parts, columns normalized
+	std::vector<double> A(2*numF*numCol), b(2*numF);
+	for (int i=0; i<numF; ++i)
 	{
-		double d = d_ref<0 ? 0.25*s*rq : d_ref;
-		// weighted rows: (fit - Y)/|Y|, real and imaginary parts, columns normalized
-		std::vector<double> A(2*numF*numCol), b(2*numF);
-		std::vector<cplx> Y(numF);
-		for (int i=0; i<numF; ++i)
-		{
-			double w = 2*s_pi*f[i];
-			Y[i] = 1.0/(Zm[i] + cplx(0, w*s_mu0*d));
-			double aY = std::abs(Y[i]);
-			for (int c=0; c<numCol; ++c)
-			{
-				cplx col = (c==0) ? cplx(1,0) : 1.0/cplx(1, w/w_k[c-1]);
-				col /= aY;
-				A[i+c*2*numF] = std::real(col);
-				A[i+numF+c*2*numF] = std::imag(col);
-			}
-			b[i] = std::real(Y[i])/aY;
-			b[i+numF] = std::imag(Y[i])/aY;
-		}
-		std::vector<double> scale(numCol);
+		double w = 2*s_pi*f[i];
+		cplx Y = 1.0/Zm[i];
+		double aY = std::abs(Y);
 		for (int c=0; c<numCol; ++c)
 		{
-			double s2 = 0;
-			for (int i=0; i<2*numF; ++i)
-				s2 += A[i+c*2*numF]*A[i+c*2*numF];
-			scale[c] = std::sqrt(s2);
-			for (int i=0; i<2*numF; ++i)
-				A[i+c*2*numF] /= scale[c];
+			cplx col = (c==0) ? cplx(1,0) : 1.0/cplx(1, w/w_k[c-1]);
+			col /= aY;
+			A[i+c*2*numF] = std::real(col);
+			A[i+numF+c*2*numF] = std::imag(col);
 		}
-		std::vector<double> x;
-		if (!NNLS(A, b, 2*numF, numCol, x))
-			continue;
-		for (int c=0; c<numCol; ++c)
-			x[c] /= scale[c];
-
-		double err_re = 0, err_im = 0;
-		for (int i=0; i<numF; ++i)
-		{
-			double w = 2*s_pi*f[i];
-			cplx Yf = x[0];
-			for (int k=0; k<N; ++k)
-				Yf += x[k+1]/cplx(1, w/w_k[k]);
-			cplx Zf = 1.0/Yf, Z = 1.0/Y[i];
-			err_re = std::max(err_re, std::fabs(std::real(Zf)/std::real(Z)-1));
-			err_im = std::max(err_im, std::fabs(std::imag(Zf)-std::imag(Z))/std::abs(Z));
-		}
-		if (err_re<best.err_re)
-		{
-			best.G = x[0];
-			best.a.assign(x.begin()+1, x.end());
-			best.d_ref = d;
-			best.err_re = err_re;
-			best.err_im = err_im;
-		}
+		b[i] = std::real(Y)/aY;
+		b[i+numF] = std::imag(Y)/aY;
 	}
-	best.w_k = w_k;
-	return best;
+	std::vector<double> scale(numCol);
+	for (int c=0; c<numCol; ++c)
+	{
+		double s2 = 0;
+		for (int i=0; i<2*numF; ++i)
+			s2 += A[i+c*2*numF]*A[i+c*2*numF];
+		scale[c] = std::sqrt(s2);
+		for (int i=0; i<2*numF; ++i)
+			A[i+c*2*numF] /= scale[c];
+	}
+	std::vector<double> x;
+	if (!NNLS(A, b, 2*numF, numCol, x))
+		return fit;
+	for (int c=0; c<numCol; ++c)
+		x[c] /= scale[c];
+
+	fit.err_re = fit.err_im = 0;
+	for (int i=0; i<numF; ++i)
+	{
+		double w = 2*s_pi*f[i];
+		cplx Yf = x[0];
+		for (int k=0; k<N; ++k)
+			Yf += x[k+1]/cplx(1, w/w_k[k]);
+		cplx Zf = 1.0/Yf;
+		fit.err_re = std::max(fit.err_re, std::fabs(std::real(Zf)/std::real(Zm[i])-1));
+		fit.err_im = std::max(fit.err_im, std::fabs(std::imag(Zf)-std::imag(Zm[i]))/std::abs(Zm[i]));
+	}
+	fit.G = x[0];
+	fit.a.assign(x.begin()+1, x.end());
+	return fit;
 }
 
-static Fits FitPoles(const std::vector<double>& f, const std::vector<cplx>& Zm,
-                     double rq, const std::vector<double>& w_k, double shift)
+Fits FitFace(double sigma, double t, double rq, double f_max, const std::vector<double>& w_k)
 {
-	// Changing the reference plane can exceed the H cell compensation allowed
-	// by the timestep. Keep it fixed while refining the pole locations.
+	std::vector<double> f(100);
+	std::vector<cplx> Z(f.size());
+	for (size_t i=0; i<f.size(); ++i)
+	{
+		f[i] = f_max/1000*std::pow(1000.0, double(i)/(f.size()-1));
+		Z[i] = FaceImpedance(f[i], sigma, t, rq);
+	}
 	Fits fits;
-	fits[0] = FitGrid(f, Zm, rq, w_k, shift);
+	fits[0] = FitGrid(f, Z, w_k);
 	for (int i=1; i<NumGrids; ++i)
 	{
 		if (fits[0].a.empty() || w_k.size()<2)
@@ -267,55 +256,9 @@ static Fits FitPoles(const std::vector<double>& f, const std::vector<cplx>& Zm,
 		std::vector<double> poles(w_k);
 		for (double& w : poles)
 			w *= scale;
-		fits[i] = FitGrid(f, Zm, rq, poles, fits[0].d_ref);
+		fits[i] = FitGrid(f, Z, poles);
 	}
 	return fits;
-}
-
-Fits FitFace(double sigma, double t, double rq, double f_max, const std::vector<double>& w_k)
-{
-	return FitConnectedFaces(sigma, {t}, rq, f_max, w_k).front();
-}
-
-std::vector<Fits> FitConnectedFaces(double sigma, const std::vector<double>& thickness,
-                                    double rq, double f_max, const std::vector<double>& w_k)
-{
-	// Parallel admittances at a corner have one series inductance to remove.
-	// Score each plane on the worst face at a common set of poles.
-	std::vector<double> f(100);
-	std::vector<std::vector<cplx>> Z(thickness.size(), std::vector<cplx>(f.size()));
-	for (size_t i=0; i<f.size(); ++i)
-	{
-		f[i] = f_max/1000*std::pow(1000.0, double(i)/(f.size()-1));
-		for (size_t j=0; j<thickness.size(); ++j)
-			Z[j][i] = FaceImpedance(f[i], sigma, thickness[j], rq);
-	}
-	if (thickness.size()==1)
-		return {FitPoles(f, Z.front(), rq, w_k, -1)};
-
-	double error = std::numeric_limits<double>::max();
-	std::vector<Fits> best(thickness.size());
-	for (int step=0; step<=16; ++step)
-	{
-		GridErrors errors;
-		std::vector<Fits> trial;
-		for (const auto& spectrum : Z)
-		{
-			trial.push_back(FitPoles(f, spectrum, rq, w_k, step*0.25*rq));
-			errors.Add(trial.back());
-		}
-		const double worst = errors.worst[errors.Best()];
-		if (worst<error)
-		{
-			error = worst;
-			best.swap(trial);
-			// Prefer a short shift once the common grid meets the smooth
-			// fit target. Larger shifts consume more timestep margin.
-			if (error<=0.015)
-				break;
-		}
-	}
-	return best;
 }
 
 void GridErrors::Add(const Fits& fits)

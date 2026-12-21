@@ -44,7 +44,6 @@
 #include "extensions/operator_ext_lorentzmaterial.h"
 #include "extensions/engine_ext_debyematerial.h"
 #include "extensions/operator_ext_debyematerial.h"
-#include "extensions/engine_ext_surfaceimpedance.h"
 
 #include <functional>
 #include <map>
@@ -388,83 +387,6 @@ protected:
 	Op_LumpedRLC m_Op;
 	float* m_Vd[3];
 	float* m_J[3];
-};
-
-/***************************************************************************************************/
-
-//! Engine_Ext_SurfaceImpedanceH on the device
-class GPU_Ext_SurfaceImpedanceH : public GPU_Extension
-{
-public:
-	GPU_Ext_SurfaceImpedanceH(Operator_Ext_SurfaceImpedanceH* op, GPU_Backend* b, const unsigned int numLines[3]) : m_B(b)
-	{
-		const Operator_Ext_SurfaceImpedance::CoupledH& H = op->GetCoupledH();
-		const size_t count = H.dir.size();
-		// The kernel indexes both member[first+b] and C[row+b] in 32 bits.
-		if (count > UINT32_MAX || H.C.size() > UINT32_MAX)
-			throw std::overflow_error("GPU_Ext_SurfaceImpedanceH: coupling data exceeds the 32-bit GPU index range");
-		std::vector<uint64_t> flat(count);
-		for (size_t k=0; k<count; ++k)
-			flat[k] = FlatIndex(numLines, H.dir[k], H.pos[0][k], H.pos[1][k], H.pos[2][k]);
-		m_List.Init(m_B, numLines, flat);
-		AddNodes(m_Nodes, flat, numLines);
-		// the groups in their order, their points by sorted index
-		std::vector<uint32_t> sorted(count), first(count), size(count), row(count);
-		for (size_t n=0; n<count; ++n)
-			sorted[m_List.Order()[n]] = (uint32_t)n;
-		for (size_t g=0; g+1<H.start.size(); ++g)
-		{
-			const size_t s = H.start[g], m = H.start[g+1] - s;
-			for (size_t a=0; a<m; ++a)
-			{
-				first[s+a] = (uint32_t)s;
-				size[s+a] = (uint32_t)m;
-				row[s+a] = (uint32_t)(H.cstart[g] + a*m);
-			}
-		}
-		m_Op.index = Upload(m_B, m_List.Sorted(flat));
-		m_Op.ii = Upload(m_B, m_List.Sorted(H.ii));
-		m_Op.first = Upload(m_B, m_List.Sorted(first));
-		m_Op.size = Upload(m_B, m_List.Sorted(size));
-		m_Op.row = Upload(m_B, m_List.Sorted(row));
-		m_Op.member = Upload(m_B, sorted);
-		m_Op.C = Upload(m_B, H.C);
-		const std::vector<float> zero(std::max<size_t>(count, 1), 0.0f);
-		m_Op.old = Upload(m_B, zero);
-		m_Op.inc = Upload(m_B, zero);
-	}
-
-	virtual void Hook(bool currents, GPU_Hook h, const Engine_Box& box, unsigned int)
-	{
-		if (!currents || (h==GPU_APPLY))
-			return;
-		m_Op.curr = m_B->DeviceField(true);
-		if (h==GPU_PRE)
-		{
-			m_Op.mode = 0;
-			m_List.Run(GPU_OP_COUPLED_H, &m_Op, box, false);
-			return;
-		}
-		// all increments before any of them changes
-		for (int mode=1; mode<=2; ++mode)
-		{
-			m_Op.mode = mode;
-			m_List.Run(GPU_OP_COUPLED_H, &m_Op, box, false);
-		}
-	}
-
-	// Save the old coupled currents in GPU_PRE before the seam updates them.
-	virtual bool MidStepNodes(std::vector<uint64_t>&, std::vector<uint64_t>& curr) const override
-	{
-		curr.insert(curr.end(), m_Nodes.begin(), m_Nodes.end());
-		return true;
-	}
-
-protected:
-	GPU_Backend* m_B;
-	GPU_PointList m_List;
-	std::vector<uint64_t> m_Nodes;
-	Op_CoupledH m_Op;
 };
 
 /***************************************************************************************************/
@@ -850,9 +772,6 @@ GPU_Extension* GPU_CreateExtension(Engine_Extension* eng_ext, GPU_Backend* backe
 	if (dynamic_cast<Engine_Ext_LorentzMaterial*>(eng_ext))
 		if (Operator_Ext_LorentzMaterial* op = dynamic_cast<Operator_Ext_LorentzMaterial*>(eng_ext->GetOperatorExtension()))
 			return new GPU_Ext_Dispersive(op, backend, numLines);
-	if (dynamic_cast<Engine_Ext_SurfaceImpedanceH*>(eng_ext))
-		if (Operator_Ext_SurfaceImpedanceH* op = dynamic_cast<Operator_Ext_SurfaceImpedanceH*>(eng_ext->GetOperatorExtension()))
-			return new GPU_Ext_SurfaceImpedanceH(op, backend, numLines);
 	if (dynamic_cast<Engine_Ext_DebyeMaterial*>(eng_ext))
 		if (Operator_Ext_DebyeMaterial* op = dynamic_cast<Operator_Ext_DebyeMaterial*>(eng_ext->GetOperatorExtension()))
 			return new GPU_Ext_Dispersive(op, backend, numLines);

@@ -20,9 +20,9 @@
  Three cases:
  1. PEC plate: alpha vanishes.
  2. Smooth copper: Zs = (1 + j) Rs.
- 3. Copper with a Roughness of 1 um rms: Zs of the gradient model in the mean
-    plane, from its 1D solution (as in Surface_Impedance.py); its reactance is
-    negative above about 2.2 GHz.
+ 3. Copper with a Roughness of 1 um rms: Zs of the gradient model in the plane
+    of its outer surface, from its 1D solution (as in Surface_Impedance.py);
+    its reactance is that of 3.2 .. 4.1 um of air.
     G. Gold, K. Helmreich, "A Physical Surface Roughness Model and Its
     Applications", IEEE TMTT 65 (2017) 3720-3732
 
@@ -30,7 +30,7 @@
    1: |alpha_PEC| < 1 % of alpha of smooth copper
    2, 3: |alpha / alpha_cf - 1| < 3 %,
          |beta / beta_PEC - beta_cf / k| < 1e-3, the expected shift of beta is
-         +1.6e-3 .. +3.7e-3 (smooth) and -3.8e-3 .. +0.6e-3 (rough)
+         +1.6e-3 .. +3.7e-3 (smooth) and +1.6e-2 .. +2.0e-2 (rough)
 
  Tested with
   - python 3.12

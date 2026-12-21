@@ -9,8 +9,8 @@
 
         T(f) = 2 / (2 + Z0 Y(f)),   Y = 2 sigma / gamma * tanh(gamma t / 2)
 
-    With a roughness, a 2D primitive with the Thickness of the property takes
-    the same surface impedance as the body, instead of the sheet model.
+    With a Roughness of 1 um rms and t = 18 um, many skin depths, Y = 2 / Zs
+    with Zs of the gradient model (see 2.).
 
  2. A rectangular TE101 cavity with ConductingSheet walls (3D boxes, the
     inner faces on mesh lines). The quality factor from the ring-down is
@@ -37,8 +37,8 @@
 
  Pass criteria
    1: |dB(T_fdtd) - dB(T_analytic)| < 0.4 dB, |arg(T_fdtd / T_analytic)| < 3 deg
-      (1 .. 10 GHz); rough sheet and rough body within 0.01 dB, 0.1 deg, and
-      0.1 dB or more off the smooth layer
+      (1 .. 10 GHz), smooth and rough; the rough layer 0.1 dB or more off
+      the smooth one
    2: Q within 5 % of the closed form, smooth and rough
    3: max. deviation from the Metal body below 1e-6 of the peak
    4: Q within 5 % of the closed form, smooth and rough
@@ -51,12 +51,12 @@
 
 import os, tempfile
 import numpy as np
-from math import erf
 
 from CSXCAD  import ContinuousStructure
 from openEMS import openEMS
 from openEMS.physical_constants import Z0, MUE0, C0
 from openEMS.utilities import DFT_time2freq
+from _surface_impedance import zs_gradient
 
 unit = 1e-3   # drawing unit: mm
 
@@ -67,7 +67,7 @@ z_src, z_sheet, z_probe = 20, 60, 110
 freq = np.linspace(1e9, 10e9, 91)
 
 
-def run_layer(name, kind=None, sigma=0, t=0, rq=0):
+def run_layer(name, sigma=0, t=0, rq=0):
     FDTD = openEMS(NrTS=40000, EndCriteria=1e-5)
     FDTD.SetGaussExcite(5.5e9, 4.5e9)
     FDTD.SetBoundaryCond(['PEC', 'PEC', 'PMC', 'PMC', 'PML_8', 'PML_8'])
@@ -80,10 +80,7 @@ def run_layer(name, kind=None, sigma=0, t=0, rq=0):
     mesh.AddLine('z', np.arange(0, length + dz, dz))
     CSX.AddExcitation('plane', exc_type=0, exc_val=[1, 0, 0]).AddBox([0, 0, z_src], [width, width, z_src])
     CSX.AddProbe('et', p_type=2).AddPoint([width/2, width/2, z_probe])
-    if kind == '2D':
-        cs = CSX.AddConductingSheet('layer', conductivity=sigma, thickness=t, roughness=rq)
-        cs.AddBox([0, 0, z_sheet], [width, width, z_sheet], priority=10)
-    elif kind == '3D':
+    if t > 0:
         cs = CSX.AddConductingSheet('layer', conductivity=sigma, roughness=rq)
         cs.AddBox([0, 0, z_sheet - t/2/unit], [width, width, z_sheet + t/2/unit], priority=10)
     Sim_Path = os.path.join(tempfile.gettempdir(), 'SurfaceImpedance_' + name)
@@ -104,7 +101,7 @@ for t in (1e-6, 18e-6):
     gamma = np.sqrt(1j*2*np.pi*freq*MUE0*sigma)
     T_ana = 2/(2 + Z0*2*sigma/gamma*np.tanh(gamma*t/2))
     name = 'layer_{:g}um'.format(t*1e6)
-    T_smooth[t] = T = run_layer(name, '3D', sigma, t)/E_ref
+    T_smooth[t] = T = run_layer(name, sigma, t)/E_ref
     dB_err, ph_err = dev(T, T_ana)
     print(f'  {name}: max |dB error| = {dB_err:.3f} dB, max |phase error| = {ph_err:.2f} deg')
     assert dB_err < 0.4, f'FAIL [{name}]: |T| deviates {dB_err:.3f} dB from analytic, expected < 0.4 dB'
@@ -112,42 +109,21 @@ for t in (1e-6, 18e-6):
     print(f'PASS [{name}]')
 
 t, rq = 18e-6, 1e-6
-T_body = run_layer('rough_body', '3D', sigma, t, rq)/E_ref
-T_sheet = run_layer('rough_sheet', '2D', sigma, t, rq)/E_ref
-dB_err, ph_err = dev(T_sheet, T_body)
-dB_rough, _ = dev(T_body, T_smooth[t])
-print(f'  rough_sheet: max |dB deviation| from the rough body = {dB_err:.4f} dB, max |phase deviation| = {ph_err:.3f} deg; '
-      f'rough body {dB_rough:.2f} dB off the smooth one')
-assert dB_err < 0.01 and ph_err < 0.1, f'FAIL [rough_sheet]: deviates {dB_err:.4f} dB, {ph_err:.3f} deg from the rough body'
-assert dB_rough > 0.1, f'FAIL [rough_sheet]: the roughness changes |T| by only {dB_rough:.3f} dB'
-print('PASS [rough_sheet]')
+T = run_layer('rough_layer', sigma, t, rq)/E_ref
+T_ana = 2/(2 + Z0*2/np.array([zs_gradient(f, sigma, rq) for f in freq]))
+dB_err, ph_err = dev(T, T_ana)
+dB_rough, _ = dev(T, T_smooth[t])
+print(f'  rough_layer: max |dB error| = {dB_err:.3f} dB, max |phase error| = {ph_err:.2f} deg; {dB_rough:.2f} dB off the smooth one')
+assert dB_err < 0.4, f'FAIL [rough_layer]: |T| deviates {dB_err:.3f} dB from analytic, expected < 0.4 dB'
+assert ph_err < 3, f'FAIL [rough_layer]: arg(T) deviates {ph_err:.2f} deg from analytic, expected < 3 deg'
+assert dB_rough > 0.1, f'FAIL [rough_layer]: the roughness changes |T| by only {dB_rough:.3f} dB'
+print('PASS [rough_layer]')
 
 
 ### 2. TE101 cavity with lossy (and rough) walls
 a, b, d, wall, res = 22.86, 10.16, 20.0, 1.0, 0.5   # mm
 sigma_cav = 5.8e6         # lowered conductivity: Q ~ 2500, short ring-down
 rq_cav = 6.3e-6           # Rq / skin depth ~ 3 at 10 GHz
-
-
-def zs_gradient(f, sigma, rq):
-    """ surface impedance of the gradient roughness model (mean plane reference),
-        integrating Y' = j w mu0 Y^2 - sigma(x) out of the metal """
-    w = 2*np.pi*f
-    g = np.sqrt(1j*w*MUE0*sigma)
-    if rq <= 0:
-        return g/sigma
-    delta = np.sqrt(2/(w*MUE0*sigma))
-    x0, x = -6*rq, 6*rq
-    n = int(np.ceil((x - x0)/(min(rq, delta)/40)))
-    h = (x - x0)/n
-    Y = sigma/g
-    s = lambda x: sigma*0.5*(1 + erf(x/rq/np.sqrt(2)))
-    fy = lambda x, Y: 1j*w*MUE0*Y*Y - s(x)
-    for _ in range(n):
-        k1 = fy(x, Y); k2 = fy(x - h/2, Y - h/2*k1); k3 = fy(x - h/2, Y - h/2*k2); k4 = fy(x - h, Y - h*k3)
-        Y -= h/6*(k1 + 2*k2 + 2*k3 + k4)
-        x -= h
-    return 1/Y - 1j*w*MUE0*abs(x0)
 
 
 def ringdown(t, sig, f_near):

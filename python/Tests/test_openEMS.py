@@ -343,11 +343,11 @@ import os, sys
 from CSXCAD import ContinuousStructure
 from openEMS.openEMS import openEMS
 
-for case in ('smooth', 'rough', 'body', 'mixed', 'plate', 'smooth_wins', 'rough_wins', 'line', 'point'):
+for case in ('smooth', 'rough', 'body', 'mixed', 'line', 'point'):
     print('CASE ' + case, flush=True)
     fdtd = openEMS(NrTS=10)
     fdtd.SetGaussExcite(1e9, 1e9)
-    fdtd.SetBoundaryCond(['PMC', 'PMC'] + ['PEC']*4 if case=='plate' else ['PEC']*6)
+    fdtd.SetBoundaryCond(['PEC'] * 6)
     csx = ContinuousStructure()
     fdtd.SetCSX(csx)
     grid = csx.GetGrid()
@@ -356,10 +356,8 @@ for case in ('smooth', 'rough', 'body', 'mixed', 'plate', 'smooth_wins', 'rough_
         grid.SetLines(axis, range(13))
     csx.AddExcitation('src', 0, [1, 0, 0]).AddBox([1, 1, 1], [2, 1, 1])
     metal = csx.AddConductingSheet('metal', conductivity=5.8e7, thickness=1e-6,
-                                  roughness=1e-6 if case in ('rough', 'body', 'plate') else 0)
-    if case=='plate':
-        metal.AddBox([0, 0, 10], [12, 12, 12])
-    elif case=='line':
+                                  roughness=1e-6 if case=='rough' else 0)
+    if case=='line':
         metal.AddBox([2, 2, 3], [10, 2, 3])
     elif case=='point':
         metal.AddBox([2.5, 2, 3], [2.5, 2, 3])
@@ -367,9 +365,6 @@ for case in ('smooth', 'rough', 'body', 'mixed', 'plate', 'smooth_wins', 'rough_
         metal.AddBox([2, 2, 3], [10, 10, 3], priority=5)
     if case in ('body', 'mixed'):
         metal.AddBox([2, 2, 6], [10, 10, 9])
-    if case in ('smooth_wins', 'rough_wins'):
-        other = csx.AddConductingSheet('other', conductivity=5.8e7, thickness=1e-6, roughness=1e-6)
-        other.AddBox([2, 2, 3], [10, 10, 3], priority=6 if case=='rough_wins' else 4)
     if fdtd.Run(os.path.join(sys.argv[1], case), setup_only=True, verbose=1, numThreads=2):
         sys.exit(1)
 """
@@ -383,16 +378,13 @@ class Test_ConductorModels(unittest.TestCase):
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         self.assertEqual(result.returncode, 0, result.stdout)
         logs = dict(part.split('\n', 1) for part in result.stdout.split('CASE ')[1:])
-        for name, sheet, surface in [('smooth', True, False), ('rough', False, True),
-                                     ('body', False, True), ('mixed', True, True), ('plate', False, True),
-                                     ('smooth_wins', True, False), ('rough_wins', False, True),
+        for name, sheet, surface in [('smooth', True, False), ('rough', True, False),
+                                     ('body', False, True), ('mixed', True, True),
                                      ('line', False, False), ('point', False, False)]:
             with self.subTest(case=name):
                 self.assertEqual('--- Conducting Sheet Extension ---' in logs[name], sheet)
                 self.assertEqual('--- Conductor Surface Impedance Extension ---' in logs[name], surface)
-        # The plate has no shared edges. A box still couples its corners.
-        self.assertRegex(logs['plate'], r'compensated at [1-9]\d* H, 0 of them coupled')
-        self.assertRegex(logs['body'], r'[1-9]\d* of them coupled')
+                self.assertEqual('Roughness is modeled on 3D bodies only' in logs[name], name=='rough')
         self.assertRegex(logs['line'], r'Number of PEC edges\s*:\s*8\b')
         self.assertRegex(logs['point'], r'Number of PEC edges\s*:\s*1\b')
 

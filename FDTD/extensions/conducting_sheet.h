@@ -28,7 +28,7 @@
 // bounding boxes and rewrite primitive dimensions.
 struct ConductingSheetModels
 {
-	enum class Model { SmoothSheet, RoughSheet, Body, PEC };
+	enum class Model { Sheet, Body, PEC };
 
 	explicit ConductingSheetModels(ContinuousStructure* csx)
 	{
@@ -40,9 +40,9 @@ struct ConductingSheetModels
 			for (size_t i=0; i<sheet->GetQtyPrimitives(); ++i)
 			{
 				CSPrimitives* prim = sheet->GetPrimitive(i);
-				const Model model = Classify(prim->GetDimension(), sheet->GetRoughness());
+				const Model model = Classify(prim->GetDimension());
 				byPrimitive.emplace(prim, model);
-				if (UsesSurfaceImpedance(model))
+				if (model==Model::Body)
 					hasSurface = true;
 				else
 					hasSheetOrPEC = true;
@@ -50,16 +50,11 @@ struct ConductingSheetModels
 		}
 	}
 
-	static Model Classify(int dimension, double roughness)
+	static Model Classify(int dimension)
 	{
 		if (dimension==2)
-			return roughness>0 ? Model::RoughSheet : Model::SmoothSheet;
+			return Model::Sheet;
 		return dimension==3 ? Model::Body : Model::PEC;
-	}
-
-	static bool UsesSurfaceImpedance(Model model)
-	{
-		return model==Model::Body || model==Model::RoughSheet;
 	}
 
 	std::map<CSPrimitives*, Model> byPrimitive;

@@ -26,16 +26,28 @@
 namespace SurfaceImpedance
 {
 
+//! The roughness profile ends this many rq above and below the mean surface, see FaceImpedance().
+//! The conductivity beyond changes Re(Zs) by less than 0.3 % up to rq = 5 skin depths.
+constexpr double ProfileExtent = 4;
+
 /*!
-  Surface impedance of one face of a conductor slab of thickness \a t (m, may be infinite),
-  referenced to the mean surface plane. The slab is driven symmetrically, i.e. the field
-  vanishes in its centre plane: for a smooth face Zs = gamma/sigma * coth(gamma*t/2).
+  Surface impedance of one face of a conductor slab of thickness \a t (m, may be infinite).
+  The slab is driven symmetrically, i.e. the field vanishes in its centre plane: for a
+  smooth face Zs = gamma/sigma * coth(gamma*t/2).
   With \a rq>0 the gradient roughness model is used: the conductivity rises across the
   surface as sigma(x) = sigma * Phi(x/rq), Phi the Gaussian CDF (G. Gold, K. Helmreich,
   "A Physical Surface Roughness Model and Its Applications", IEEE TMTT 2017), and the
   impedance is found by integrating Z' = -j w mu0 + sigma(x) Z^2 out of the metal.
+
+  The profile ends \a extent rq above the mean surface, with solid metal as far below
+  it, and the impedance is referenced to that outer surface. The model has conductivity
+  up to there, which ends the electric field: it is the surface the mesh holds, and Zs
+  is that of a passive layer. Moved to the mean surface it is not: the current flows
+  above that plane, and Im(Zs) < 0 there for rq > 0.75 skin depths.
+  \a t stays the distance of the mean surfaces: the slab keeps its metal, and with it
+  its resistance at low frequency.
   */
-std::complex<double> FaceImpedance(double f, double sigma, double t, double rq);
+std::complex<double> FaceImpedance(double f, double sigma, double t, double rq, double extent = ProfileExtent);
 
 //! Non-negative least squares (Lawson-Hanson): minimize |A x - b| with x>=0, A is m x n column major.
 bool NNLS(const std::vector<double>& A, const std::vector<double>& b, int m, int n, std::vector<double>& x);
@@ -46,8 +58,6 @@ struct Fit
 	double G;
 	std::vector<double> w_k; //!< fitted branch frequencies in rad/s
 	std::vector<double> a;
-	//! the impedance is referenced this far (m) outside the mean surface plane, see FitFace
-	double d_ref;
 	//! max. relative error of Re(Zs) and of Im(Zs) (relative to |Zs|) in the fitted band
 	double err_re, err_im;
 };
@@ -70,17 +80,9 @@ std::vector<double> CornerFrequencies(double f_max, int num);
 /*!
   Fit the admittance of FaceImpedance() over f_max/1000 ... f_max to G + sum_k a_k/(1+j w/w_k).
   Positive coefficients make the fit passive and causal; each term is a series R-L branch.
-  A rough surface can have Im(Zs) < 0 in its mean plane, which no R-L network can represent.
-  The fit is then done for the reference plane d_ref outside the mean plane, Zs + j w mu0 d_ref,
-  with d_ref chosen from 0 ... 4 rq for the smallest error. Operator_Ext_SurfaceImpedance takes
-  mu0 d_ref back out of the H cells next to the face.
-  The first grid determines d_ref for all candidates. Failed fits have no branches.
+  Failed fits have no branches.
   */
 Fits FitFace(double sigma, double t, double rq, double f_max, const std::vector<double>& w_k);
-
-//! Choose a common reference plane for rough faces sharing edges.
-std::vector<Fits> FitConnectedFaces(double sigma, const std::vector<double>& thickness,
-                                    double rq, double f_max, const std::vector<double>& w_k);
 
 }
 

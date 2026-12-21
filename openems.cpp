@@ -1449,11 +1449,7 @@ int openEMS::SetupFDTD()
 		if (models->hasSheetOrPEC)
 			FDTD_Op->AddExtension(new Operator_Ext_ConductingSheet(FDTD_Op, m_Exc->GetMaxFreq(), models));
 		if (models->hasSurface)
-		{
 			FDTD_Op->AddExtension(new Operator_Ext_SurfaceImpedance(FDTD_Op, m_Exc->GetMaxFreq(), models));
-			// The surface model identifies coupled currents before their update is built.
-			FDTD_Op->AddExtension(new Operator_Ext_SurfaceImpedanceH(FDTD_Op));
-		}
 	}
 	if (m_CSX->GetQtyPropertyType(CSProperties::LUMPED_ELEMENT)>0)
 		FDTD_Op->AddExtension(new Operator_Ext_LumpedRLC(FDTD_Op));

@@ -328,14 +328,14 @@ def case_materials():
 
 
 def case_surface_impedance():
-    """ conducting sheet in a PML channel: a rough sheet (2D primitive) and a rough body behind the probe,
+    """ conducting sheet in a PML channel: a sheet (2D primitive) and a rough body behind the probe,
         surface impedance branches on the Lorentz extension """
     FDTD = openEMS(NrTS=3000, EndCriteria=0)
     CSX = ContinuousStructure()
     FDTD.SetCSX(CSX)
     CSX.GetGrid().SetDeltaUnit(unit)
     channel_1d(FDTD, CSX)
-    CSX.AddConductingSheet('cs_sheet', conductivity=1e4, thickness=10e-6, roughness=1e-6).AddBox([0, 0, 40], [1, 1, 40], priority=10)
+    CSX.AddConductingSheet('cs_sheet', conductivity=1e4, thickness=10e-6).AddBox([0, 0, 40], [1, 1, 40], priority=10)
     rough = CSX.AddConductingSheet('cs_body', conductivity=5.8e7, roughness=1e-6)
     rough.AddBox([0, 0, 85], [1, 1, 87], priority=10)
     return FDTD, CSX
@@ -515,7 +515,7 @@ def case_cylinder_dispersive():
 
 def case_cylinder_surface_impedance():
     """ surface impedance on a closed cylindrical mesh including r=0: a rough body across the axis and a
-        wedge of it (faces normal to alpha), a rough sheet (2D primitive) """
+        wedge of it (faces normal to alpha), a sheet (2D primitive) """
     FDTD = openEMS(CoordSystem=1, NrTS=1500, EndCriteria=0)
     FDTD.SetGaussExcite(3e9, 2e9)
     FDTD.SetBoundaryCond(['PEC'] * 6)
@@ -524,7 +524,7 @@ def case_cylinder_surface_impedance():
     body = CSX.AddConductingSheet('cs_body', conductivity=1e6, roughness=2e-6)
     body.AddBox([0, -np.pi, 24], [40, np.pi, 28], priority=10)
     body.AddBox([20, -np.pi/6, 4], [30, np.pi/6, 12], priority=10)
-    CSX.AddConductingSheet('cs_sheet', conductivity=1e5, thickness=10e-6, roughness=1e-6).AddBox([4, -np.pi/2, 16], [16, np.pi/2, 16], priority=10)
+    CSX.AddConductingSheet('cs_sheet', conductivity=1e5, thickness=10e-6).AddBox([4, -np.pi/2, 16], [16, np.pi/2, 16], priority=10)
     CSX.AddProbe('et', p_type=2).AddPoint([24, np.pi/4, 18])
     CSX.AddProbe('et_axis', p_type=2).AddPoint([0, 0, 20])
     CSX.AddProbe('ht', p_type=3).AddPoint([32, 0, 8])

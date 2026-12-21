@@ -24,7 +24,8 @@
      slab, 2/(sigma t), half the sheet resistance per face.
 
   2. FaceImpedance() of the gradient roughness model (Rq the rms height)
-     - Rq -> 0 and f -> 0 (skin depth >> Rq) give the smooth face,
+     - Rq -> 0 and f -> 0 (skin depth >> Rq) give the smooth face, a thin slab
+       its sheet resistance,
      - against the published values for Rq = 1 um copper, read off the figures:
        G. Gold, K. Helmreich, "A Physical Surface Roughness Model and Its
        Applications", IEEE TMTT 65 (2017) 3720-3732: Re(Zs) about 0.47 Ohm at
@@ -35,8 +36,12 @@
        Predicting Loss and Delay Including Surface Roughness", IEEE TMTT 66
        (2018) 2649-2662, Fig. 5: the WR10 loss of Rq = 1 um over smooth copper,
        about 4.9 .. 5.8 at 75 .. 110 GHz, which is Re(Zs)/Rs of the model.
-     - Im(Zs) in the mean plane turns negative at high Rq/delta, the reason for
-       the reference plane of the fit.
+     - that Im(Zs) turns negative at high Rq/delta once moved to the mean
+       plane, the reason it is referenced to the outer surface, where it is
+       inductive throughout;
+     - against an adaptive integration of the impedance form (Dormand-Prince
+       8(5,3), rel. tolerance 1e-10), within 0.2 %, and that a longer profile
+       changes Re(Zs) by less than 0.5 %.
 
   3. NNLS() (C. L. Lawson, R. J. Hanson, "Solving Least Squares Problems",
      1974, ch. 23): a diagonal problem, an exact positive solution, and the
@@ -44,8 +49,7 @@
 
   4. FitFace(): passive (all coefficients >= 0), the fitted Re(Zs) within 1.5 %
      (smooth) and 3 % (Rq 1 um) over the fitted band, recomputed here from the
-     coefficients; no reference plane shift for a smooth face, and one within
-     0 .. 4 Rq for a rough one.
+     coefficients.
 
   Run through ctest, see test_engine_plan.cpp. Exits non-zero and prints
   "FAIL: ..." per failed check.
@@ -136,6 +140,12 @@ static void TestRough()
 		double e = RelErr(FaceImpedance(f, SIGMA_CU, 100e-6, rq), FaceImpedance(f, SIGMA_CU, inf, rq));
 		Check("rough thick slab", e<1e-6, "rel. error " + Num(e));
 	}
+	// a thin rough slab keeps its metal: 2/(sigma t) per face, as the smooth one
+	{
+		double t = 10e-6;
+		double e = RelErr(FaceImpedance(1e5, SIGMA_CU, t, rq), cplx(2/(SIGMA_CU*t), 0));
+		Check("rough thin slab", e<2e-3, "rel. error " + Num(e));
+	}
 
 	// Gold & Helmreich 2017, Fig. 18: Re(Zs) at 100 GHz
 	{
@@ -161,12 +171,27 @@ static void TestRough()
 		Check("Lomakin 2018 Fig. 5", ratio>4.9*0.95 && ratio<5.8*1.05,
 			  "Re(Zs)/Rs at " + Num(f/1e9) + " GHz = " + Num(ratio) + ", published 4.9 .. 5.8 over 75 .. 110 GHz");
 	}
-	// Im(Zs) in the mean plane: positive at low frequency, negative at high Rq/delta
+	// Im(Zs) moved to the mean plane: positive at low frequency, negative at high Rq/delta
 	{
-		double im_lo = std::imag(FaceImpedance(1e9, SIGMA_CU, inf, rq));
-		double im_hi = std::imag(FaceImpedance(1e10, SIGMA_CU, inf, rq));
-		Check("rough Im(Zs) sign", im_lo>0 && im_hi<0,
-			  "Im(Zs) = " + Num(im_lo) + " Ohm at 1 GHz, " + Num(im_hi) + " Ohm at 10 GHz, expected > 0 and < 0");
+		double im[2];
+		const double f[] = {1e9, 1e10};
+		for (int i=0; i<2; ++i)
+			im[i] = std::imag(FaceImpedance(f[i], SIGMA_CU, inf, rq)) - 2*PI*f[i]*MU0*ProfileExtent*rq;
+		Check("rough Im(Zs) in the mean plane", im[0]>0 && im[1]<0,
+			  "Im(Zs) = " + Num(im[0]) + " Ohm at 1 GHz, " + Num(im[1]) + " Ohm at 10 GHz, expected > 0 and < 0");
+	}
+	// in the plane of the outer surface, and the same with a longer profile
+	{
+		const double f[] = {1e9, 1e10, 4e10, 1e11};
+		const cplx ref[] = {cplx(0.010758, 0.036222), cplx(0.063005, 0.256662), cplx(0.205972, 0.835413), cplx(0.462517, 1.812216)};
+		for (int i=0; i<4; ++i)
+		{
+			cplx Z = FaceImpedance(f[i], SIGMA_CU, inf, rq);
+			double e = RelErr(Z, ref[i]);
+			Check("rough outer surface", e<2e-3, "f " + Num(f[i]/1e9) + " GHz: rel. error " + Num(e));
+			e = std::fabs(std::real(FaceImpedance(f[i], SIGMA_CU, inf, rq, 1.5*ProfileExtent))/std::real(Z)-1);
+			Check("rough profile extent", e<5e-3, "f " + Num(f[i]/1e9) + " GHz: Re(Zs) changes by " + Num(e));
+		}
 	}
 }
 
@@ -230,7 +255,7 @@ static void TestNNLS()
 	}
 }
 
-// the fit as FitFace() returns it, against FaceImpedance() + j w mu0 d_ref, over f_max/1000 ... f_max
+// the fit as FitFace() returns it, against FaceImpedance(), over f_max/1000 ... f_max
 static void TestFit(const std::string& name, double t, double rq, double f_max, double max_err_re)
 {
 	const Fits fits = FitFace(SIGMA_CU, t, rq, f_max, CornerFrequencies(f_max, 8));
@@ -243,17 +268,10 @@ static void TestFit(const std::string& name, double t, double rq, double f_max, 
 		Check(name, false, "the fit failed");
 		return;
 	}
-	for (const Fit& candidate : fits)
-		if (!candidate.a.empty())
-			Check(name + " fixed reference plane", std::abs(candidate.d_ref-fits[0].d_ref)<1e-15, "grid changed d_ref");
 	bool passive = fit.G>=0;
 	for (double a : fit.a)
 		passive &= (a>=0);
 	Check(name + " passive", passive, "a negative coefficient");
-	if (rq<=0)
-		Check(name + " reference plane", fit.d_ref==0, "d_ref = " + Num(fit.d_ref) + " m for a smooth face");
-	else
-		Check(name + " reference plane", fit.d_ref>=0 && fit.d_ref<=4*rq+1e-15, "d_ref = " + Num(fit.d_ref/rq) + " Rq, expected 0 .. 4 Rq");
 
 	double err = 0;
 	for (int i=0; i<200; ++i)
@@ -262,11 +280,11 @@ static void TestFit(const std::string& name, double t, double rq, double f_max, 
 		cplx Y = fit.G;
 		for (size_t k=0; k<fit.a.size(); ++k)
 			Y += fit.a[k]/cplx(1, w/w_k[k]);
-		cplx Zref = FaceImpedance(f, SIGMA_CU, t, rq) + cplx(0, w*MU0*fit.d_ref);
+		cplx Zref = FaceImpedance(f, SIGMA_CU, t, rq);
 		err = std::max(err, std::fabs(std::real(1.0/Y)/std::real(Zref)-1));
 	}
 	Check(name + " Re(Zs)", err<max_err_re, "max. error of Re(Zs) " + Num(err*100) + " %, expected < " + Num(max_err_re*100) + " %");
-	std::cout << "  " << name << ": d_ref " << fit.d_ref*1e6 << " um, max. error of Re(Zs) " << err*100 << " %" << std::endl;
+	std::cout << "  " << name << ": max. error of Re(Zs) " << err*100 << " %" << std::endl;
 }
 
 // A corner sums admittances branch by branch. Both faces must meet the
@@ -283,14 +301,10 @@ static void TestCorner()
 	Check("corner poles", thick[k].w_k==foil[k].w_k, "different branch frequencies");
 	Check("corner fit", errors.worst[k]<0.015, "common grid exceeds 1.5 %");
 
-	const auto rough = FitConnectedFaces(SIGMA_CU, {18e-6, 100e-6}, 1e-6, 95e9, CornerFrequencies(95e9, 8));
 	GridErrors shared;
-	for (const Fits& face : rough)
-		shared.Add(face);
-	const int grid = shared.Best();
-	Check("rough corner fit", shared.worst[grid]<0.03, "common grid exceeds 3 %");
-	Check("rough corner plane", std::abs(rough[0][grid].d_ref-rough[1][grid].d_ref)<1e-15,
-	      "different shifts at a shared edge");
+	for (double t : {18e-6, 100e-6})
+		shared.Add(FitFace(SIGMA_CU, t, 1e-6, 95e9, CornerFrequencies(95e9, 8)));
+	Check("rough corner fit", shared.worst[shared.Best()]<0.03, "common grid exceeds 3 %");
 }
 
 int main()
