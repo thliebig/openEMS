@@ -169,21 +169,22 @@ void Engine_ThreadPool::Trial(unsigned int iterTS, double seconds)
 	if (m_TrialSeconds < m_Choice.trialSeconds)
 		return;
 	const int n = m_Choice.candidates.size();   // the trials 0..n-1 the candidates, n the flat sweep
+	const int others = n - (int)m_Choice.others;   // the first candidate not searched but tried
 	const int start = m_Choice.start;
 	if (m_Trial>=0)
 		m_TrialSpeed[m_Trial] = m_TrialTS/m_TrialSeconds;
 	m_TrialTS = 0;
 	m_TrialSeconds = 0;
-	// the next trial: a line search along the candidates from the start (Engine_BlockedChoice), then the flat sweep
-	int next = n;
+	// the next trial: a line search along the candidates from the start (Engine_BlockedChoice), then the others, then the flat sweep
+	int next = std::max(others, m_Trial+1);
 	if (m_Trial<0)
 		next = start;
-	else if (m_Trial<n)
+	else if (m_Trial<others)
 	{
 		const int c = m_Trial;
 		int from = c;
 		if (c==start)
-			m_TrialDir = (start+1<n) ? 1 : -1;
+			m_TrialDir = (start+1<others) ? 1 : -1;
 		else if (m_TrialSpeed[c] <= m_TrialSpeed[c-m_TrialDir])
 		{
 			// slower than the one before: done, unless it was the first step, then from the start the other way
@@ -195,7 +196,7 @@ void Engine_ThreadPool::Trial(unsigned int iterTS, double seconds)
 			else
 				m_TrialDir = 0;
 		}
-		if ((m_TrialDir!=0) && (from+m_TrialDir>=0) && (from+m_TrialDir<n))
+		if ((m_TrialDir!=0) && (from+m_TrialDir>=0) && (from+m_TrialDir<others))
 			next = from+m_TrialDir;
 	}
 	if (m_Trial<n)
@@ -221,9 +222,9 @@ void Engine_ThreadPool::Trial(unsigned int iterTS, double seconds)
 		line << "Multithreaded engine: tried" << std::fixed << std::setprecision(1);
 		for (int t=0; t<=n; ++t)
 			if (m_TrialSpeed[t]>0)
-				line << ((t<n) ? " tile " + std::to_string(t+1) : std::string(", flat")) << " "
+				line << ((t<n) ? " " + m_Choice.names[t] : std::string(", flat")) << " "
 				     << m_TrialSpeed[t]*cells*1e-6 << " MC/s";
-		line << "; running " << ((best<n) ? "tile " + std::to_string(best+1) : std::string("flat"));
+		line << "; running " << ((best<n) ? m_Choice.names[best] : std::string("flat"));
 		cout << line.str() << endl;
 	}
 }

@@ -55,14 +55,19 @@ Engine_Plan Engine_Plan::Flat(const unsigned int numLines[3], unsigned int numTh
 	return plan;
 }
 
-//! The tile borders along an axis of \a N lines, tiles of \a width lines at least, equally wide to a line
-static std::vector<unsigned int> TileBorders(unsigned int N, unsigned int width)
+//! The borders of \a tiles tiles along an axis of \a N lines, equally wide to a line
+static std::vector<unsigned int> Borders(unsigned int N, unsigned int tiles)
 {
-	const unsigned int tiles = Engine_BlockedPlan::TileCount(N, width);
 	std::vector<unsigned int> border;
 	for (unsigned int i=0; i<=tiles; ++i)
 		border.push_back((unsigned long long)i*N/tiles);
 	return border;
+}
+
+//! The tile borders along an axis of \a N lines, tiles of \a width lines at least
+static std::vector<unsigned int> TileBorders(unsigned int N, unsigned int width)
+{
+	return Borders(N, Engine_BlockedPlan::TileCount(N, width));
 }
 
 namespace
@@ -88,9 +93,9 @@ struct Piece
 			lo = a-t-c;
 			hi = a+t;
 			break;
-		case DRIFT:   // moves down by a line per timestep, the first from 0, the last to the end
-			lo = (a>0) ? a-t-c : 0;
-			hi = (b<N) ? b-t-c : N-c;
+		case DRIFT:   // moves down by a line per timestep, the first from 0, the last to the end; nothing left of it once below 0
+			lo = (a>t+c) ? a-t-c : 0;
+			hi = (b<N) ? ((b>t+c) ? b-t-c : 0) : N-c;
 			break;
 		}
 	}
@@ -133,6 +138,28 @@ double AddSteps(std::vector<Engine_Step>& steps, const unsigned int numLines[3],
 		}
 	return cells;
 }
+
+//! a phase of \a plan from its \a pieces of \a cells cells: dealt in order (neighbouring pieces on one thread), each thread up to its share of the cells
+void AddPhase(Engine_BlockedPlan& plan, unsigned int numThreads, const std::vector< std::vector<Engine_Step> >& pieces, const std::vector<double>& cells)
+{
+	if (pieces.empty())
+		return;
+	double total = 0;
+	for (double n : cells)
+		total += n;
+	std::vector< std::vector<Engine_Step> > threads(numThreads);
+	double done = 0;
+	unsigned int th = 0;
+	for (size_t p=0; p<pieces.size(); ++p)
+	{
+		// on to the next thread once this one has its share, judged by the middle of the piece
+		while ((th+1<numThreads) && (done + cells[p]/2 > total*(th+1)/numThreads))
+			++th;
+		threads[th].insert(threads[th].end(), pieces[p].begin(), pieces[p].end());
+		done += cells[p];
+	}
+	plan.phases.push_back(threads);
+}
 }
 
 Engine_BlockedPlan Engine_BlockedPlan::Parallelograms(const unsigned int numLines[3], int S, int M,
@@ -167,7 +194,6 @@ Engine_BlockedPlan Engine_BlockedPlan::Tiles(const unsigned int numLines[3], uns
 		// cores x cores, wedges x cores, cores x wedges, wedges x wedges: per piece its steps and cells
 		std::vector< std::vector<Engine_Step> > pieces;
 		std::vector<double> cells;
-		double total = 0;
 		for (const Piece& s : Pieces(bS, (phase&1) ? Piece::WEDGE : Piece::CORE))
 			for (const Piece& m : Pieces(bM, (phase&2) ? Piece::WEDGE : Piece::CORE))
 			{
@@ -177,30 +203,56 @@ Engine_BlockedPlan Engine_BlockedPlan::Tiles(const unsigned int numLines[3], uns
 					continue;
 				pieces.push_back(steps);
 				cells.push_back(n);
-				total += n;
 			}
-		if (pieces.empty())
-			continue;
-		// dealt in order (neighbouring pieces on one thread), each thread up to its share of the cells
-		std::vector< std::vector<Engine_Step> > threads(numThreads);
-		double done = 0;
-		unsigned int th = 0;
-		for (size_t p=0; p<pieces.size(); ++p)
-		{
-			// on to the next thread once this one has its share, judged by the middle of the piece
-			while ((th+1<numThreads) && (done + cells[p]/2 > total*(th+1)/numThreads))
-				++th;
-			threads[th].insert(threads[th].end(), pieces[p].begin(), pieces[p].end());
-			done += cells[p];
-		}
-		plan.phases.push_back(threads);
+		AddPhase(plan, numThreads, pieces, cells);
 	}
 	return plan;
 }
 
-bool Engine_TilesFromEnv(const char* name, std::vector< std::pair<unsigned int, unsigned int> >& tiles)
+unsigned int Engine_BlockedPlan::WavefrontCount(unsigned int N, unsigned int width, unsigned int numThreads)
+{
+	const unsigned int tiles = TileCount(N, width);
+	return (tiles>numThreads) ? tiles - tiles%numThreads : tiles;
+}
+
+Engine_BlockedPlan Engine_BlockedPlan::Wavefronts(const unsigned int numLines[3], unsigned int numThreads, int S, int M,
+                                                  unsigned int width, unsigned int k)
+{
+	Engine_BlockedPlan plan;
+	plan.k = k;
+	numThreads = std::max(1u, numThreads);
+	const unsigned int tiles = WavefrontCount(numLines[S], std::max(width, 2*k+1), numThreads);
+	const std::vector<unsigned int> bS = Borders(numLines[S], tiles);
+	// the first and the last slab hold two lines at every timestep: a boundary's hooks need the line inward of it too
+	std::vector<unsigned int> bM(1, 0);
+	for (unsigned int m=k+SLAB; m+SLAB<=numLines[M]; m+=SLAB)
+		bM.push_back(m);
+	bM.push_back(numLines[M]);
+	plan.tiles[0] = bS.size()-1;
+	plan.tiles[1] = 1;
+	for (int phase=0; phase<2; ++phase)
+	{
+		std::vector< std::vector<Engine_Step> > pieces;
+		std::vector<double> cells;
+		for (const Piece& s : Pieces(bS, phase ? Piece::WEDGE : Piece::CORE))
+		{
+			std::vector<Engine_Step> steps;
+			double n = 0;
+			for (const Piece& m : Pieces(bM, Piece::DRIFT))
+				n += AddSteps(steps, numLines, S, M, s, m, k);
+			pieces.push_back(steps);
+			cells.push_back(n);
+		}
+		AddPhase(plan, numThreads, pieces, cells);
+	}
+	return plan;
+}
+
+bool Engine_TilesFromEnv(const char* name, std::vector< std::pair<unsigned int, unsigned int> >& tiles, std::vector<bool>* waves)
 {
 	tiles.clear();
+	if (waves)
+		waves->clear();
 	const char* env = std::getenv(name);
 	if ((env==NULL) || (env[0]=='\0'))
 		return false;
@@ -219,9 +271,14 @@ bool Engine_TilesFromEnv(const char* name, std::vector< std::pair<unsigned int, 
 			if (end==w)
 				end = NULL;
 		}
+		const bool wave = waves && end && (end!=p) && (*end=='w');
+		if (wave)
+			++end;
 		if ((end==NULL) || (end==p) || (k<2) || (k>(UINT_MAX-1)/2) || (W>UINT_MAX) || ((*end!='\0') && (*end!=',')))
-			throw std::invalid_argument(std::string(name) + " must be 0, or k or k:W (k at least 2), several separated by commas");
+			throw std::invalid_argument(std::string(name) + " must be 0, or k or k:W (k at least 2)" + (waves ? ", w appended for wavefronts" : "") + ", several separated by commas");
 		tiles.push_back(std::make_pair((unsigned int)k, (unsigned int)std::max<unsigned long>(W, 2*k+1)));
+		if (waves)
+			waves->push_back(wave);
 		if (*end=='\0')
 			return true;
 		p = end+1;

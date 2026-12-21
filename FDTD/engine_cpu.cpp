@@ -424,9 +424,11 @@ static size_t CacheBytes(std::string& source, unsigned int& instances)
 bool Engine_CPU::BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice& choice)
 {
 	std::vector< std::pair<unsigned int, unsigned int> > tiles;   // OPENEMS_CPU_TBLOCK=k:W,k:W,...
-	const bool explicitTile = Engine_TilesFromEnv("OPENEMS_CPU_TBLOCK", tiles);
+	std::vector<bool> waves;   // per tile whether it is a wavefront
+	const bool explicitTile = Engine_TilesFromEnv("OPENEMS_CPU_TBLOCK", tiles, &waves);
 	std::string why;
 	unsigned int k = 0, W = 0;
+	unsigned int kWave = 0;   // the timesteps of the wavefront to try, 0 none
 	if (explicitTile && tiles.empty())
 		why = "OPENEMS_CPU_TBLOCK=0";
 	else if (m_SubGrid)
@@ -508,6 +510,17 @@ bool Engine_CPU::BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice
 				why = "too few tiles for the threads";
 		}
 		W = 2*k+1;
+		// the wavefront: a tile per thread at least, and what a thread touches between two timesteps of a line fits
+		// its share: k lines and a slab along the mid axis, by the mean width of a core along the split axis
+		for (kWave=8; kWave>=2; --kWave)
+		{
+			const unsigned int count = Engine_BlockedPlan::WavefrontCount(numLines[m_SplitAxis], 2*kWave+1, numThreads);
+			const double width = (double)numLines[m_SplitAxis]/count - kWave + 1;
+			if ((count>=numThreads) && ((kWave+Engine_BlockedPlan::SLAB)*width*lineBytes <= 1.05*share))
+				break;
+		}
+		if (kWave<2)
+			kWave = 0;
 	}
 	if (!why.empty())
 	{
@@ -518,11 +531,13 @@ bool Engine_CPU::BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice
 	for (size_t n=0; n<m_Eng_exts.size(); ++n)
 		m_Eng_exts[n]->PrepareBoxes(numLines);
 	// a set of plans per tile, every k down to 2: the processing between two calls of IterateTS() may leave fewer timesteps
-	auto add = [&](unsigned int kmax, unsigned int width) {
+	auto add = [&](unsigned int kmax, unsigned int width, bool wave) {
 		std::vector<Engine_BlockedPlan> plans;
 		for (unsigned int kk=kmax; kk>=2; --kk)
-			plans.push_back(Engine_BlockedPlan::Tiles(numLines, numThreads, m_SplitAxis, m_MidAxis, width, width, kk));
+			plans.push_back(wave ? Engine_BlockedPlan::Wavefronts(numLines, numThreads, m_SplitAxis, m_MidAxis, width, kk)
+			                     : Engine_BlockedPlan::Tiles(numLines, numThreads, m_SplitAxis, m_MidAxis, width, width, kk));
 		choice.candidates.push_back(plans);
+		choice.names.push_back((wave ? "wavefront " : "tile ") + std::to_string(kmax) + ":" + std::to_string(width) + (wave ? "w" : ""));
 	};
 	// the seconds per trial: OPENEMS_CPU_TRIAL, default 0.5 with the automatic tiles, none with given ones
 	choice.trialSeconds = Engine_NumberFromEnv("OPENEMS_CPU_TRIAL", explicitTile ? 0 : 0.5, true);
@@ -539,23 +554,32 @@ bool Engine_CPU::BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice
 				choice.start = tiles.size();
 			tiles.push_back(std::make_pair(kk, 2*kk+1));
 		}
+		waves.assign(tiles.size(), false);
+		// and a wavefront, which the trials compare with the fastest tile
+		if (kWave>0)
+		{
+			tiles.push_back(std::make_pair(kWave, 2*kWave+1));
+			waves.push_back(true);
+			choice.others = 1;
+		}
 	}
 	for (size_t t=0; t<tiles.size(); ++t)
-		add(tiles[t].first, tiles[t].second);
+		add(tiles[t].first, tiles[t].second, waves[t]);
 	if (g_settings.GetVerboseLevel()>0)
 	{
 		const Engine_BlockedPlan& plan = choice.candidates[choice.start][0];
-		cout << "Engine_CPU: temporal blocking, up to " << k << " timesteps per block, tiles of " << W << " lines along "
-		     << (char)('x'+m_SplitAxis) << " and " << (char)('x'+m_MidAxis) << ", " << plan.tiles[0] << "x" << plan.tiles[1] << " tiles" << endl;
-		if ((choice.trialSeconds>0) && (tiles.size()>1))
+		cout << "Engine_CPU: temporal blocking, up to " << k << " timesteps per block, tiles of " << W << " lines along " << (char)('x'+m_SplitAxis);
+		if (waves[choice.start])
+			cout << ", wavefronts along " << (char)('x'+m_MidAxis) << ", " << plan.tiles[0] << " tiles" << endl;
+		else
+			cout << " and " << (char)('x'+m_MidAxis) << ", " << plan.tiles[0] << "x" << plan.tiles[1] << " tiles" << endl;
+		if (choice.trialSeconds>0)
 		{
-			cout << "Engine_CPU: tiles to try (timesteps:lines)";
-			for (size_t t=0; t<tiles.size(); ++t)
-				cout << " " << t+1 << ") " << tiles[t].first << ":" << tiles[t].second;
-			cout << ", and the flat sweep, " << choice.trialSeconds << " s each" << endl;
+			cout << "Engine_CPU: to try (timesteps:lines)";
+			for (const std::string& name : choice.names)
+				cout << " " << name << ",";
+			cout << " and the flat sweep, " << choice.trialSeconds << " s each" << endl;
 		}
-		else if (choice.trialSeconds>0)
-			cout << "Engine_CPU: trying the tile and the flat sweep, " << choice.trialSeconds << " s each" << endl;
 	}
 	return true;
 }
