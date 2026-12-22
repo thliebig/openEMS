@@ -320,6 +320,7 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 
 
 				double Zmin, Zcd_min;
+				bool smallC = false;
 
 				// In the various positions, update the capacitors and "inverse" resistors
 				for (pos[dir] = uiStart[dir] ; pos[dir] < uiStop[dir] ; ++pos[dir])
@@ -337,37 +338,25 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 									// natural grid capacitance, adjusting upward if it is too small
 									// to keep the ADE stable relative to R and L.
 									double dC_cell;
-									double ec[4] = {0, 0, 0, 0};
-									unsigned int mask = 0;
+									const double G = (R >= 0) ? dG : -1;
 									if (dC > 0)
 									{
-										ec[Operator::EC_CAP] = dC;
-										mask |= 1u<<Operator::EC_CAP;
-										dC_cell = dC;
+										dC_cell = m_Op->SetLumpedEdge(dir, pos, dC, G);
+										smallC |= dC_cell > dC*(1+1e-6);
 									}
 									else
 									{
-										dC_cell = m_Op->GetEC(Operator::EC_CAP, dir, pos);
+										dC_cell = m_Op->SetLumpedEdge(dir, pos, 0, G);
 										Zmin    = std::max(dR, 2*PI*fMax*dL);
 										Zcd_min = 1.0/(2.0*PI*fMax*dC_cell);
 										if (Zcd_min < LUMPED_RLC_Z_FACT*Zmin)
 										{
 											dC_cell = 1.0/(2*PI*fMax*Zmin*LUMPED_RLC_Z_FACT);
-											ec[Operator::EC_CAP] = dC_cell;
-											mask |= 1u<<Operator::EC_CAP;
+											m_Op->SetLumpedEdge(dir, pos, dC_cell, G);
 										}
 									}
 
 									v_i2v.push_back((dT/dC_cell)/(1.0 + dT*dG/(2.0*dC_cell)));
-
-									// Update conductivity
-									if (R >= 0)
-									{
-										ec[Operator::EC_CON] = dG;
-										mask |= 1u<<Operator::EC_CON;
-									}
-									if (mask)
-										m_Op->SetEC(dir, pos, mask, ec);
 
 									// Update coefficients with respect to the parallel inductance
 									v_ilv.push_back((L > 0) ? dT/dL : 0.0);
@@ -392,8 +381,7 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 
 								case CSPropLumpedElement::SERIES:
 								{
-									FDTD_FLOAT Cd = m_Op->GetEC(Operator::EC_CAP, dir, pos);
-									unsigned int mask = 1u<<Operator::EC_CON;   // G is 0
+									FDTD_FLOAT Cd = m_Op->SetLumpedEdge(dir, pos, 0, 0);
 
 									// Check if the natural grid capacitance is too small
 									// relative to the series impedance at fMax.
@@ -407,10 +395,8 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 									if (Zcd_min < LUMPED_RLC_Z_FACT*Zmin)
 									{
 										Cd = 1.0/(2*PI*fMax*Zmin*LUMPED_RLC_Z_FACT);
-										mask |= 1u<<Operator::EC_CAP;
+										m_Op->SetLumpedEdge(dir, pos, Cd, 0);
 									}
-									const double ec[4] = {Cd, 0, 0, 0};
-									m_Op->SetEC(dir, pos, mask, ec);
 
 									// No contribution from parallel inductor or capacitor update
 									v_ilv.push_back(0.0);
@@ -446,6 +432,10 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 						}
 					}
 				}
+
+				if (smallC)
+					cerr << "Operator_Ext_LumpedRLC::BuildExtension(): Warning: Lumped RLC capacity is smaller than that of its mesh cells, using the capacity of the cells. "
+							<< " ID: " << cs_RLC_prims.at(boxIdx)->GetID() << " @ Property: " << cs_RLC_props->GetName() << endl;
 
 				// Build metallic caps
 				if (cs_RLC_props->GetCaps())

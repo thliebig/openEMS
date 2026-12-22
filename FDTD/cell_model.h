@@ -228,8 +228,6 @@ protected:
 
 	//! the dispersive extensions the model takes over, with their cells
 	void FindDispersive();
-	//! a warning about lumped RLC edges with Drude/Lorentz poles, where the order of the two differs from the other engines
-	void WarnLumpedInDispersive() const;
 	struct Dispersive
 	{
 		const Operator_Ext_Dispersive* op;

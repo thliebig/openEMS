@@ -90,7 +90,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 					Conductivity(n, pos[0], pos[1], pos[2]) = 0; //deactivate by default
 					Thickness(n, pos[0], pos[1], pos[2]) = 0; //deactivate by default
 
-					if (m_Op->GetYeeCoords(n,pos,coord,false)==false)
+					if (m_Op->IsLumpedEdge(n,pos) || (m_Op->GetYeeCoords(n,pos,coord,false)==false))
 						continue;
 
 					// Ez at r==0 not supported --> set to PEC

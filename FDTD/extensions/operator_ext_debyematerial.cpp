@@ -179,7 +179,7 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 						vi = m_Op_Cyl->m_Cyl_Ext->vi_R0[pos[2]];
 					else
 						vi = m_Op->GetVI(n,pos[0],pos[1],pos[2]);
-					if (vi==0)
+					if ((vi==0) || m_Op->IsLumpedEdge(n,pos))
 						continue;
 
 					CSProperties* prop = m_Op->GetGeometryCSX()->GetPropertyByCoordPriority(coord, vPrims, true);

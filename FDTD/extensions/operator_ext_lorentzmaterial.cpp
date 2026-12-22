@@ -202,7 +202,7 @@ bool Operator_Ext_LorentzMaterial::BuildExtension()
 						if (m_CC_R0_included && (n==2) && (pos[0]==0))
 							coord[1] = m_Op->GetDiscLine(1,0);
 
-						if (m_Op->GetVI(n,pos[0],pos[1],pos[2])==0)
+						if ((m_Op->GetVI(n,pos[0],pos[1],pos[2])==0) || m_Op->IsLumpedEdge(n,pos))
 							continue;
 
 //						CSProperties* prop = m_Op->GetGeometryCSX()->GetPropertyByCoordPriority(coord,(CSProperties::PropertyType)(CSProperties::METAL | CSProperties::MATERIAL), true);

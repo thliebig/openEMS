@@ -81,6 +81,11 @@ to what a user notices, in a few lines; the details belong in the commit.
 
 ### Fixed
 
+- Lumped elements inside a lossy or dispersive material or on a conducting
+  sheet replace the material of their mesh edges, as they do on metal. Before,
+  the fields could grow without bound, or the sheet shorted the element (#266).
+- A lumped C smaller than the capacitance of its mesh cells made the fields
+  explode in a dielectric. It is now raised to that capacitance, with a warning.
 - Any field dump made the setup store the permittivity and permeability of
   every cell, about 24 bytes per cell more peak memory than needed; only D-
   and B-field dumps need them.

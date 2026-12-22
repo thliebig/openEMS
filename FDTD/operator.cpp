@@ -1829,6 +1829,19 @@ bool Operator::Calc_EffMatPos(int ny, const unsigned int* pos, double* EffMat, c
 	}
 }
 
+double Operator::SetLumpedEdge(int n, const unsigned int pos[3], double C, double G)
+{
+	const auto edge = m_LumpedEdges.emplace(3*GetECIndex(pos) + n, GetEC(EC_CAP, n, pos));
+	if (edge.second && (G<0))
+		G = 0;   // not the conductivity of the material
+	const double C_cell = edge.first->second;
+	const double ec[4] = {std::max(C, C_cell), G, 0, 0};
+	const unsigned int mask = ((C>0) ? (1u<<EC_CAP) : 0) | ((G>=0) ? (1u<<EC_CON) : 0);
+	if (mask)
+		SetEC(n, pos, mask, ec);
+	return GetEC(EC_CAP, n, pos);
+}
+
 bool Operator::Calc_LumpedElements()
 {
 	std::vector<CSProperties*> props = CSX->GetPropertyByType(CSProperties::LUMPED_ELEMENT);
@@ -1923,16 +1936,8 @@ bool Operator::Calc_LumpedElements()
 				if (R>0)
 					kappa = 1 / R / unitGC;
 				if (C>0)
-				{
 					epsilon =  C / unitGC;
-
-					if (epsilon< EPS0)
-					{
-						cerr << "Operator::Calc_LumpedElements(): Warning: Lumped Element capacity is too small for its size! skipping. "
-								<< " ID: " << prims.at(bn)->GetID() << " @ Property: " << PLE->GetName() << endl;
-						C = 0;
-					}
-				}
+				bool smallC = false;
 
 				for (pos[ny]=uiStart[ny];pos[ny]<uiStop[ny];++pos[ny])
 				{
@@ -1940,10 +1945,9 @@ bool Operator::Calc_LumpedElements()
 					{
 						for (pos[nyPP]=uiStart[nyPP];pos[nyPP]<=uiStop[nyPP];++pos[nyPP])
 						{
-							const double ec[4] = {epsilon * GetEdgeArea(ny,pos)/GetEdgeLength(ny,pos), kappa * GetEdgeArea(ny,pos)/GetEdgeLength(ny,pos), 0, 0};
-							const unsigned int mask = ((C>0) ? (1u<<EC_CAP) : 0) | ((R>0) ? (1u<<EC_CON) : 0);
-							if (mask)
-								SetEC(ny, pos, mask, ec);
+							const double A_l = GetEdgeArea(ny,pos)/GetEdgeLength(ny,pos);
+							const double C_edge = SetLumpedEdge(ny, pos, epsilon*A_l, (R>0) ? kappa*A_l : -1);
+							smallC |= (C>0) && (C_edge > epsilon*A_l*(1+1e-6));
 
 							if (R==0) //make lumped element a PEC if resistance is zero
 							{
@@ -1955,6 +1959,9 @@ bool Operator::Calc_LumpedElements()
 						}
 					}
 				}
+				if (smallC)
+					cerr << "Operator::Calc_LumpedElements(): Warning: Lumped Element capacity is smaller than that of its mesh cells, using the capacity of the cells. "
+							<< " ID: " << prims.at(bn)->GetID() << " @ Property: " << PLE->GetName() << endl;
 
 				// setup metal caps
 				if (caps)
@@ -2023,6 +2030,7 @@ void Operator::Init_EC(bool dense)
 	InitGeometry();
 	FreeEC();
 	FreeECTable();
+	m_LumpedEdges.clear();
 	m_ECZeroLines = 0;
 	const size_t nodes = MainOp->GetSize();
 	m_ECTableLimit = GetECTableLimit(nodes);
