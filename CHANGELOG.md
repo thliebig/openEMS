@@ -40,6 +40,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   `DUMP_FD` in the simulation folder (removed once they are written), or call
   `RequestFDDump()` in Python from another thread. They are written again at
   the end.
+- `openEMS.automesh.mesh_quality(mesh, min_res=..., max_res=...)` checks a mesh
+  before a run: it reports the cell sizes, cell count and time step, and warns
+  about neighbouring cells that differ by more than a factor of 2 and cells
+  that are too small or too large.
 
 ### Changed
 

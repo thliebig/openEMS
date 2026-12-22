@@ -20,7 +20,9 @@ import unittest
 import numpy as np
 
 from CSXCAD import ContinuousStructure
-from openEMS.automesh import mesh_hint_from_primitive, mesh_hint_from_box, mesh_combine
+from CSXCAD.CSRectGrid import CoordinateSystem
+from openEMS.automesh import (mesh_hint_from_primitive, mesh_hint_from_box,
+                              mesh_combine, mesh_quality)
 
 
 class Test_MeshHintFromBox(unittest.TestCase):
@@ -118,6 +120,58 @@ class Test_MeshCombine(unittest.TestCase):
     def test_merge_sorted(self):
         result = mesh_combine([[3, 1], None, None], [[2, 4], None, None])
         self.assertEqual(result[0], [1, 2, 3, 4])
+
+
+class Test_MeshQuality(unittest.TestCase):
+    def _quality(self, x, y=(0, 1), z=(0, 1), cs=CoordinateSystem.CARTESIAN, **kw):
+        self.csx = ContinuousStructure(CoordSystem=cs)
+        grid = self.csx.GetGrid()
+        grid.SetDeltaUnit(1e-3)
+        for ny, lines in enumerate((x, y, z)):
+            grid.SetLines(ny, lines)
+        return mesh_quality(grid, **kw)
+
+    def test_grading(self):
+        # cells 1, 2, 5, 2: a ratio of exactly 2 is fine, 2.5 is not
+        x = [0, 1, 3, 8, 10]
+        q = self._quality(x)
+        self.assertEqual(q.directions[0]['ratio_counts'], [3, 2, 0])
+        self.assertAlmostEqual(q.directions[0]['max_ratio_pos'], 3)
+        self.assertEqual(len(q.Issues()), 1)
+        self.assertIn('2 in total', q.Issues()[0])
+        self.assertTrue(self._quality(x, ratio=2.5).IsGood())
+
+    def test_cell_size_limits(self):
+        x = [0, 0.5, 1.5, 2.5]
+        self.assertTrue(self._quality(x, min_res=0.5, max_res=1).IsGood())
+        q = self._quality(x, min_res=0.6)
+        self.assertEqual(len(q.Issues()), 1)
+        self.assertIn('x: cell size 0.5 < 0.6 at x=0 ', q.Issues()[0])
+        q = self._quality(x, max_res=0.9)
+        self.assertEqual(len(q.Issues()), 3)   # y and z are a single cell of 1
+
+    def test_default_min_res(self):
+        # 1/100 of max_res, but not for alpha: arcs of 0.001 at rho = 0.01
+        x = [0, 0.01, 1]
+        self.assertTrue(self._quality(x, ratio=1e3, max_res=1).IsGood())
+        self.assertIn('< 0.02 at', self._quality(x, ratio=1e3, max_res=2).Issues()[0])
+        self.assertTrue(self._quality(x, ratio=1e3, max_res=2, min_res=0).IsGood())
+        alpha = [0, 0.1, 0.2]
+        kw = dict(cs=CoordinateSystem.CYLINDRICAL, ratio=1e3, max_res=1)
+        self.assertTrue(self._quality(x, alpha, **kw).IsGood())
+        self.assertFalse(self._quality(x, alpha, min_res=0.01, **kw).IsGood())
+
+    def test_cylindrical_arc_length(self):
+        q = self._quality([0, 5, 10], [0, 0.1, 0.2], cs=CoordinateSystem.CYLINDRICAL)
+        self.assertAlmostEqual(q.directions[1]['d_min'], 0.5)
+        self.assertAlmostEqual(q.directions[1]['d_max'], 1.0)
+        self.assertAlmostEqual(q.time_step*1e12, 1e-3/299792458*(1/25+8/0.25+1)**-0.5*1e12)
+
+    def test_closed_alpha_mesh(self):
+        # the cells around alpha = 0 are neighbours, too: 3 to 1
+        alpha = np.array([0, 1, 3, 5, 8])*2*np.pi/8
+        q = self._quality([1, 2], alpha, cs=CoordinateSystem.CYLINDRICAL)
+        self.assertAlmostEqual(q.directions[1]['max_ratio'], 3)
 
 
 if __name__ == '__main__':

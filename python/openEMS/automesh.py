@@ -97,6 +97,25 @@ def mesh_hint_from_box(box, dirs, **kw):
         return mesh_combine(hint, kw['mesh'])
     return hint
 
+def _cell_sizes(mesh):
+    """ Smallest and largest cell of each line interval, per direction.
+
+    On a cylindrical mesh the azimuthal cells are arc lengths: smallest at the
+    innermost radius (other than 0), largest at the outermost.
+    """
+    from CSXCAD.CSRectGrid import CoordinateSystem
+    sizes = []
+    for ny in range(3):
+        d = np.diff(mesh.GetLines(ny))
+        if len(d) == 0:
+            raise ValueError('mesh direction {} has fewer than 2 lines'.format(ny))
+        sizes.append((d, d))
+    if int(mesh.GetMeshType()) == int(CoordinateSystem.CYLINDRICAL):
+        rho = np.asarray(mesh.GetLines(0))
+        d = sizes[1][0]
+        sizes[1] = (d*rho[rho > 0].min(), d*rho.max())
+    return sizes
+
 def mesh_estimate_cfl_timestep(mesh):
     """ mesh_estimate_cfl_timestep(mesh)
 
@@ -105,11 +124,114 @@ def mesh_estimate_cfl_timestep(mesh):
 
     :returns: the maximum CFL time step, in seconds
     """
-    invMinDiff = [None, None, None]
-    for ny in range(3):
-        invMinDiff[ny] = np.min(np.diff(mesh.GetLines(ny))) ** -2
+    from CSXCAD.CSRectGrid import CoordinateSystem
+    inv_sq = [np.min(d_min)**-2.0 for d_min, _ in _cell_sizes(mesh)]
+    if int(mesh.GetMeshType()) == int(CoordinateSystem.CYLINDRICAL) and mesh.GetLine(0, 0) == 0:
+        inv_sq[1] *= 8   # the cells at the axis, as found by the solver
+    return mesh.GetDeltaUnit() / (C0 * np.sqrt(np.sum(inv_sq)))
 
-    delta_t = mesh.GetDeltaUnit() / (C0 * np.sqrt(np.sum(invMinDiff)))
 
-    return delta_t
+class MeshQuality:
+    """ Result of :func:`mesh_quality`, print it for a readable report.
 
+    Attributes
+    ----------
+    directions : list of dict
+        Per direction `name`, `n_lines`, `d_min`, `d_max`, `max_ratio`, the
+        coordinates `d_min_pos`, `d_max_pos` and `max_ratio_pos` where they
+        occur, and `ratio_counts`, the number of neighbouring cells above each
+        of `thresholds`. Sizes are in drawing units.
+    total_cells : int
+    time_step : float
+        Estimated CFL time step in seconds, see :func:`mesh_estimate_cfl_timestep`.
+    """
+    def __init__(self, mesh, ratio, min_res, max_res, thresholds):
+        from CSXCAD.CSRectGrid import CoordinateSystem
+        self.ratio      = ratio
+        self.min_res    = min_res
+        self.max_res    = max_res
+        self.thresholds = tuple(thresholds)
+        self.time_step  = mesh_estimate_cfl_timestep(mesh)
+        self.directions = []
+        self._issues    = []
+        cyl = int(mesh.GetMeshType()) == int(CoordinateSystem.CYLINDRICAL)
+        tol = 1 + 1e-6   # a cell exactly at a limit meets it, despite rounding
+        for ny, (small, large) in enumerate(_cell_sizes(mesh)):
+            name  = ('rho', 'alpha', 'z')[ny] if cyl else 'xyz'[ny]
+            lines = np.asarray(mesh.GetLines(ny))
+            d = np.diff(lines)
+            if cyl and ny == 1 and np.isclose(lines[-1]-lines[0], 2*np.pi):
+                d = np.append(d, d[0])   # closed: the last cell meets the first
+            r = np.maximum(d[1:]/d[:-1], d[:-1]/d[1:]) if len(d) > 1 else np.ones(1)
+            i_min, i_max, i_r = np.argmin(small), np.argmax(large), np.argmax(r)
+            q = dict(name=name, n_lines=len(lines),
+                     d_min=float(small[i_min]), d_min_pos=float(lines[i_min]),
+                     d_max=float(large[i_max]), d_max_pos=float(lines[i_max]),
+                     max_ratio=float(r[i_r]), max_ratio_pos=float(lines[i_r+1]),
+                     ratio_counts=[int(np.sum(r > t*tol)) for t in self.thresholds])
+            self.directions.append(q)
+
+            msg = '{0}: {1} {2:.4g} {3} {4:.4g} at {0}={5:.6g} ({6} in total)'
+            n = np.sum(r > ratio*tol)
+            if n:
+                self._issues.append(msg.format(name, 'cell ratio', q['max_ratio'], '>', ratio, q['max_ratio_pos'], n))
+            limit = min_res
+            if min_res is None and max_res is not None and name != 'alpha':
+                limit = max_res/100   # not alpha: tiny near the axis, what a multi-grid is for
+            n = 0 if limit is None else np.sum(small*tol < limit)
+            if n:
+                self._issues.append(msg.format(name, 'cell size', q['d_min'], '<', limit, q['d_min_pos'], n))
+            n = 0 if max_res is None else np.sum(large > max_res*tol)
+            if n:
+                self._issues.append(msg.format(name, 'cell size', q['d_max'], '>', max_res, q['d_max_pos'], n))
+        self.total_cells = int(np.prod([q['n_lines']-1 for q in self.directions], dtype=np.int64))
+
+    def Issues(self):
+        """ One line of text per limit that is not met, empty for a good mesh. """
+        return list(self._issues)
+
+    def IsGood(self):
+        """ True if all limits are met. """
+        return not self._issues
+
+    def __str__(self):
+        row = '{:>5s} {:>7} {:>11} {:>11} {:>10}' + ' {:>7}'*len(self.thresholds)
+        out = [row.format('dir', 'lines', 'min cell', 'max cell', 'max ratio',
+                          *['> {:g}'.format(t) for t in self.thresholds])]
+        for q in self.directions:
+            out.append(row.format(q['name'], q['n_lines'], '{:.4g}'.format(q['d_min']),
+                                  '{:.4g}'.format(q['d_max']), '{:.2f}'.format(q['max_ratio']),
+                                  *q['ratio_counts']))
+        out.append('cells: {:.3g}, time step: {:.4g} s'.format(self.total_cells, self.time_step))
+        out.append('mesh ok' if self.IsGood() else 'mesh NOT ok:')
+        out += ['  ' + i for i in self._issues]
+        return '\n'.join(out)
+
+
+def mesh_quality(mesh, ratio=2.0, min_res=None, max_res=None, thresholds=(1.5, 2.0, 3.0)):
+    """ mesh_quality(mesh, ratio=2.0, min_res=None, max_res=None, thresholds=(1.5, 2.0, 3.0))
+
+    Check the cell sizes and the grading of a mesh before running a simulation.
+    Only the mesh lines are looked at, not the geometry or its materials.
+
+    :param mesh: CSRectGrid -- the mesh, e.g. `CSX.GetGrid()`
+    :param ratio: float -- largest allowed size ratio of neighbouring cells. A
+                  ratio of 2 can always be reached by halving cells, without
+                  making the smallest one smaller.
+    :param min_res: float -- smallest allowed cell in drawing units, a smaller
+                    one costs time step. Default is `max_res`/100 if that is
+                    given, except for the azimuthal cells; 0 for no limit
+    :param max_res: float -- largest allowed cell in drawing units
+    :param thresholds: tuple -- the cell ratios counted in the report
+    :returns: :class:`MeshQuality`
+
+    Examples
+    --------
+    >>> q = mesh_quality(CSX.GetGrid(), max_res=res)
+    >>> if not q.IsGood():
+    ...     print(q)
+
+    On a cylindrical mesh the azimuthal sizes are arc lengths, the smallest at
+    the innermost radius (other than 0), the largest at the outermost.
+    """
+    return MeshQuality(mesh, ratio, min_res, max_res, thresholds)
