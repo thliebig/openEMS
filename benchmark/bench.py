@@ -605,8 +605,8 @@ def print_compare(side_a, side_b):
         return d
     pa, pb = points(ra, la), points(rb, lb)
 
-    print('{:14s} {:4s} {:14s} {:>7s} {:>9s} {:>9s} {:>6s} {:>7s} {:>8s} {:>9s}  {}'.format(
-        'case', 'size', 'engine', 'thr A/B', 'A MC/s', 'B MC/s', 'B/A', 'spread', 'change', 'setup B/A', 'probes'))
+    print('{:14s} {:4s} {:14s} {:>7s} {:>9s} {:>9s} {:>6s} {:>7s} {:>8s} {:>9s} {:>7s}  {}'.format(
+        'case', 'size', 'engine', 'thr A/B', 'A MC/s', 'B MC/s', 'B/A', 'spread', 'change', 'setup B/A', 'RSS B/A', 'probes'))
     mismatches = 0
     for key in [k for k in pa if k in pb]:
         ta, tb = pa[key], pb[key]
@@ -619,6 +619,7 @@ def print_compare(side_a, side_b):
             spread = max(_spread(a['mcells_s']), _spread(b['mcells_s']))   # 0 for single runs
             change = 'noise' if abs(ratio - 1) <= max(spread, NOISE) else '{:+.0f}%'.format(100 * (ratio - 1))
             setup = b['setup_s']['median'] / a['setup_s']['median'] if a['setup_s']['median'] > 0 else np.nan
+            rss = '{:.2f}'.format(b['rss_mib'] / a['rss_mib']) if a.get('rss_mib') and b.get('rss_mib') else '-'
             if not probes or 'probes' not in a or 'probes' not in b:
                 pr = '-'
             else:
@@ -627,9 +628,9 @@ def print_compare(side_a, side_b):
                 if dev > MISMATCH:
                     pr += ' MISMATCH'
                     mismatches += 1
-            print('{:14s} {:4s} {:14s} {:>7s} {:9.1f} {:9.1f} {:6.3f} {:>7s} {:>8s} {:9.2f}  {}'.format(
+            print('{:14s} {:4s} {:14s} {:>7s} {:9.1f} {:9.1f} {:6.3f} {:>7s} {:>8s} {:9.2f} {:>7s}  {}'.format(
                 key[0], key[1], key[2], '{}/{}'.format(a['threads'], b['threads']),
-                a['mcells_s']['median'], b['mcells_s']['median'], ratio, _spread_text(a, b), change, setup, pr))
+                a['mcells_s']['median'], b['mcells_s']['median'], ratio, _spread_text(a, b), change, setup, rss, pr))
     only = sorted(set(pa) ^ set(pb))
     if only:
         print('  only in one of them: ' + ', '.join(' '.join(k) for k in only))

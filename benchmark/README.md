@@ -59,9 +59,9 @@ case, size and engine; each side keeps its own thread count. When the machine
 differs, the header says so: the ratio then is the hardware, not the code.
 
 ```
-case           size engine         thr A/B    A MC/s    B MC/s    B/A  spread   change setup B/A  probes
-ideal          M    multithreaded      8/8     442.1     501.7  1.135    1.2%     +13%      1.00  identical
-pml            M    multithreaded      8/8     184.6     185.3  1.004    0.9%    noise      0.99  identical
+case           size engine         thr A/B    A MC/s    B MC/s    B/A  spread   change setup B/A RSS B/A  probes
+ideal          M    multithreaded      8/8     442.1     501.7  1.135    1.2%     +13%      1.00    1.00  identical
+pml            M    multithreaded      8/8     184.6     185.3  1.004    0.9%    noise      0.99    1.00  identical
 ```
 
 - **MC/s** — median speed of the time-stepping in million cells per second,
@@ -73,6 +73,8 @@ pml            M    multithreaded      8/8     184.6     185.3  1.004    0.9%   
   comparison needs the spread, so with two binaries each runs 3 times.
 - **setup B/A** — process wall time minus the time-stepping: reading the XML
   and building the operator, which is a speed target of its own.
+- **RSS B/A** — peak memory of the process, setup included; host memory only,
+  not that of a GPU. Sizes below M say little, there the process itself counts.
 - **probes** — the largest deviation between both sides' probes, relative to
   each probe's peak: `identical`, a value, or `MISMATCH` above 1e-4.
   A mismatch does not stop anything, a change in the last bits (fused
