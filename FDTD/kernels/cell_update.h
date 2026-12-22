@@ -154,64 +154,45 @@ CM_FN float cm_apply_component(CM_GLOBAL const CM_Combo& cb, CM_PRIVATE const CM
 	}
 	case CM_DISP:
 	{
-		// as UpdateRunDisp(): the ADE pre passes, the main update, the Debye solve and post pass, the apply pass
+		// as UpdateRunDisp(): the main update, the Debye poles and their solve, then the currents of the
+		// Drude/Lorentz poles in their order; in one pass over the poles, all from the old value x
 		CM_GLOBAL const CM_Pole* P = F.poles + c.p0;
 		CM_GLOBAL const CM_Pole* D = P + c.nl;
-		uint64_t j = (uint64_t)slot + c.state;
-		float X0 = x;
-		for (unsigned int p=0; p<c.nl; ++p)
-		{
-			const uint64_t oJ = j++;
-			if (P[p].k_lor!=0)
-			{
-				const uint64_t oL = j++;
-				const float l = F.state[oL] + P[p].k_lor*F.state[oJ];
-				const float jn = F.state[oJ]*P[p].k_int + P[p].k_ext*(X0 - l);
-				if (store)
-				{
-					sout[oL] = l;
-					sout[oJ] = jn;
-				}
-			}
-			else
-			{
-				const float jn = F.state[oJ]*P[p].k_int + P[p].k_ext*X0;
-				if (store)
-					sout[oJ] = jn;
-			}
-		}
-		const uint64_t jd = j;
-		float pre = 0;
-		for (unsigned int p=0; p<c.nd; ++p)
-		{
-			const uint64_t oW = jd + p;
-			const float w = D[p].k_int*F.state[oW] + D[p].k_ext*X0;
-			pre += w - F.state[oW];
-			if (store)
-				sout[oW] = w;
-		}
-		X0 = cb.vv[n]*X0 + a*gf*curl;
+		uint64_t j = (uint64_t)slot + c.state;   // the state of the Debye poles, then of the others
+		float X0 = cb.vv[n]*x + a*gf*curl;
 		if (c.nd>0)
 		{
+			float pre = 0;
+			for (unsigned int p=0; p<c.nd; ++p)
+			{
+				const float W = F.state[j+p];
+				const float w = D[p].k_int*W + D[p].k_ext*x;
+				pre += w - W;
+				if (store)
+					sout[j+p] = w;
+			}
 			X0 = X0 - pre;
 			X0 = X0 - c.share*X0;
 			if (store)
 				for (unsigned int p=0; p<c.nd; ++p)
-					sout[jd+p] += D[p].k_ext*X0;
+					sout[j+p] += D[p].k_ext*X0;
+			j += c.nd;
 		}
-		// the new currents of the poles: stored above, or the same again from the old state
-		j = (uint64_t)slot + c.state;
 		for (unsigned int p=0; p<c.nl; ++p)
 		{
-			if (store)
-				X0 -= sout[j];
-			else if (P[p].k_lor!=0)
+			const float J = F.state[j];
+			float drive = x;
+			if (P[p].k_lor!=0)
 			{
-				const float l = F.state[j+1] + P[p].k_lor*F.state[j];
-				X0 -= F.state[j]*P[p].k_int + P[p].k_ext*(x - l);
+				const float l = F.state[j+1] + P[p].k_lor*J;
+				if (store)
+					sout[j+1] = l;
+				drive = x - l;
 			}
-			else
-				X0 -= F.state[j]*P[p].k_int + P[p].k_ext*x;
+			const float jn = J*P[p].k_int + P[p].k_ext*drive;
+			if (store)
+				sout[j] = jn;
+			X0 -= jn;
 			j += (P[p].k_lor!=0) ? 2 : 1;
 		}
 		return X0;
