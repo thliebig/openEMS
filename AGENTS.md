@@ -7,6 +7,9 @@ sending the pull request is responsible for it either way.
 Read before changing anything:
 
 - [AI_POLICY.md](AI_POLICY.md) — disclosure, sign-off, responsibility, license, brevity.
+- [Review guide](.agents/skills/openems-review/SKILL.md) — asked to review a
+  change, read and follow it first, whatever review tool you use. Check your own
+  change against it before submitting.
 - [README.md](README.md) — features, layout, build, Octave and Python interfaces.
 - [CHANGELOG.md](CHANGELOG.md) — the `Unreleased` section shows what is already in flight.
 
@@ -42,8 +45,9 @@ The pipeline, and where each part lives:
 3. **`Engine`** (`FDTD/engine.h`) time-steps those coefficients —
    `UpdateVoltages`/`UpdateCurrents` over `volt_ptr`/`curr_ptr`. The CPU
    engines are `Engine` (basic), `Engine_sse` (compressed SSE, the default)
-   and `Engine_CPU` (the cell model, temporal blocking); they run on the
-   worker threads of an `Engine_ThreadPool`, which calls the thread-aware
+   and `Engine_CPU` (the cell model, temporal blocking). `Engine_sse` is to be
+   removed once `Engine_CPU` covers its uses: bug fixes only. All CPU
+   engines run on the worker threads of an `Engine_ThreadPool`, which calls the thread-aware
    extension hooks with a `threadID`. `Engine_GPU` runs on a device backend
    (`FDTD/gpu_backend.h`: HIP, SYCL, Metal, and the reference backend on the
    CPU); the SYCL one runs on the CPU too (`ONEAPI_DEVICE_SELECTOR=opencl:cpu`),
@@ -95,8 +99,8 @@ the core scheme, and those need discussion first.
 
 ## Interfaces
 
-A user-visible feature usually needs three pieces, and the scripting layers are
-not optional extras:
+A user-visible feature has up to three pieces. C++ and Python are required,
+`matlab/` is very welcome:
 
 - **C++** — the solver change itself.
 - **`matlab/`** — pure M-files (`InitFDTD`, `SetBoundaryCond`, `AddLumpedPort`,
@@ -156,9 +160,15 @@ not verification.
 ## House rules
 
 - **Style**: C++17. Match the file you are editing. **CI rejects trailing
-  whitespace.** No drive-by reformatting, no reorganising code you were not
-  asked to touch — a diff should contain only what the change actually needs.
-- **Tests**: add a focused test for behaviour that could silently regress —
+  whitespace.** No drive-by reformatting, no reorganising of unrelated code — a
+  diff should contain only what the change actually needs. A major change does
+  clean up the code it works on: remove what it makes obsolete and leave no
+  duplication behind. Preparing refactoring is a separate commit before it.
+- **Tests**: for a bug fix write the test first: it reproduces the issue and
+  fails, then the fix makes it pass. Test and fix go into one commit. If a test
+  is not practical, say why and how you verified the fix. Otherwise add a
+  focused test for behaviour that could silently regress. Extend an existing
+  test or test file where it fits —
   `TESTSUITE/` for solver behaviour and for the `matlab/` layer (see
   `TESTSUITE/README.md` for the test contract), `python/Tests/test_*.py` for
   anything reachable from Python (`python/Tests/README.md` for that contract),
@@ -186,6 +196,7 @@ not verification.
   before claiming a speed-up: a pull request that claims one includes the
   `benchmark/bench.py compare` table of master against the branch, run
   interleaved on one machine (see [benchmark/README.md](benchmark/README.md)).
+  Memory counts as much as speed.
 - **Brevity**: commit messages, PR descriptions and comments as short as a human
   would write them. See the Brevity section of [AI_POLICY.md](AI_POLICY.md).
 - **Keep the tree clean**: never commit build output, installed files,

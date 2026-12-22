@@ -40,9 +40,11 @@ python/doc/Tutorials/__*
 !matlab/doc
 matlab/doc/Tutorials/__*
 
-# AI assistant configuration files (each contributor may maintain their own)
+# AI assistant configuration files (each contributor may maintain their own),
+# except the skills of this project
 CLAUDE.md
-.claude*
+.claude/*
+!.claude/skills/
 .cursor*
 .windsurf*
 .copilot*
