@@ -55,7 +55,7 @@ bool GPU_Backend_SYCL::Init(const Operator* op, const GPU_CellModel& m)
 		{
 			const GPU_CellModel::Field& src = m.field[f];
 			need += src.index.size()*(m.Index16() ? 2 : 4) + src.combos.size()*sizeof(CM_Combo) + src.slot.size()*4
-			      + src.numSlots*src.slotFloats*sizeof(float) + src.poles.size()*sizeof(CM_Pole);
+			      + src.stateFloats*sizeof(float) + src.poles.size()*sizeof(CM_Pole);
 		}
 		const size_t total = d->ctx->device.get_info<sycl::info::device::global_mem_size>();
 		const size_t spare = std::max<size_t>((size_t)256 << 20, total/20);
@@ -103,9 +103,8 @@ bool GPU_Backend_SYCL::Init(const Operator* op, const GPU_CellModel& m)
 		}
 		F.combos = d->Alloc<CM_Combo>(src.combos.size(), src.combos.data());
 		F.slot = d->Alloc<uint32_t>(src.slot.size(), src.slot.data());
-		F.numSlots = src.numSlots;
-		F.state = d->Alloc<float>(src.numSlots*src.slotFloats);   // zero
-		d->cm_state_size[f] = src.numSlots*src.slotFloats;
+		F.state = d->Alloc<float>(src.stateFloats);   // zero
+		d->cm_state_size[f] = src.stateFloats;
 		F.poles = d->Alloc<CM_Pole>(src.poles.size(), src.poles.data());
 		for (int q=0; q<5; ++q)
 			F.profile[q] = d->Alloc<float>(src.profile[q].size(), src.profile[q].data());
@@ -114,10 +113,10 @@ bool GPU_Backend_SYCL::Init(const Operator* op, const GPU_CellModel& m)
 			F.gxy[n] = d->Alloc<float>(src.gxy[n].size(), src.gxy[n].data());
 			F.gz[n] = d->Alloc<float>(src.gz[n].size(), src.gz[n].data());
 		}
-		bytes += src.combos.size()*sizeof(CM_Combo) + src.slot.size()*4 + src.numSlots*src.slotFloats*4;
+		bytes += src.combos.size()*sizeof(CM_Combo) + src.slot.size()*4 + src.stateFloats*4;
 		if (g_settings.GetVerboseLevel()>0)
 			std::cout << "GPU_Backend_SYCL: cell model, " << (f ? "currents" : "voltages") << ": " << src.combos.size() << " combinations, "
-			          << src.numSlots << " state slots of " << src.slotFloats << " floats, " << src.poles.size() << " poles" << std::endl;
+			          << src.stateFloats << " floats of state, " << src.poles.size() << " poles" << std::endl;
 	}
 	if (g_settings.GetVerboseLevel()>0)
 		std::cout << "GPU_Backend_SYCL: cell model on the device, " << bytes/1048576 << " MiB, " << (d->cm_index16 ? 16 : 32) << " bit node index" << std::endl;

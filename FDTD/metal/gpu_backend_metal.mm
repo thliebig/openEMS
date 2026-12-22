@@ -302,9 +302,8 @@ bool GPU_Backend_Metal::Init(const Operator* op, const GPU_CellModel& m)
 		auto res = [&](const auto& v) {total += v.size()*sizeof(v[0]); return d->NewResource(v.size()*sizeof(v[0]), v.empty() ? NULL : v.data());};
 		F.combos = (const CM_Combo*)res(src.combos);
 		F.slot = (const uint32_t*)res(src.slot);
-		F.numSlots = src.numSlots;
-		F.state = (float*)d->NewResource(src.numSlots*src.slotFloats*sizeof(float));   // zero
-		total += src.numSlots*src.slotFloats*sizeof(float);
+		F.state = (float*)d->NewResource(src.stateFloats*sizeof(float));   // zero
+		total += src.stateFloats*sizeof(float);
 		F.poles = (const CM_Pole*)res(src.poles);
 		for (int q=0; q<5; ++q)
 			F.profile[q] = (const float*)res(src.profile[q]);
@@ -315,7 +314,7 @@ bool GPU_Backend_Metal::Init(const Operator* op, const GPU_CellModel& m)
 		}
 		if (g_settings.GetVerboseLevel()>0)
 			std::cout << "GPU_Backend_Metal: cell model, " << (f ? "currents" : "voltages") << ": " << src.combos.size() << " combinations, "
-			          << src.numSlots << " state slots of " << src.slotFloats << " floats, " << src.poles.size() << " poles" << std::endl;
+			          << src.stateFloats << " floats of state, " << src.poles.size() << " poles" << std::endl;
 	}
 	if (g_settings.GetVerboseLevel()>0)
 		std::cout << "GPU_Backend_Metal: cell model on the device, " << (total + 2*d->numCells*(d->cm_index16 ? 2 : 4))/1048576

@@ -39,9 +39,8 @@ struct GPU_CellModel
 	{
 		std::vector<uint32_t> index;      //!< per node its combination
 		std::vector<CM_Combo> combos;
-		std::vector<uint32_t> slot;       //!< per node its state slot, 0xffffffff none; empty if no node has state
-		uint64_t numSlots = 0;
-		unsigned int slotFloats = 0;      //!< floats per state slot
+		std::vector<uint32_t> slot;       //!< per node the first float of its state, 0xffffffff none; empty if no node has state
+		uint64_t stateFloats = 0;         //!< floats of state of all nodes
 		std::vector<CM_Pole> poles;
 		std::vector<float> profile[5];
 		std::vector<float> gxy[3];    //!< gx*gy per line (x, y), see CM_Field
