@@ -64,7 +64,7 @@ mesh.AddLine('x', [-CPW_length/2 - air_spacing, CPW_length/2 + air_spacing])
 mesh.SmoothMeshLines('x', resolution, ratio=1.5)
 
 # y-mesh: fine at CPW signal and gap edges, coarse elsewhere
-third_mesh = np.array([-2/3, 1/3]) * edge_res
+third_mesh = np.array([-1/3, 2/3]) * edge_res  # 1/3 inside the metal, 2/3 outside
 mesh.AddLine('y', [0])
 mesh.AddLine('y',  CPW_width/2 + third_mesh)
 mesh.AddLine('y',  CPW_width/2 + CPW_gap - third_mesh)
