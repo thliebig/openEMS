@@ -46,24 +46,31 @@
   the field dumps read the host mirror of Engine_GPU (no snapshots, no device
   DFT sums), which is exercised so.
   */
-class GPU_Backend_Reference : public GPU_Backend
+class OPENEMS_EXPORT GPU_Backend_Reference : public GPU_Backend
 {
 public:
 	GPU_Backend_Reference();
 	virtual ~GPU_Backend_Reference() {}
 
 	virtual std::string GetName() const {return "reference (CPU)";}
+	virtual size_t SharedMemBytes() const {return (size_t)48*1024;}
 
 	virtual bool Init(const Operator* op, const GPU_CellModel& model);
 
 	virtual void* DeviceAlloc(size_t bytes, const void* host=NULL);
 	virtual void DeviceDownload(void* host, const void* dev, size_t bytes);
 	virtual bool CalcFastEnergy(const unsigned int numNodes[3], double& E_energy, double& H_energy);
-	virtual float* DeviceField(bool currents) {return currents ? m_curr.data() : m_volt.data();}
+	virtual float* DeviceField(bool currents) {return currents ? m_Curr->data() : m_Volt->data();}
 	virtual void RunPoints(GPU_PointOp kind, const void* op, uint64_t begin, uint64_t end, bool serial, const CM_PointFilter& filter);
 
 	virtual void UpdateVoltages(const Engine_Box& box);
 	virtual void UpdateCurrents(const Engine_Box& box);
+	virtual bool PrepareWavefront(const GPU_WavefrontPlan& plan);
+	virtual void ReleaseWavefront();
+	virtual void WavefrontStep(unsigned int k);
+	virtual void WavefrontPyramidUpdate(bool currents, unsigned int substep);
+	virtual void CopyWavefrontPyramids();
+	virtual void SwapWavefrontBuffers();
 
 	virtual void Download(bool currents, ArrayLib::ArrayNIJK<FDTD_FLOAT>& field);
 
@@ -78,9 +85,19 @@ protected:
 	// "device" memory, never handed to the engine (no GetShared())
 	ArrayLib::ArrayNIJK<FDTD_FLOAT> m_volt;
 	ArrayLib::ArrayNIJK<FDTD_FLOAT> m_curr;
+	ArrayLib::ArrayNIJK<FDTD_FLOAT> m_wfVolt;
+	ArrayLib::ArrayNIJK<FDTD_FLOAT> m_wfCurr;
+	ArrayLib::ArrayNIJK<FDTD_FLOAT>* m_Volt = NULL;
+	ArrayLib::ArrayNIJK<FDTD_FLOAT>* m_Curr = NULL;
+	ArrayLib::ArrayNIJK<FDTD_FLOAT>* m_WFVolt = NULL;
+	ArrayLib::ArrayNIJK<FDTD_FLOAT>* m_WFCurr = NULL;
 	std::unique_ptr<GPU_CellModel> m_Model;
-	std::vector<float> m_State[2];   //!< the state of the UPML and dispersive nodes, see CM_Field
+	std::vector<float> m_State[2];     //!< the state of the UPML and dispersive nodes, see CM_Field
+	std::vector<float> m_WFState[2];   //!< second state buffers for wavefront
 	CM_Field m_Field[2];
+	unsigned int m_WFK = 0, m_WFTZ = 16, m_WFTY = 12, m_WFXC = 8;
+	std::vector<Engine_Box> m_WFPyramids;
+	std::vector<Engine_Box> m_WFExtraVolt0;
 	std::vector< std::unique_ptr<char[]> > m_Memory;   //!< of DeviceAlloc()
 };
 

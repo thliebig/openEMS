@@ -16,6 +16,7 @@
 */
 
 #include "useful.h"
+#include "denormal.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -350,7 +351,15 @@ void RunThreads(unsigned int numThreads, const std::function<void(unsigned int)>
 	std::vector<std::thread> threads;
 	std::exception_ptr error;
 	std::mutex error_mutex;
+#if BOOST_ARCH_X86 && !defined(OPENEMS_NO_FLUSH_TO_ZERO)
+	// Windows threads do not inherit the caller's MXCSR (FTZ/DAZ); propagate it so t>0 matches t==0
+	const unsigned int callerMXCSR = _mm_getcsr();
+#endif
 	auto run = [&](unsigned int t) {
+#if BOOST_ARCH_X86 && !defined(OPENEMS_NO_FLUSH_TO_ZERO)
+		if (t>0)
+			_mm_setcsr(callerMXCSR);
+#endif
 		try
 		{
 			fn(t);

@@ -84,7 +84,69 @@ struct GPU_Backend_Metal::Impl
 	//! The main updates on the cell model (see Init()): per field the node index (16 or 32 bit) and the kernel arguments
 	bool cm_index16 = true;
 	id<MTLBuffer> cm_index[2];
+	id<MTLBuffer> cm_state_buf[2];
+	size_t cm_state_size[2] = {0, 0};
+	unsigned int cm_slot_floats[2] = {0, 0};
+	uint8_t cm_max_cf[2] = {0, 0};
+	bool cm_has_disp = false;
+	size_t base_mem_bytes = 0;
 	CM_Field cm_field[2];
+
+	struct WFTile
+	{
+		uint32_t xs, ys, zs;
+		float mv0, mv1, mv2;
+		float mi0, mi1, mi2;
+	};
+	struct WFBoxBlock
+	{
+		uint32_t x, y0, y1, z0, z1;
+	};
+	struct WFParams
+	{
+		uint32_t nx, ny, nz;
+		uint32_t XC, num_tiles;
+		uint32_t TZ, TY;
+	};
+	struct WFClassifyParams
+	{
+		uint32_t nx, ny, nz;
+		uint32_t WZ, WY, XC;
+		uint32_t nz_t, ny_t, nx_t;
+	};
+	struct WFCopyParams
+	{
+		uint32_t nx, ny, nz;
+		uint32_t count;
+		uint64_t v_ns, i_ns;
+		uint32_t v_sf, i_sf;
+		uint32_t has_vstate, has_istate;
+	};
+	struct Wavefront
+	{
+		unsigned int K = 0, TZ = 0, TY = 0, XC = 0;
+		id<MTLBuffer> volt = nil;
+		id<MTLBuffer> curr = nil;
+		id<MTLBuffer> vstate = nil;
+		id<MTLBuffer> istate = nil;
+		float* vstate_ptr = NULL;
+		float* istate_ptr = NULL;
+		id<MTLBuffer> uniform_tiles = nil;
+		id<MTLBuffer> stateless_tiles = nil;
+		id<MTLBuffer> stateful_tiles = nil;
+		uint32_t num_uniform = 0;
+		uint32_t num_stateless = 0;
+		uint32_t num_stateful = 0;
+		uint8_t max_vf = 0;
+		uint8_t max_if = 0;
+		bool has_disp = false;
+		std::vector<id<MTLBuffer>> pyr_v;
+		std::vector<id<MTLBuffer>> pyr_i;
+		std::vector<uint32_t> pyr_v_count;
+		std::vector<uint32_t> pyr_i_count;
+		id<MTLBuffer> pyr_copy = nil;
+		uint32_t pyr_copy_count = 0;
+	} wf;
 
 	id<MTLBuffer> energy;           //!< per-line energy sums, see GPU_Backend_Metal::CalcFastEnergy()
 	id<MTLBuffer> snap_volt, snap_curr;         //!< the field snapshot, see GPU_Backend_Metal::SnapshotFields()
@@ -98,8 +160,14 @@ struct GPU_Backend_Metal::Impl
 
 	//! Buffer of \a bytes in shared storage (host and device see the same memory), initialized with \a data or zero
 	id<MTLBuffer> NewBuffer(size_t bytes, const void* data=NULL);
+	//! Non-throwing variant of NewBuffer() for optional optimizations; returns nil on OOM
+	id<MTLBuffer> TryNewBuffer(size_t bytes, const void* data=NULL);
 	//! NewBuffer() that the kernels reach through a pointer: resident in every encoder, its gpuAddress returned
 	uint64_t NewResource(size_t bytes, const void* data=NULL);
+	//! Register an existing buffer in ctx->resources and ctx->addresses
+	uint64_t RegisterResource(id<MTLBuffer> buf);
+	//! Remove \a buf from ctx->resources and ctx->addresses (caller must have flushed)
+	void ReleaseResource(id<MTLBuffer> buf);
 
 	//! Dispatch \a pso with one thread per (i,j,k), i fastest; the pipeline and its arguments must be set on Encoder()
 	/*!

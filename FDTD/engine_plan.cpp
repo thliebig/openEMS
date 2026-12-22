@@ -19,6 +19,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdint>
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
@@ -197,6 +198,113 @@ Engine_BlockedPlan Engine_BlockedPlan::Tiles(const unsigned int numLines[3], uns
 		plan.phases.push_back(threads);
 	}
 	return plan;
+}
+
+static Engine_Box WF_DilateBox(const Engine_Box& b, unsigned int d, const unsigned int numLines[3])
+{
+	Engine_Box r;
+	for (int a=0; a<3; ++a)
+	{
+		r.start[a] = (b.start[a]>d) ? (b.start[a] - d) : 0;
+		r.stop[a] = std::min(numLines[a], b.stop[a] + d);
+	}
+	return r;
+}
+
+static bool WF_BoxesOverlap(const Engine_Box& a, const Engine_Box& b)
+{
+	for (int d=0; d<3; ++d)
+		if ((a.stop[d]<=b.start[d]) || (b.stop[d]<=a.start[d]))
+			return false;
+	return true;
+}
+
+static Engine_Box WF_BoxUnion(const Engine_Box& a, const Engine_Box& b)
+{
+	Engine_Box r;
+	for (int d=0; d<3; ++d)
+	{
+		r.start[d] = std::min(a.start[d], b.start[d]);
+		r.stop[d] = std::max(a.stop[d], b.stop[d]);
+	}
+	return r;
+}
+
+Engine_WavefrontPlan Engine_WavefrontPlan::Build(const unsigned int numLines[3], unsigned int k, std::vector<Engine_Box> active)
+{
+	Engine_WavefrontPlan plan;
+	plan.k = k;
+	// drop empty boxes and clamp to domain
+	std::vector<Engine_Box> boxes;
+	boxes.reserve(active.size());
+	for (Engine_Box b : active)
+	{
+		for (int a=0; a<3; ++a)
+			b.stop[a] = std::min(b.stop[a], numLines[a]);
+		if (!b.Empty())
+			boxes.push_back(b);
+	}
+	bool merged = true;
+	while (merged)
+	{
+		merged = false;
+		std::sort(boxes.begin(), boxes.end(), [](const Engine_Box& a, const Engine_Box& b) {return a.start[0] < b.start[0];});
+		std::vector<uint8_t> dead(boxes.size(), 0);
+		for (size_t i=0; i<boxes.size(); ++i)
+		{
+			if (dead[i])
+				continue;
+			Engine_Box bi = WF_DilateBox(boxes[i], 2*k, numLines);
+			for (size_t j=i+1; j<boxes.size(); ++j)
+			{
+				if (dead[j])
+					continue;
+				// sorted by start[0]: once boxes[j].start[0] >= bi.stop[0] + 2*k, no later j can overlap bi
+				if ((uint64_t)boxes[j].start[0] >= (uint64_t)bi.stop[0] + (uint64_t)2u*k)
+					break;
+				if (WF_BoxesOverlap(bi, WF_DilateBox(boxes[j], 2*k, numLines)))
+				{
+					boxes[i] = WF_BoxUnion(boxes[i], boxes[j]);
+					bi = WF_DilateBox(boxes[i], 2*k, numLines);
+					dead[j] = 1;
+					merged = true;
+				}
+			}
+		}
+		if (merged)
+		{
+			size_t w = 0;
+			for (size_t i=0; i<boxes.size(); ++i)
+				if (!dead[i])
+					boxes[w++] = boxes[i];
+			boxes.resize(w);
+		}
+	}
+	double baseCells = 0.0;
+	for (const Engine_Box& e : boxes)
+	{
+		const Engine_Box b0 = WF_DilateBox(e, 2*k, numLines);
+		baseCells += (double)(b0.stop[0]-b0.start[0])*(b0.stop[1]-b0.start[1])*(b0.stop[2]-b0.start[2]);
+		plan.cores.push_back(WF_DilateBox(e, k, numLines));
+	}
+	const double totalCells = (double)numLines[0]*numLines[1]*numLines[2];
+	plan.baseFraction = (totalCells>0) ? (baseCells/totalCells) : 0.0;
+	return plan;
+}
+
+Engine_Box Engine_WavefrontPlan::SubstepBox(const Engine_Box& core, const unsigned int numLines[3], unsigned int k, unsigned int t, bool currents)
+{
+	const unsigned int r = (k>t+1) ? (k - 1 - t) : 0;
+	Engine_Box b;
+	for (int a=0; a<3; ++a)
+	{
+		b.start[a] = (core.start[a]>r) ? (core.start[a] - r) : 0;
+		if (currents)
+			b.stop[a] = std::min((numLines[a]>0) ? (numLines[a] - 1) : 0u, core.stop[a] + r);
+		else
+			b.stop[a] = std::min(numLines[a], core.stop[a] + r + 1);
+	}
+	return b;
 }
 
 bool Engine_TilesFromEnv(const char* name, std::vector< std::pair<unsigned int, unsigned int> >& tiles)

@@ -96,7 +96,15 @@ public:
 	  switches blocking off, =k:W[,k:W...] runs those tiles (W x W lines along x
 	  and y, whole planes where y cannot be cut), tried against each
 	  other and the flat sweep only with OPENEMS_GPU_TRIAL (Engine_TilesFromEnv(),
-	  as OPENEMS_CPU_TBLOCK).
+	  as OPENEMS_CPU_TBLOCK). On eligible grids (when neither TBLOCK nor FUSED=1
+	  is forced), the trials also evaluate a portable on-chip wavefront pass
+	  (K=2 on fused-capable backends where cm_fused competes directly, and K=2/K=1
+	  with exact plans on backends without PrepareFused()): OPENEMS_GPU_WAVEFRONT=0
+	  disables it, =1 or =2 forces K directly; OPENEMS_GPU_WAVEFRONT_MAX_PYRAMID
+	  sets the causal-pyramid base fraction cap (default 0.05);
+	  OPENEMS_GPU_WAVEFRONT_TILE=TZ:TY:XC overrides the K=2 tile geometry; and
+	  OPENEMS_GPU_WAVEFRONT_SPLIT=0/1 disables or forces uniform/stateless/stateful
+	  tile splitting.
 	  */
 	void PrepareBlocking();
 	//! Start the trials of PrepareBlocking() with the first candidate
@@ -122,6 +130,15 @@ public:
 	  depth); =1 runs it anyway.
 	  */
 	void PrepareFused(const std::string& skip);
+	//! Multi-step on-chip wavefront: check eligibility (no device allocation) or activate
+	bool CheckWavefrontCandidate(unsigned int K, bool verbose);
+	bool ActivateWavefront();
+	//! Advance \a steps timesteps (m_WavefrontK or 1) via wavefront + batched disjoint causal pyramids
+	void WavefrontStep(unsigned int steps);
+	//! Activate current trial candidate (deferring wavefront/fused allocation until reached); returns false when all done
+	bool ActivateTrialCandidate();
+	//! End trials, select fastest candidate, and release unused buffers
+	void FinishTrials();
 	//! One flat timestep with the fused step: the hooks in the order of VoltageHalfStep() and CurrentHalfStep()
 	void FusedStep();
 	//! One voltage half-step: extensions and main update, then the sub-grid and the coupling of the two (see Engine::SetSubGrid())
@@ -206,18 +223,34 @@ protected:
 	Engine_Box Domain() const {return {{0, 0, 0}, {numLines[0], numLines[1], numLines[2]}};}
 	//! The hooks of the device extensions around \a update, the main update of the voltages or \a currents of \a box at timestep \a ts, in the order of Engine
 	template <typename Update>
-	void DeviceHalfStep(bool currents, const Engine_Box& box, unsigned int ts, Update update);
+	void DeviceHalfStep(bool currents, const Engine_Box& box, unsigned int ts, Update update, bool skipReadOnly=false);
+	//! Refresh the unified-memory ArrayNIJK host view after wavefront buffer swaps
+	void RefreshSharedView();
 
 	std::vector< std::vector<Engine_BlockedPlan> > m_BlockCandidates;   //!< per candidate tile its plans, every k from the largest down to 2
 	int m_Block = -1;                                                  //!< the running candidate, -1 the flat sweep
 	bool m_Fused = false;                                              //!< the flat timesteps run FusedStep()
 	bool m_FusedForced = false;                                        //!< OPENEMS_GPU_FUSED=1: no trial against the two updates
+	std::string m_SkipFused;                                           //!< why the fused step is skipped on fallback
+	unsigned int m_WavefrontK = 0;                                     //!< >0: run multi-step wavefront of depth K (1 or 2)
+	bool m_WavefrontPrepared = false;                                  //!< backend wavefront buffers are allocated
+	bool m_WavefrontFailed = false;                                    //!< PrepareWavefront() already failed during trials
+	bool m_SharedViewDirty = false;                                    //!< unified-memory host view needs rebind after buffer swap
+	Engine_WavefrontPlan m_WavefrontPlanCandidate;                     //!< deferred wavefront plan (allocated when tried)
+	std::vector<Engine_Box> m_WavefrontPyramids;                       //!< disjoint causal pyramid cores C = dilate(E, K)
+	std::vector<Engine_Box> m_WavefrontExtraVolt0Candidate;            //!< 1x1x1 read-only voltage probe cells outside pyramid substep-0 bases
+	std::vector<GPU_Extension*> m_WavefrontReadOnlyExtsCandidate;      //!< read-only voltage extensions handled without causal dilation
+	std::vector<GPU_Extension*> m_WavefrontReadOnlyExts;
 	bool m_FlatTrial = false;                                          //!< the trials try the fused step and the two updates as the flat sweep
-	bool m_FlatSplit = false;                                          //!< the trial of the two updates runs
+	bool m_FlatSplit = false;                                          //!< run the two updates instead of the fused step
+	bool m_FusedTried = false;                                         //!< PrepareFused() already attempted during trials
 	bool m_BlockingPrepared = false;                                   //!< PrepareBlocking() ran (at the first IterateTS())
 	std::function<void()> m_ModelBuilt;                                //!< see New(), called once
 	double m_NodeBytes = 0;                                            //!< GPU_CellModel::NodeBytes(), for the tiles
-	//! the trials: candidate m_Trial (the tiles, then the flat sweep, then the two updates with m_FlatTrial), its timesteps and seconds; -1 done
+	enum TrialKind { TRIAL_L2_TILE, TRIAL_TWO_UPD, TRIAL_FUSED, TRIAL_WAVEFRONT1, TRIAL_WAVEFRONT2 };
+	struct TrialCandidate { TrialKind kind; int tileIndex = -1; };
+	std::vector<TrialCandidate> m_TrialList;
+	//! the trials: candidate m_Trial in m_TrialList; -1 done
 	int m_Trial = -1;
 	double m_TrialSeconds = 0.3;
 	unsigned int m_TrialSteps = 0;

@@ -43,6 +43,9 @@ to what a user notices, in a few lines; the details belong in the commit.
 
 ### Changed
 
+- The GPU engine (`--engine=gpu`) automatically tries a 2-timestep wavefront
+  pass on Cartesian and open cylindrical meshes where extensions allow it,
+  keeping bit-identical results.
 - The Python bindings need Python 3.6 or newer (was 3.4).
 - The Python module refuses to import next to a self-contained CSXCAD (the
   wheel from PyPI) and says how to install CSXCAD instead: openEMS is built

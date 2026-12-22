@@ -23,6 +23,8 @@
 #include <utility>
 #include <vector>
 
+#include "openems_global.h"
+
 //! A box of mesh lines, [start, stop) per axis
 struct Engine_Box
 {
@@ -142,6 +144,19 @@ struct Engine_BlockedChoice
 	std::vector< std::vector<Engine_BlockedPlan> > candidates;
 	unsigned int start = 0;    //!< the candidate expected fastest
 	double trialSeconds = 0;   //!< 0: no trials, \a start
+};
+
+//! Disjoint causal-pyramid fixup plan for a K-step wavefront pass
+struct Engine_WavefrontPlan
+{
+	unsigned int k = 0;
+	std::vector<Engine_Box> cores;   //!< output cores C = dilate(E, k) whose 2k-dilated input bases are pairwise disjoint
+	double baseFraction = 0.0;       //!< sum(|dilate(E, 2k)|) / totalCells
+
+	//! Merge \a active boxes until their 2k-dilated input bases are strictly pairwise disjoint
+	OPENEMS_EXPORT static Engine_WavefrontPlan Build(const unsigned int numLines[3], unsigned int k, std::vector<Engine_Box> active);
+	//! Voltage (\a currents false) or current update box for pyramid core \a core at substep \a t in [0, k)
+	OPENEMS_EXPORT static Engine_Box SubstepBox(const Engine_Box& core, const unsigned int numLines[3], unsigned int k, unsigned int t, bool currents);
 };
 
 //! The tiles of the temporal blocking the environment variable \a name sets, as (k, W): "0" none, "k:W" or "k:W,k:W,..." (k timesteps per block, at least 2; tiles of W lines, at least 2k+1, "k" alone the narrowest)

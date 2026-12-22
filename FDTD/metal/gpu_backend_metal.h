@@ -53,11 +53,18 @@ public:
 	virtual ~GPU_Backend_Metal();
 
 	virtual std::string GetName() const;
+	virtual size_t SharedMemBytes() const;
 
 	virtual bool Init(const Operator* op, const GPU_CellModel& model);
 
 	virtual void UpdateVoltages(const Engine_Box& box);
 	virtual void UpdateCurrents(const Engine_Box& box);
+	virtual bool PrepareWavefront(const GPU_WavefrontPlan& plan);
+	virtual void ReleaseWavefront();
+	virtual void WavefrontStep(unsigned int k);
+	virtual void WavefrontPyramidUpdate(bool currents, unsigned int substep);
+	virtual void CopyWavefrontPyramids();
+	virtual void SwapWavefrontBuffers();
 
 	virtual void* DeviceAlloc(size_t bytes, const void* host=NULL);
 	virtual void DeviceDownload(void* host, const void* dev, size_t bytes);
