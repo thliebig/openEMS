@@ -211,6 +211,7 @@ to what a user notices, in a few lines; the details belong in the commit.
   r=0 by a factor of 4, and with them its total mass and power.
 - `Write2XML()` crashed when no excitation or no structure was set.
 - A delayed excitation injected its first sample before the delay.
+- `ReadUI`, and with it `calcPort`, failed in MATLAB to read the probe files.
 - Lumped RLC elements (series, or parallel with an L and no C) could turn the
   fields into NaN at random with any excitation but the Gaussian pulse (#255).
 - A series lumped RLC element in small mesh cells, e.g. a decoupling capacitor on
