@@ -132,6 +132,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - On a closed cylindrical mesh including r=0, E_z on the axis took one alpha
   current twice: a field that has no E_z there, e.g. of two opposite sources,
   put up to about 0.5 % of its source voltage on the axis.
+- Of a source drawn with several curves only some excited, or the setup never
+  ended.
 - On a closed cylindrical mesh a metal curve (a thin wire) on the first alpha
   line or on the axis r=0 had no effect, and one through the axis or across the
   first alpha line could be torn; with a multi-grid also one across the split

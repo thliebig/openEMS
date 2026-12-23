@@ -399,6 +399,22 @@ static void TestSource()
 			check(count(curve[k], 4, 4, 2*k, true)==4*k, std::string("source on a curve next to a ") + names[kind]);
 		}
 	}
+	// every curve of a source counts
+	Model two;
+	CSPropExcitation* source = new CSPropExcitation(two.csx.GetParameterSet());
+	two.csx.AddProperty(source);
+	source->SetExcitType(0);
+	source->SetExcitation(1, 2);
+	for (double x : {-3.0, 3.0})
+	{
+		CSPrimCurve* curve = new CSPrimCurve(two.csx.GetParameterSet(), source);
+		double p[2][3] = {{x, 0, -2}, {x, 0, 2}};
+		curve->AddPoint(p[0]);
+		curve->AddPoint(p[1]);
+	}
+	Excitation exc;
+	std::unique_ptr<Operator> op = Setup(two, exc, false);
+	check(op && op->GetExcitationExtension() && (op->GetExcitationExtension()->GetVoltCount()==8), "a source of two curves");
 	// drawn on the metal (the planes 5 and 6) it stays, only the plane 4 is taken
 	Model on, border;
 	on.Box(on.metal, 10, 4.4, 8, -6, 6, -6, 6);

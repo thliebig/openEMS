@@ -258,7 +258,7 @@ bool Operator_Ext_Excitation::BuildExtension()
 						prim->SetPrimitiveUsed(true);
 					for (size_t t=0; t<path.dir.size(); ++t)
 					{
-						n = path.dir.at(t);
+						const int n = path.dir.at(t);
 						pos[0] = path.posPath[0].at(t);
 						pos[1] = path.posPath[1].at(t);
 						pos[2] = path.posPath[2].at(t);
