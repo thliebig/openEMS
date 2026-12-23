@@ -62,7 +62,8 @@ end
 UI.TD = {};
 UI.FD = {};
 for n=1:numel(filenames)
-    tmp = load( fullfile(path,filenames{n}) );
+    % probe files have no extension: without '-ascii' MATLAB expects a MAT-file
+    tmp = load( fullfile(path,filenames{n}), '-ascii' );
     t = tmp(:,1)';
     val = tmp(:,2)';
     
