@@ -2268,6 +2268,12 @@ std::vector<CSPrimitives*> Operator::GetPrimitivesBoundBox(int posX, int posY, i
 			boundBox[2*n]   = this->GetDiscLine(n, std::max(0, BBpos[n]-1));
 			boundBox[2*n+1] = this->GetDiscLine(n, std::min(int(numLines[n])-1, BBpos[n]+1));
 		}
+		// one cell beyond the mesh: the material of the last line is also taken from outside of it
+		int last = (int)numLines[n]-1;
+		if (BBpos[n]<=0)                          // the first line or the whole axis
+			boundBox[2*n]   -= this->GetDiscLine(n,1) - this->GetDiscLine(n,0);
+		if ((BBpos[n]<0) || (BBpos[n]==last))     // the last line or the whole axis
+			boundBox[2*n+1] += this->GetDiscLine(n,last) - this->GetDiscLine(n,last-1);
 	}
 
 	std::vector<CSPrimitives*> vPrim = this->CSX->GetPrimitivesByBoundBox(boundBox, true, type);
