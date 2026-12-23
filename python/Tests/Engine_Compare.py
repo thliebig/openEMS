@@ -59,11 +59,13 @@
        device (DEVICE_DFT_BACKENDS)
      the fused step (FUSED_BACKENDS: the main updates in one pass into second
        field buffers, the currents next to what the extensions write between
-       them after those): in every case without a multi-grid (the bit-identity
-       of the blocked runs above then compares it with the separate updates),
-       and tried against the two updates for a tiny time each at the start
-       (OPENEMS_GPU_TRIAL), so it switches to them; steady_state needs the
-       separate updates at its checks
+       them after those): forced for the whole run in every case without a
+       multi-grid (OPENEMS_GPU_FUSED=1; the bit-identity of the blocked runs
+       above then compares it with the separate updates); steady_state needs
+       the separate updates at its checks
+     excitation (FUSED_TRIAL_CASE): not forced, but tried against the two
+       updates for a tiny time each at the start (OPENEMS_GPU_TRIAL), so it
+       switches to them
 
    cpu
      max. deviation < 1e-4 of the peak value, like a device backend
@@ -718,6 +720,9 @@ SNAPSHOT_BACKENDS = ('HIP', 'Metal', 'SYCL')
 DEVICE_DFT_BACKENDS = ('HIP', 'SYCL')
 # the backends with the fused step (GPU_Backend::PrepareFused())
 FUSED_BACKENDS = ('HIP', 'SYCL')
+# the case that tries the fused step against the two updates. In all others it is forced: after a trial it may be
+# dropped, with the fields still zero in most of the model
+FUSED_TRIAL_CASE = 'excitation'
 # the engines compared with basic: all of them, or those of OPENEMS_ENGINE (run_testsuite.py --engine)
 ENGINE_SETS = {'cpu': ('cpu', 'cpu-blocked'),
                'gpu': ('cpu-ref', 'gpu-reference', 'gpu-reference-blocked', 'gpu', 'gpu-blocked'),
@@ -760,9 +765,13 @@ for name, case in cases:
             # the GPU engine flat, and blocked in tiles of 5 lines and 2 timesteps
             os.environ['OPENEMS_GPU_TBLOCK'] = '2:5' if engine.endswith('-blocked') else '0'
             os.environ['OPENEMS_CPU_TRIAL'] = '1e-9'
-            # the flat GPU run: the fused step and the two updates tried for a tiny time each, so it switches between
-            # them; the blocked one keeps its tile
+            # the flat GPU run: the fused step all the time, or it and the two updates tried for a tiny time each, so it
+            # switches between them; the blocked one keeps its tile
             os.environ['OPENEMS_GPU_TRIAL'] = '0' if engine.endswith('-blocked') else '1e-9'
+            if engine=='gpu' and name!=FUSED_TRIAL_CASE:
+                os.environ['OPENEMS_GPU_FUSED'] = '1'
+            else:
+                os.environ.pop('OPENEMS_GPU_FUSED', None)
             # the CPU engine as the GPU kernels compute: generic kernels (no FMA), the runs along z
             for var, val in (('OPENEMS_CPU_ISA', 'generic'), ('OPENEMS_CPU_FAST_AXIS', 'z')):
                 if engine=='cpu-ref':
@@ -776,6 +785,7 @@ for name, case in cases:
         del os.environ['OPENEMS_GPU_TBLOCK']
         del os.environ['OPENEMS_CPU_TRIAL']
         del os.environ['OPENEMS_GPU_TRIAL']
+        os.environ.pop('OPENEMS_GPU_FUSED', None)
         os.environ.pop('OPENEMS_CPU_ISA', None)
         os.environ.pop('OPENEMS_CPU_FAST_AXIS', None)
         for var in CASE_ENV.get(name, {}):
@@ -844,8 +854,11 @@ for name, case in cases:
         backend = backend.group(1) if backend else None
         if 'Engine_GPU: fused step' in logs['gpu']:
             gpu_fused_cases.append(name)
-            assert re.search(r'Engine_GPU: tried the fused step \d+ MC/s, the two updates \d+ MC/s', logs['gpu']), \
-                f'FAIL [{name}]: the flat GPU run did not try the fused step and the two updates'
+            tried = re.search(r'Engine_GPU: tried the fused step \d+ MC/s, the two updates \d+ MC/s', logs['gpu'])
+            if name==FUSED_TRIAL_CASE:
+                assert tried, f'FAIL [{name}]: the flat GPU run did not try the fused step and the two updates'
+            else:
+                assert not tried, f'FAIL [{name}]: the flat GPU run did not keep to the fused step'
         elif backend in FUSED_BACKENDS and 'multigrid' not in name:
             assert False, f'FAIL [{name}]: the {backend} backend did not run the fused step'
         if backend and backend!='reference':
