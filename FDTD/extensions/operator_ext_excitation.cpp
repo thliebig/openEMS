@@ -165,8 +165,9 @@ bool Operator_Ext_Excitation::BuildExtension()
 					if (m_CC_R0_included && (n==1) && (pos[0]==0))
 						continue;
 
-					CSProperties* prop = CSX->GetPropertyByCoordPriority(volt_coord, vPrims, true);
-					if (prop)
+					const bool taken = m_Op->IsSourceTaken(n,pos);
+					CSProperties* prop = CSX->GetPropertyByCoordPriority(volt_coord, vPrims, !taken);
+					if (prop && !taken)
 					{
 						elec = prop->ToExcitation();
 						if (elec==NULL)
@@ -264,7 +265,7 @@ bool Operator_Ext_Excitation::BuildExtension()
 						m_Op->GetYeeCoords(n,pos,volt_coord,false);
 						if (elec!=NULL)
 						{
-							if ((elec->GetActiveDir(n)) && (pos[n]<numLines[n]-1) && ( (elec->GetExcitType()==0) || (elec->GetExcitType()==1) ))
+							if ((elec->GetActiveDir(n)) && (pos[n]<numLines[n]-1) && !m_Op->IsSourceTaken(n,pos) && ( (elec->GetExcitType()==0) || (elec->GetExcitType()==1) ))
 							{
 								amp = elec->GetWeightedExcitation(n,volt_coord)*m_Op->GetEdgeLength(n,pos);
 								if (amp!=0)

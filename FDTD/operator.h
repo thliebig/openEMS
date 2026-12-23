@@ -33,6 +33,7 @@
 #include <functional>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 
 class Operator_Extension;
 class Operator_Ext_Excitation;
@@ -258,6 +259,8 @@ public:
 	void GetECPair(int f, int n, const unsigned int pos[3], FDTD_FLOAT& a, FDTD_FLOAT& b) const;
 	//! Whether a lumped element took the edge \a n at the node \a pos: a material model (dispersive, conducting sheet) must leave it alone
 	bool IsLumpedEdge(int n, const unsigned int pos[3]) const {return m_LumpedEdges.count(3*GetECIndex(pos) + n)>0;}
+	//! Whether seamless metal took the edge \a n at the node \a pos from a soft E-field source next to it: no source there
+	bool IsSourceTaken(int n, const unsigned int pos[3]) const {return (m_SourceTaken.count(3*GetECIndex(pos) + n)>0) && !IsLumpedEdge(n,pos);}
 
 protected:
 	//! Give the edge \a n at the node \a pos to a lumped element with the capacitance \a C and the conductance \a G
@@ -314,6 +317,15 @@ protected:
 	virtual bool CalcPEC();
 	virtual void CalcPEC_Range(unsigned int startX, unsigned int stopX, unsigned int* counter);	//internal to CalcPEC
 	virtual void CalcPEC_Curves();	//internal to CalcPEC
+	//! Find the soft E-field source edges that seamless metal takes, internal to CalcPEC
+	/*!
+	  Source and metal are both looked up at the middle of an edge, but seamless metal also takes edges beside it. A
+	  source drawn next to the metal would act there as a hard source; the metal wins, unless the source has the
+	  higher priority. A source drawn on the metal or on the border of the mesh stays a hard source.
+	  */
+	void CalcPEC_Sources();
+	std::unordered_set<size_t> m_SourceTaken;           //!< these edges (3*GetECIndex()+n)
+	std::unordered_map<size_t,int> m_SnapLineEdges;     //!< while CalcPEC() runs: the edges of thin seamless metal and its priority
 	bool m_SeamlessMetal = false;
 	//! while CalcPEC() runs: the seamless metal, see SurfaceSnap
 	SurfaceSnap* m_Snap = NULL;

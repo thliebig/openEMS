@@ -43,6 +43,7 @@
 #include "CSPrimBox.h"
 #include "CSPrimCurve.h"
 
+#include "CSPropExcitation.h"
 #include "CSPropMaterial.h"
 #include "CSPropLumpedElement.h"
 
@@ -2569,7 +2570,9 @@ bool Operator::CalcPEC()
 	}
 
 	CalcPEC_Curves();
+	CalcPEC_Sources();
 	m_Snap = NULL;
+	m_SnapLineEdges.clear();
 
 	return true;
 }
@@ -2668,9 +2671,91 @@ void Operator::CalcPEC_Curves()
 			if (!m_Snap->SegmentWins(seg, coord))
 				continue;
 			setPEC(t);
-			m_Snap->GetPrimitive(seg)->SetPrimitiveUsed(true);
+			CSPrimitives* prim = m_Snap->GetPrimitive(seg);
+			prim->SetPrimitiveUsed(true);
+			auto edge = m_SnapLineEdges.insert(std::make_pair(3*GetECIndex(pos)+path.dir.at(t), prim->GetPriority())).first;
+			edge->second = std::max(edge->second, prim->GetPriority());
 		}
 	}
+}
+
+void Operator::CalcPEC_Sources()
+{
+	m_SourceTaken.clear();
+	if (!m_Snap)
+		return;
+	const CSProperties::PropertyType solid = (CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL);
+	std::vector<SurfaceSnap::Edge> edges;
+	std::vector<int> prio;      // of the source
+	auto add = [&](CSPrimitives* prim, int n, unsigned int pos[3], const std::vector<CSPrimitives*>& vPrims) {
+		CSPropExcitation* exc = prim->GetProperty()->ToExcitation();
+		if (!exc || !exc->GetEnabled() || (exc->GetExcitType()!=0) || !exc->GetActiveDir(n))
+			return;
+		double coord[3];
+		GetYeeCoords(n, pos, coord, false);
+		CSProperties* prop = CSX->GetPropertyByCoordPriority(coord, vPrims, false);
+		if (prop && (prop->GetType()==CSProperties::METAL))
+			return;
+		SurfaceSnap::Edge e = {n, {pos[0], pos[1], pos[2]}};
+		edges.push_back(e);
+		prio.push_back(prim->GetPriority());
+	};
+	auto snapped = [&](int n, const unsigned int pos[3]) {
+		for (int m=0; m<3; ++m)
+			if ((m!=n) && ((pos[m]==0) || (pos[m]+1==numLines[m])))
+				return false;
+		return m_Snap->IsConductorEdge(n, pos) || (m_SnapLineEdges.count(3*GetECIndex(pos)+n)>0);
+	};
+
+	unsigned int pos[3];
+	for (pos[0]=0; pos[0]<numLines[0]; ++pos[0])
+		for (pos[1]=0; pos[1]<numLines[1]; ++pos[1])
+		{
+			std::vector<CSPrimitives*> vSource = GetPrimitivesBoundBox(pos[0], pos[1], -1, CSProperties::EXCITATION), vPrims;
+			if (vSource.empty())
+				continue;
+			vPrims = GetPrimitivesBoundBox(pos[0], pos[1], -1, solid);
+			for (pos[2]=0; pos[2]<numLines[2]; ++pos[2])
+				for (int n=0; n<3; ++n)
+				{
+					double coord[3];
+					CSPrimitives* prim = NULL;
+					if (snapped(n, pos) && GetYeeCoords(n, pos, coord, false) && CSX->GetPropertyByCoordPriority(coord, vSource, false, &prim))
+						add(prim, n, pos, vPrims);
+				}
+		}
+	for (CSProperties* prop : CSX->GetPropertyByType(CSProperties::EXCITATION))
+		for (CSPrimitives* prim : prop->GetAllPrimitives())
+		{
+			CSPrimCurve* curv = prim->ToCurve();
+			for (size_t i=1; curv && (i<curv->GetNumberOfPoints()); ++i)
+			{
+				double p1[3], p2[3];
+				curv->GetPoint(i-1, p1, m_MeshType);
+				curv->GetPoint(i, p2, m_MeshType);
+				Grid_Path path = FindPath(p1, p2);
+				for (size_t t=0; t<path.dir.size(); ++t)
+				{
+					for (int m=0; m<3; ++m)
+						pos[m] = path.posPath[m].at(t);
+					if (snapped(path.dir.at(t), pos))
+						add(prim, path.dir.at(t), pos, GetPrimitivesBoundBox(pos[0], pos[1], pos[2], solid));
+				}
+			}
+		}
+
+	std::vector<int> metal = m_Snap->GetPriorities(edges);
+	for (size_t i=0; i<edges.size(); ++i)
+	{
+		size_t key = 3*GetECIndex(edges[i].pos)+edges[i].n;
+		auto line = m_SnapLineEdges.find(key);
+		if (line!=m_SnapLineEdges.end())
+			metal[i] = m_Snap->IsConductorEdge(edges[i].n, edges[i].pos) ? std::max(metal[i], line->second) : line->second;
+		if (metal[i]>=prio[i])
+			m_SourceTaken.insert(key);
+	}
+	if (!m_SourceTaken.empty() && (g_settings.GetVerboseLevel()>0))
+		cout << " Seamless metal: takes " << m_SourceTaken.size() << " edges of a source next to it" << endl;
 }
 
 Operator_Ext_Excitation* Operator::GetExcitationExtension() const

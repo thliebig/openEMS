@@ -25,15 +25,18 @@
 */
 
 #include "FDTD/excitation.h"
+#include "FDTD/extensions/operator_ext_excitation.h"
 #include "FDTD/operator.h"
 #include "FDTD/surface_snap.h"
 
 #include "ContinuousStructure.h"
 #include "CSPrimBox.h"
+#include "CSPrimCurve.h"
 #include "CSPrimCylinder.h"
 #include "CSPrimLinPoly.h"
 #include "CSPrimSphere.h"
 #include "CSPrimWire.h"
+#include "CSPropExcitation.h"
 #include "CSPropMaterial.h"
 #include "CSPropMetal.h"
 #include "CSTransform.h"
@@ -161,8 +164,8 @@ struct Model
 typedef std::array<unsigned int,3> Node;
 typedef std::set<std::pair<Node,int> > EdgeSet;
 
-// the PEC edges of an operator (off the border, which it closes itself)
-static EdgeSet PecEdges(Model& m, bool seamless=true)
+// the operator of a model, NULL if that fails
+static std::unique_ptr<Operator> Setup(Model& m, Excitation& exc, bool seamless)
 {
 	m.metal->SetName("metal");
 	CSRectGrid* grid = m.csx.GetGrid();
@@ -171,18 +174,28 @@ static EdgeSet PecEdges(Model& m, bool seamless=true)
 		for (unsigned int i=0; i<=N; ++i)
 			grid->AddDiscLine(n, -12.0+i);
 	m.csx.Update();
-	Excitation exc;
 	exc.SetupDiracPulse(1e9);
 	std::unique_ptr<Operator> op(Operator::New());
 	op->SetExcitationSignal(&exc);
 	op->SetEngineType(Engine_Types::BASIC);
 	op->SetSeamlessMetal(seamless);
-	EdgeSet edges;
+	op->AddExtension(new Operator_Ext_Excitation(op.get()));
 	if (!op->SetGeometryCSX(&m.csx) || (op->CalcECOperator()!=0))
 	{
 		check(false, "operator setup");
-		return edges;
+		op.reset();
 	}
+	return op;
+}
+
+// the PEC edges of an operator (off the border, which it closes itself)
+static EdgeSet PecEdges(Model& m, bool seamless=true)
+{
+	Excitation exc;
+	std::unique_ptr<Operator> op = Setup(m, exc, seamless);
+	EdgeSet edges;
+	if (!op)
+		return edges;
 	for (unsigned int x=1; x<N; ++x)
 		for (unsigned int y=1; y<N; ++y)
 			for (unsigned int z=1; z<N; ++z)
@@ -330,6 +343,71 @@ static void TestSetting()
 		}
 }
 
+// the edges of a soft source Ez in a box from x0 to x1, 5 x 4 of them on every mesh plane, next to metal
+static void TestSource()
+{
+	auto count = [](Model& m, double x0, double x1, int prio, bool seamless) {
+		CSPropExcitation* source = new CSPropExcitation(m.csx.GetParameterSet());
+		m.csx.AddProperty(source);
+		source->SetExcitType(0);
+		source->SetExcitation(1, 2);
+		if (x0<x1)
+			m.Box(source, prio, x0, x1, -2, 2, -2, 2);
+		else
+		{
+			CSPrimCurve* curve = new CSPrimCurve(m.csx.GetParameterSet(), source);
+			double p[2][3] = {{x0, 0, -2}, {x0, 0, 2}};
+			curve->AddPoint(p[0]);
+			curve->AddPoint(p[1]);
+			curve->SetPriority(prio);
+		}
+		Excitation exc;
+		std::unique_ptr<Operator> op = Setup(m, exc, seamless);
+		Operator_Ext_Excitation* ext = op ? op->GetExcitationExtension() : NULL;
+		return ext ? (int)ext->GetVoltCount() : 0;
+	};
+	const char* names[] = {"solid", "plate", "sheet", "via"};
+	double axis[6] = {4.4, 4.4, 0, 0, -6, 6};
+	for (int kind=0; kind<4; ++kind)       // all of them end up on the mesh plane 4, that is not in the metal
+	{
+		auto metal = [&](Model& m, int prio) {
+			if (kind==3)
+				Cylinder(m, m.metal, prio, axis, 0.2);
+			else
+				m.Box(m.metal, prio, 4.4, (kind==0) ? 8 : ((kind==1) ? 4.45 : 4.4), -6, 6, -6, 6);
+		};
+		int taken = (kind==3) ? 4 : 20;
+		struct {int metal, source; bool seamless; int num;} cases[] = {
+			{0, 0, true, 180-taken}, {10, 0, true, 180-taken}, {0, 10, true, 180}, {10, 0, false, 180}};
+		for (const auto& c : cases)
+		{
+			Model m;
+			metal(m, c.metal);
+			check(count(m, -4, 4.3, c.source, c.seamless)==c.num, std::string("source next to a ") + names[kind] + ", priorities "
+				  + std::to_string(c.metal) + ", " + std::to_string(c.source) + (c.seamless ? ", seamless" : ""));
+		}
+		// other metal does not count, also with a higher priority
+		Model m;
+		metal(m, 0);
+		m.Box(m.metal, 10, 9, 11, -6, 6, -6, 6);
+		check(count(m, -4, 4.3, 5, true)==180, std::string("source next to a ") + names[kind] + " and other metal");
+		// a source along a curve
+		Model curve[2];
+		for (int k=0; k<2; ++k)
+		{
+			metal(curve[k], 1);
+			check(count(curve[k], 4, 4, 2*k, true)==4*k, std::string("source on a curve next to a ") + names[kind]);
+		}
+	}
+	// drawn on the metal (the planes 5 and 6) it stays, only the plane 4 is taken
+	Model on, border;
+	on.Box(on.metal, 10, 4.4, 8, -6, 6, -6, 6);
+	check(count(on, -4, 6, 0, true)==200, "source on the metal");
+	// so does one on the border of the mesh, which is PEC anyway
+	border.Box(border.metal, 10, 11.8, 11.8, -6, 6, -6, 6);
+	check(count(border, 8, 12, 0, true)==100, "source on the border");
+}
+
 // a primitive counts as used, and is not warned about, if and only if it gives a PEC edge
 static void TestUnused()
 {
@@ -437,6 +515,7 @@ int main()
 {
 	TestThinLines();
 	TestSetting();
+	TestSource();
 	TestUnused();
 	TestNoStrayEdges();
 

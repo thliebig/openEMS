@@ -31,6 +31,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <unordered_map>
 
 using namespace ExactPredicates;
 
@@ -91,7 +92,10 @@ void SurfaceSnap::Run(const std::vector<CSProperties*>& props)
 	m_NumThinFaces = m_Faces[0].Count() + m_Faces[1].Count() + m_Faces[2].Count();
 	for (const Prim& P : m_Prims)
 		if (P.snapped && (P.dim==2) && P.hasTri)
-			SnapSheet(P);
+			ForSheetFaces(P, [&](int axis, size_t line, const Crossing& c) {
+				if (SetFace(axis, line, c.fc, c.w, c.w))
+					m_Found.Set(m_TriPrim[c.tri]);
+			});
 	m_NumSheetFaces = m_Faces[0].Count() + m_Faces[1].Count() + m_Faces[2].Count() - m_NumThinFaces;
 	for (size_t p=0; p<m_Prims.size(); ++p)
 	{
@@ -483,23 +487,28 @@ bool SurfaceSnap::IsSliver(int axis, const Crossing* cross, const std::vector<si
 	return true;
 }
 
-bool SurfaceSnap::SetFace(int axis, size_t line, unsigned int fc, double ws, double we)
+size_t SurfaceSnap::FaceIndex(int axis, size_t line, unsigned int fc) const
 {
-	// the first and the last half cell end at the border of the mesh
-	if ((we<m_Lines[axis].front()) || (ws>m_Lines[axis].back()))
-		return false;
 	size_t nV = m_Centres[(axis+2)%3].size();
 	size_t idx[3];
 	idx[axis] = fc;
 	idx[(axis+1)%3] = line/nV;
 	idx[(axis+2)%3] = line%nV;
-	m_Faces[axis].Set(m_Faces[axis].Index(idx));
+	return m_Faces[axis].Index(idx);
+}
+
+bool SurfaceSnap::SetFace(int axis, size_t line, unsigned int fc, double ws, double we)
+{
+	// the first and the last half cell end at the border of the mesh
+	if ((we<m_Lines[axis].front()) || (ws>m_Lines[axis].back()))
+		return false;
+	m_Faces[axis].Set(FaceIndex(axis, line, fc));
 	return true;
 }
 
 // --- 4. Sheets: faces ---
 
-void SurfaceSnap::SnapSheet(const Prim& sheet)
+void SurfaceSnap::ForSheetFaces(const Prim& sheet, const std::function<void(int axis, size_t line, const Crossing& c)>& func) const
 {
 	std::vector<unsigned int> tris;
 	for (size_t t=sheet.t0; t<sheet.t1; ++t)
@@ -523,9 +532,8 @@ void SurfaceSnap::SnapSheet(const Prim& sheet)
 		{
 			while ((j<wins.size()) && (key(wins[j])==key(wins[i])))
 				++j;
-			const Crossing& c = wins[i].second;
-			if (((j-i)%2) && SetFace(axis, wins[i].first, c.fc, c.w, c.w))
-				m_Found.Set(m_TriPrim[c.tri]);
+			if ((j-i)%2)
+				func(axis, wins[i].first, wins[i].second);
 		}
 	}
 }
@@ -609,6 +617,83 @@ bool SurfaceSnap::IsConductorEdge(int n, const unsigned int pos[3]) const
 			return true;
 	}
 	return false;
+}
+
+unsigned int SurfaceSnap::FirstConductor(int axis, size_t line, unsigned int fc, bool face) const
+{
+	// as ScanLine(), which left the crossings sorted
+	unsigned int first = NO_PRIM;
+	Winding wind;
+	for (size_t i=m_Offset[axis][line]; i<m_Offset[axis][line+1]; ++i)
+	{
+		const Crossing& c = m_Cross[axis][i];
+		if (c.fc>fc)
+			break;
+		AddWinding(wind, m_TriPrim[c.tri], -m_TriNS[3*(size_t)c.tri+axis]);
+		bool last = (i+1==m_Offset[axis][line+1]) || (m_Cross[axis][i+1].fc!=c.fc) || (m_Cross[axis][i+1].w!=c.w);
+		if (!face || !last || (c.fc!=fc))
+			continue;
+		unsigned int best = FirstAround(wind);
+		if ((best!=NO_PRIM) && m_Prims[best].snapped)
+			first = std::min(first, best);
+	}
+	if (!face)
+	{
+		first = FirstAround(wind);
+		if ((first!=NO_PRIM) && !m_Prims[first].snapped)
+			first = NO_PRIM;
+	}
+	return first;
+}
+
+std::vector<int> SurfaceSnap::GetPriorities(const std::vector<Edge>& edges) const
+{
+	std::vector<unsigned int> first(edges.size(), NO_PRIM);
+	std::unordered_map<size_t, std::vector<size_t> > faces[3];     // the faces of metal without a cell centre in it
+	for (size_t k=0; k<edges.size(); ++k)
+	{
+		const Edge& e = edges[k];
+		int n1 = (e.n+1)%3, n2 = (e.n+2)%3;
+		for (int s1=0; s1<2; ++s1)
+			for (int s2=0; s2<2; ++s2)
+			{
+				size_t i[3];
+				i[e.n] = e.pos[e.n];
+				i[n1] = (size_t)e.pos[n1]+s1-1;
+				i[n2] = (size_t)e.pos[n2]+s2-1;
+				if (CellInside(i))
+					first[k] = std::min(first[k], FirstConductor(2, i[0]*m_Centres[1].size()+i[1], (unsigned int)i[2], false));
+			}
+		for (int s=0; s<4; ++s)
+		{
+			int axis = (s<2) ? n1 : n2, b = (s<2) ? n2 : n1;
+			size_t i[3];
+			i[e.n] = e.pos[e.n];
+			i[axis] = e.pos[axis];
+			i[b] = (size_t)e.pos[b]+s%2-1;
+			if (!ExtraFace(axis, i))
+				continue;
+			size_t line = i[(axis+1)%3]*m_Centres[(axis+2)%3].size() + i[(axis+2)%3];
+			first[k] = std::min(first[k], FirstConductor(axis, line, (unsigned int)i[axis], true));
+			faces[axis][m_Faces[axis].Index(i)].push_back(k);
+		}
+	}
+	if (!faces[0].empty() || !faces[1].empty() || !faces[2].empty())
+		for (const Prim& P : m_Prims)
+			if (P.snapped && (P.dim==2) && P.hasTri)
+				ForSheetFaces(P, [&](int axis, size_t line, const Crossing& c) {
+					if (faces[axis].empty() || (c.fc>=m_N[axis]))
+						return;
+					auto f = faces[axis].find(FaceIndex(axis, line, c.fc));
+					if (f!=faces[axis].end())
+						for (size_t k : f->second)
+							first[k] = std::min(first[k], m_TriPrim[c.tri]);
+				});
+	std::vector<int> prio(edges.size(), std::numeric_limits<int>::max());
+	for (size_t k=0; k<edges.size(); ++k)
+		if (first[k]!=NO_PRIM)
+			prio[k] = m_Prims[first[k]].prim->GetPriority();
+	return prio;
 }
 
 void SurfaceSnap::ShowStat(std::ostream& ostr) const

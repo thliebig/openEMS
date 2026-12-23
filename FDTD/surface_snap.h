@@ -20,6 +20,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <ostream>
 #include <set>
@@ -72,6 +73,15 @@ public:
 
 	//! the E edge along \a n from the node \a pos lies on a snapped surface or inside a snapped body
 	bool IsConductorEdge(int n, const unsigned int pos[3]) const;
+
+	//! An E edge along n from the node pos
+	struct Edge
+	{
+		int n;
+		unsigned int pos[3];
+	};
+	//! For conductor edges (IsConductorEdge()): the highest priority of the conductors that made them one
+	std::vector<int> GetPriorities(const std::vector<Edge>& edges) const;
 
 	void ShowStat(std::ostream& ostr) const;
 
@@ -150,12 +160,14 @@ protected:
 	//! the conductor between two groups of crossings (\a gs: their begins) is only left by rounding, where
 	//! the surfaces of two primitives coincide
 	bool IsSliver(int axis, const Crossing* cross, const std::vector<size_t>& gs, size_t s, size_t e) const;
+	//! the index in m_Faces[axis] of the face below the centre \a fc of a line
+	size_t FaceIndex(int axis, size_t line, unsigned int fc) const;
 	//! the face below the centre \a fc of a line, for conductor from \a ws to \a we; false outside the mesh
 	bool SetFace(int axis, size_t line, unsigned int fc, double ws, double we);
 
 	// 4. the sheets
-	//! the faces of a 2D primitive
-	void SnapSheet(const Prim& sheet);
+	//! the faces of a 2D primitive, each with a crossing in it
+	void ForSheetFaces(const Prim& sheet, const std::function<void(int axis, size_t line, const Crossing& c)>& func) const;
 	//! not between solids that win over the sheet; one that only touches it leaves it
 	bool SheetWins(int axis, size_t line, const Crossing& c) const;
 
@@ -164,6 +176,8 @@ protected:
 	bool ExtraFace(int axis, const size_t i[3]) const;
 	//! the face normal to \a axis below the cell \a i is on the surface
 	bool SurfaceFace(int axis, const size_t i[3]) const;
+	//! the first conductor by priority on the line \a line along \a axis: at the cell centre \a fc, or (\a face) between it and the one before
+	unsigned int FirstConductor(int axis, size_t line, unsigned int fc, bool face) const;
 
 	// thin boxes, cylinders and wires
 	//! append the centre line of a box, cylinder or wire that is thinner than the cells it passes

@@ -183,6 +183,14 @@ cdef class openEMS:
         ``CSX.AddMetal(name, seamless=...)`` decides for one of them. Conducting
         sheets are not affected, and it needs a Cartesian mesh.
 
+        It is meant for thin, tilted or imported metal. A well resolved round
+        line, e.g. a coax, has no gaps to close; ``seamless=False`` gives the
+        better impedance there.
+
+        The surface may move by up to half a cell, over the edges of a source
+        next to it. The metal takes these edges from a soft E-field source,
+        unless the source has the higher priority.
+
         :param val: bool -- Enable or Disable (default disabled)
         """
         self.thisptr.SetSeamlessMetal(val)

@@ -46,8 +46,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   `AddMetal(CSX,'horn','Seamless',1)`): a body becomes a closed staircase of
   mesh faces, without the stray edges of curved, rotated or imported bodies,
   and metal thinner than a cell (a trace between two mesh planes, a tilted
-  sheet) a surface without gaps on the nearest mesh planes. Cartesian meshes,
-  not for conducting sheets; needs the CSXCAD of this release.
+  sheet) a surface without gaps on the nearest mesh planes. A soft source next
+  to such metal can lose edges to it, unless the source has the higher
+  priority. Cartesian meshes, not for conducting sheets; needs the CSXCAD of
+  this release.
 
 ### Changed
 
