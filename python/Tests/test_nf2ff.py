@@ -16,7 +16,7 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 
-"""Tests for the nf2ff result reader in openEMS.nf2ff."""
+"""Tests for the nf2ff result reader in openEMS.nf2ff and for the transform itself."""
 
 import os
 import tempfile
@@ -24,7 +24,9 @@ import unittest
 import numpy as np
 import h5py
 
+from openEMS import _nf2ff
 from openEMS.nf2ff import nf2ff_results
+from openEMS.physical_constants import C0, Z0
 
 N_THETA, N_PHI, N_FREQ = 5, 3, 2   # all different, so a wrong axis order shows
 
@@ -132,6 +134,131 @@ class TestNF2FFResults(unittest.TestCase):
             E_norm = np.sqrt(np.abs(res.E_theta[n])**2 + np.abs(res.E_phi[n])**2)
             np.testing.assert_allclose(res.E_norm[n], E_norm)
             self.assertEqual(res.E_cprh[n].shape, (N_THETA, N_PHI))
+
+
+class TestTransform(unittest.TestCase):
+    """The far field of a Hertzian dipole, from its exact near field on a closed surface.
+
+    The dipole is off the origin and points in no special direction, and the phase center is somewhere
+    else, so every current component and every sign counts. Mirrors: the far field of the dipole and its
+    images. The fields are written as openEMS dumps them, there is no simulation.
+    """
+    freq   = [1e9, 0.8e9]   # two: the planes of the first must not change those of the second
+    lam    = C0/1e9
+    pos    = np.array([0.31, 0.27, 0.35])*lam
+    moment = np.array([0.5, -0.7, 0.6])
+    theta  = np.linspace(0, np.pi, 37)
+    phi    = np.linspace(0, 2*np.pi, 25)
+    PEC, PMC = 1, 2
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+
+    def near_field(self, r, sources, k):
+        """ The exact E and H field at the points r[3, ...] """
+        E, H = 0, 0
+        for pos, p in sources:
+            d = r - pos.reshape(3, 1, 1, 1)
+            R = np.sqrt(np.sum(d**2, axis=0))
+            n = d/R
+            p = np.broadcast_to(p.reshape(3, 1, 1, 1), d.shape)
+            pn = n*np.sum(n*p, axis=0)
+            g = np.exp(-1j*k*R)/(4*np.pi*R)
+            H = H + g*(1j*k + 1/R)*np.cross(p, n, axis=0)
+            E = E + Z0*g*((3*pn - p)*(1/R + 1/(1j*k*R**2)) - 1j*k*(p - pn))
+        return E, H
+
+    def far_field(self, sources, center, k):
+        """ The exact E_theta and E_phi at a distance of 1 m from the phase center """
+        T, P = np.meshgrid(self.theta, self.phi, indexing='ij')
+        r_hat = np.array([np.sin(T)*np.cos(P), np.sin(T)*np.sin(P),  np.cos(T)])
+        t_hat = np.array([np.cos(T)*np.cos(P), np.cos(T)*np.sin(P), -np.sin(T)])
+        p_hat = np.array([-np.sin(P), np.cos(P), 0*P])
+        N = sum(p.reshape(3, 1, 1)*np.exp(1j*k*np.tensordot(pos-center, r_hat, 1)) for pos, p in sources)
+        f = -1j*k*Z0/(4*np.pi)*np.exp(-1j*k)
+        return f*np.sum(N*t_hat, axis=0), f*np.sum(N*p_hat, axis=0)
+
+    def write_dump(self, name, lines, fields, cylinder):
+        fn = os.path.join(self.tmp.name, name)
+        with h5py.File(fn, 'w') as h5:
+            h5.attrs['openEMS_HDF5_version'] = np.float64(0.3)
+            for axis, l in zip(('rho', 'alpha', 'z') if cylinder else 'xyz', lines):
+                h5['Mesh/' + axis] = l
+            for n, field in enumerate(fields):
+                h5['FieldData/FD/f{}'.format(n)] = field.astype(np.complex64)
+            h5['FieldData/FD'].attrs['frequency'] = np.array(self.freq)
+        return fn
+
+    def check(self, lines, faces, center, cylinder=False, mirrors=()):
+        """ Transform the near field on the *faces* (axis, index of the line) of the volume *lines*, compare
+            the far field, the radiated power and the directivity with the exact ones """
+        sources = [(self.pos, self.moment)]
+        for mtype, axis, mpos in mirrors:
+            images = []
+            for pos, p in sources:
+                pos, p = pos.copy(), p.copy()
+                pos[axis] = 2*mpos - pos[axis]
+                p *= -1 if mtype==self.PEC else 1     # the tangential current of an electric dipole
+                p[axis] *= -1                         # and its normal one: the opposite
+                images.append((pos, p))
+            sources = sources + images
+
+        nfc = _nf2ff._nf2ff(self.freq, self.theta, self.phi, center)
+        for m in mirrors:
+            nfc.SetMirror(*m)
+        for axis, idx in faces:
+            face = [l if n!=axis else l[[idx]] for n, l in enumerate(lines)]
+            r = np.array(np.meshgrid(*face, indexing='ij'))
+            if cylinder:
+                a = r[1]
+                r = np.array([r[0]*np.cos(a), r[0]*np.sin(a), r[2]])
+            EH = [self.near_field(r, sources, 2*np.pi*f/C0) for f in self.freq]
+            if cylinder:
+                EH = [[np.array([F[0]*np.cos(a) + F[1]*np.sin(a), F[1]*np.cos(a) - F[0]*np.sin(a), F[2]]) for F in fields]
+                      for fields in EH]
+            files = [self.write_dump(name, face, F, cylinder) for name, F in zip(('E.h5', 'H.h5'), zip(*EH))]
+            self.assertTrue(nfc.AnalyseFile(*files))
+        fn = os.path.join(self.tmp.name, 'nf2ff.h5')
+        nfc.Write2HDF5(fn)
+        res = nf2ff_results(fn)
+
+        if cylinder:
+            center = [center[0]*np.cos(center[1]), center[0]*np.sin(center[1]), center[2]]
+        trapz = lambda y, x: np.sum((y[1:] + y[:-1]).T*np.diff(x), axis=-1)/2
+        for n, f in enumerate(self.freq):
+            E_theta, E_phi = self.far_field(sources, np.array(center), 2*np.pi*f/C0)
+            U = (np.abs(E_theta)**2 + np.abs(E_phi)**2)/2/Z0
+            peak = np.sqrt(2*Z0*np.max(U))
+            np.testing.assert_allclose(res.E_theta[n]/peak, E_theta/peak, rtol=0, atol=0.01)
+            np.testing.assert_allclose(res.E_phi[n]/peak, E_phi/peak, rtol=0, atol=0.01)
+            P_rad = trapz(trapz(U.T, self.phi)*np.sin(self.theta), self.theta)
+            np.testing.assert_allclose(res.Prad[n], P_rad, rtol=0.01)
+            np.testing.assert_allclose(res.Dmax[n], 4*np.pi*np.max(U)/P_rad, rtol=0.02)
+
+    def test_box(self):
+        lines = [np.linspace(-0.2, 0.8, 41)*self.lam]*3
+        self.check(lines, [(n, i) for n in range(3) for i in (0, -1)], np.array([0.1, 0.4, 0.2])*self.lam)
+
+    def test_cylinder(self):
+        """ A closed cylinder, and a wedge with its two faces normal to alpha. The center is (r, alpha, z). """
+        r, z = np.linspace(0, 0.9, 41)*self.lam, np.linspace(-0.2, 0.8, 41)*self.lam
+        ends = [(0, -1), (2, 0), (2, -1)]
+        center = [0.2*self.lam, 0.6, 0.2*self.lam]
+        with self.subTest('closed'):
+            self.check([r, np.linspace(0, 2*np.pi, 121), z], ends, center, cylinder=True)
+        with self.subTest('wedge'):
+            self.check([r, np.linspace(-0.5, 2.0, 61), z], ends + [(1, 0), (1, -1)], center, cylinder=True)
+
+    def test_mirrors(self):
+        """ One, two and three mirrors: the box is open at a mirror """
+        types = (self.PEC, self.PMC, self.PEC)
+        pos = np.array([-0.02, 0.01, 0.03])*self.lam
+        for axes in ((0,), (1,), (2,), (0, 1), (1, 2), (0, 2), (0, 1, 2)):
+            with self.subTest(axes=axes):
+                lines = [np.linspace(pos[n]/self.lam if n in axes else -0.2, 0.8, 41)*self.lam for n in range(3)]
+                self.check(lines, [(n, i) for n in range(3) for i in (0, -1) if i or n not in axes],
+                           np.array([0.1, 0.2, 0.15])*self.lam, mirrors=[(types[n], n, pos[n]) for n in axes])
 
 
 if __name__ == '__main__':
