@@ -132,8 +132,8 @@ protected:
 	void AddCrossable(const std::vector<double>& V, const std::vector<unsigned int>& T);
 
 	// 2. the crossings
-	//! the crossings of the lines along \a axis with the triangles from \a tris, per line (CSR)
-	void Rasterize(int axis, const std::vector<unsigned int>& tris, std::vector<size_t>& offset, std::vector<Crossing>& cross) const;
+	//! the crossings of the lines along \a axis with the triangles from \a tris, each with its line
+	void Rasterize(int axis, const std::vector<unsigned int>& tris, std::vector<std::pair<size_t,Crossing> >& found) const;
 	//! exact: the crossing comes before the point at \a q on its line
 	bool Before(int axis, const Crossing& c, double pu, double pv, double q) const;
 	//! exact: the index of the first cell centre after the crossing

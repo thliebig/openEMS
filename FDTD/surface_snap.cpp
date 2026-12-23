@@ -236,14 +236,14 @@ int TieSign(const int8_t* ns, int axis)
 }
 }
 
-void SurfaceSnap::Rasterize(int axis, const std::vector<unsigned int>& tris, std::vector<size_t>& offset, std::vector<Crossing>& cross) const
+void SurfaceSnap::Rasterize(int axis, const std::vector<unsigned int>& tris, std::vector<std::pair<size_t,Crossing> >& found) const
 {
 	int u = (axis+1)%3, v = (axis+2)%3;
 	const std::vector<double>& U = m_Centres[u];
 	const std::vector<double>& V = m_Centres[v];
-	size_t nV = V.size(), nlines = U.size()*nV;
+	size_t nV = V.size();
 	bool primary_u = u<v;    // the dominant transverse shift: x before y before z
-	std::vector<std::pair<size_t,Crossing> > found;
+	found.clear();
 	for (unsigned int t : tris)
 	{
 		int na = m_TriNS[3*t+axis];
@@ -289,16 +289,6 @@ void SurfaceSnap::Rasterize(int axis, const std::vector<unsigned int>& tris, std
 				found.push_back(std::make_pair(iu*nV+iv, c));
 			}
 	}
-	// by line (counting sort)
-	offset.assign(nlines+1, 0);
-	for (const auto& f : found)
-		++offset[f.first+1];
-	for (size_t l=0; l<nlines; ++l)
-		offset[l+1] += offset[l];
-	cross.resize(found.size());
-	std::vector<size_t> pos(offset.begin(), offset.end()-1);
-	for (const auto& f : found)
-		cross[pos[f.first]++] = f.second;
 }
 
 bool SurfaceSnap::Before(int axis, const Crossing& c, double pu, double pv, double q) const
@@ -391,7 +381,19 @@ void SurfaceSnap::SnapSolids()
 	{
 		std::vector<size_t>& offset = m_Offset[axis];
 		std::vector<Crossing>& cross = m_Cross[axis];
-		Rasterize(axis, solid, offset, cross);
+		std::vector<std::pair<size_t,Crossing> > found;
+		Rasterize(axis, solid, found);
+		// by line (counting sort)
+		size_t nlines = m_Centres[(axis+1)%3].size()*m_Centres[(axis+2)%3].size();
+		offset.assign(nlines+1, 0);
+		for (const auto& f : found)
+			++offset[f.first+1];
+		for (size_t l=0; l<nlines; ++l)
+			offset[l+1] += offset[l];
+		cross.resize(found.size());
+		std::vector<size_t> pos(offset.begin(), offset.end()-1);
+		for (const auto& f : found)
+			cross[pos[f.first]++] = f.second;
 		ParallelForEach(offset.size()-1, m_NumThreads, [&](unsigned int, size_t line) {
 			ScanLine(axis, line, cross.data()+offset[line], offset[line+1]-offset[line]);
 		});
@@ -506,27 +508,24 @@ void SurfaceSnap::SnapSheet(const Prim& sheet)
 	{
 		const std::vector<double>& U = m_Centres[(axis+1)%3];
 		const std::vector<double>& V = m_Centres[(axis+2)%3];
-		std::vector<size_t> offset;
-		std::vector<Crossing> cross;
-		Rasterize(axis, tris, offset, cross);
-		for (size_t line=0; line+1<offset.size(); ++line)
-		{
-			// the crossings that win, by the pair of centres they are between
-			std::vector<Crossing> wins;
-			for (size_t i=offset[line]; i<offset[line+1]; ++i)
-				if (SheetWins(axis, line, cross[i]))
-				{
-					wins.push_back(cross[i]);
-					wins.back().fc = FirstAfter(axis, cross[i], U[line/V.size()], V[line%V.size()]);
-				}
-			std::sort(wins.begin(), wins.end(), [](const Crossing& x, const Crossing& y) {return x.fc<y.fc;});
-			for (size_t i=0, j=0; i<wins.size(); i=j)
+		std::vector<std::pair<size_t,Crossing> > found, wins;
+		Rasterize(axis, tris, found);
+		// the crossings that win, by the line and the pair of centres they are between
+		for (auto& f : found)
+			if (SheetWins(axis, f.first, f.second))
 			{
-				while ((j<wins.size()) && (wins[j].fc==wins[i].fc))
-					++j;
-				if (((j-i)%2) && SetFace(axis, line, wins[i].fc, wins[i].w, wins[i].w))
-					m_Found.Set(m_TriPrim[wins[i].tri]);
+				f.second.fc = FirstAfter(axis, f.second, U[f.first/V.size()], V[f.first%V.size()]);
+				wins.push_back(f);
 			}
+		auto key = [](const std::pair<size_t,Crossing>& f) {return std::make_pair(f.first, f.second.fc);};
+		std::sort(wins.begin(), wins.end(), [&](const std::pair<size_t,Crossing>& x, const std::pair<size_t,Crossing>& y) {return key(x)<key(y);});
+		for (size_t i=0, j=0; i<wins.size(); i=j)
+		{
+			while ((j<wins.size()) && (key(wins[j])==key(wins[i])))
+				++j;
+			const Crossing& c = wins[i].second;
+			if (((j-i)%2) && SetFace(axis, wins[i].first, c.fc, c.w, c.w))
+				m_Found.Set(m_TriPrim[c.tri]);
 		}
 	}
 }
