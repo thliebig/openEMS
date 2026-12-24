@@ -150,6 +150,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - A probe or field dump from alpha = 0 to 360 degrees covered only half of the
   circle on a closed mesh from -180 to 180 degrees. A smaller box that crosses
   the first alpha line is still cut off there, now with a warning.
+- A local absorbing sheet at the edge of the mesh that faces outwards read
+  outside the fields, often with a crash. It is skipped with a warning.
 - A conducting sheet with a zero conductivity or thickness, or with a 3D
   primitive, reports its fallback to PEC once, not once for every mesh edge.
 - A conducting sheet on a revolved polygon falls back to PEC, like other

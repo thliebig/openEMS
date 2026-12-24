@@ -130,6 +130,20 @@ bool Operator_Ext_Absorbing_BC::SetInitParams(CSPrimitives* prim, CSPropAbsorbin
 	m_ABCtype = (ABCtype)(abc_prop->GetAbsorbingBoundaryType());
 	m_normalSignPositive = abc_prop->GetNormalSignPositive();
 
+	// The sheet reads the fields on the line in front of it. With a negative normal that is the line below,
+	// and super-absorption reads the currents one line further
+	const unsigned int linesBelow = (m_ABCtype == ABCtype::MUR_1ST_SA) ? 2 : 1;
+	const bool readsOutside = m_normalSignPositive
+	                          ? (m_sheetX0[m_ny] + 1 >= m_Op->GetNumberOfLines(m_ny, true))
+	                          : (m_sheetX0[m_ny] < linesBelow);
+	if (readsOutside)
+	{
+		cerr 	<< "Operator_Ext_Absorbing_BC::SetInitParams(): Warning: Absorbing sheet faces the outside of the mesh, "
+				<< "there are not enough fields in front of it! Skipping. To absorb what comes from inside, reverse NormalSignPositive. "
+				<< " ID: " << prim->GetID() << " @ Property: " << abc_prop->GetName() << endl;
+		return false;
+	}
+
 	prim->SetPrimitiveUsed(true);
 
 	return true;
