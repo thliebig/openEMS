@@ -27,7 +27,9 @@ import h5py
 import numpy as np
 
 from CSXCAD import ContinuousStructure
+from CSXCAD.CSProperties import ABCtype
 from openEMS.openEMS import openEMS
+from openEMS.physical_constants import C0
 
 
 def _make_csx_with_grid():
@@ -234,6 +236,42 @@ class Test_SetCSX(unittest.TestCase):
     def test_nf2ff_without_csx_raises(self):
         with self.assertRaises(Exception):
             self.fdtd.CreateNF2FFBox()
+
+
+class Test_AbsorbingSheet(unittest.TestCase):
+    """A local absorbing sheet reads the fields in front of it: these lines must exist, else it is skipped."""
+
+    def _is_used(self, line, positive, abc_type):
+        """ Does openEMS use a sheet on this z line of a mesh with the z lines 0 to 5? If not, it has to say so. """
+        fdtd = openEMS(NrTS=100)
+        fdtd.SetGaussExcite(10e6, 9e6)
+        fdtd.SetBoundaryCond(['PEC']*6)
+        csx = ContinuousStructure()
+        fdtd.SetCSX(csx)
+        for n in range(3):
+            csx.GetGrid().SetLines(n, np.arange([7, 8, 6][n]))
+        csx.AddExcitation('src', exc_type=0, exc_val=[1, 0, 0]).AddBox([1, 1, 3], [4, 4, 3])
+        sheet = csx.AddAbsorbingBC('sheet', NormalSignPositive=positive, AbsorbingBoundaryType=abc_type,
+                                   PhaseVelocity=C0).AddBox([0, 0, line], [5, 5, line])
+        cwd, stderr = os.getcwd(), os.dup(2)   # Run() changes into the simulation path
+        with tempfile.TemporaryDirectory() as path, tempfile.TemporaryFile() as log:
+            os.dup2(log.fileno(), 2)
+            try:
+                self.assertEqual(fdtd.Run(path, setup_only=True, verbose=0), 0)
+            finally:
+                os.dup2(stderr, 2)
+                os.close(stderr)
+                os.chdir(cwd)
+            log.seek(0)
+            self.assertEqual(b'faces the outside' in log.read(), not sheet.GetPrimitiveUsed())
+        return sheet.GetPrimitiveUsed()
+
+    def test_sheet_at_the_edge(self):
+        mur, super_abs = ABCtype.MUR_1ST, ABCtype.MUR_1ST_SA
+        for positive, abc_type, lines in ((False, mur, [1, 2, 3, 4, 5]), (False, super_abs, [2, 3, 4, 5]),
+                                          (True, mur, [0, 1, 2, 3, 4]), (True, super_abs, [0, 1, 2, 3, 4])):
+            used = [line for line in range(6) if self._is_used(line, positive, abc_type)]
+            self.assertEqual(used, lines, f'normal positive: {positive}, type: {abc_type}')
 
 
 class Test_CreateNF2FFBox(unittest.TestCase):
