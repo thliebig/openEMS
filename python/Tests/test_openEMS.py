@@ -423,6 +423,28 @@ class Test_Run(unittest.TestCase):
             with self.subTest(point=point):
                 self.assertAlmostEqual(line/further, 1, delta=0.02)
 
+    def test_unstable_run(self):
+        # a run whose fields overflow ends early and with an error, but its results are written
+        self.fdtd.SetNumberOfTimeSteps(1000)
+        self.fdtd.SetTimeStep(2e-11)   # over twice the largest stable one
+        csx = self.fdtd.GetCSX()
+        csx.AddExcitation('exc', exc_type=0, exc_val=[0, 0, 1]).AddBox([0, 0, -2], [0, 0, 2])
+        csx.AddDump('Ef', dump_type=10, frequency=[1e9], file_type=1).AddBox([-50, -50, 0], [50, 50, 0])
+        early = r'unstable.* before timestep \d{2,3},'
+        with self.assertRaisesRegex(RuntimeError, early):
+            self.fdtd.Run('sim', verbose=0)
+        with h5py.File(os.path.join(self.tmp.name, 'sim', 'Ef.h5'), 'r') as h:
+            self.assertIn('/FieldData/FD/f0', h)   # written after the last timestep
+        self.fdtd.SetGaussExcite(1e8, 1e8)   # the energy is NaN already at its first evaluation
+        with self.assertRaisesRegex(RuntimeError, early):
+            self.fdtd.Run('sim', verbose=0)
+        self.fdtd.SetSinusExcite(5e8)   # the overflow is within its first period, before the first steady state check
+        with self.assertRaisesRegex(RuntimeError, early):
+            self.fdtd.Run('sim', verbose=0)
+        self.fdtd.SetNumberOfTimeSteps(90)   # less than one period: the run ends before that check
+        with self.assertRaisesRegex(RuntimeError, 'unstable'):
+            self.fdtd.Run('sim', verbose=0)
+
 
 _NUM_THREADS_SCRIPT = """
 import os, sys, time

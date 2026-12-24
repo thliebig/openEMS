@@ -67,7 +67,7 @@ void Engine_Ext_SteadyState::CheckPeriod(unsigned int rel_pos, const std::functi
 	bool no_valid = true;
 	m_last_max_diff = 0;
 	double curr_total_energy = m_Eng_Interface->CalcFastEnergy();
-	if (last_total_energy>0)
+	if (last_total_energy!=0) // NaN, too
 	{
 		m_last_max_diff = std::fabs(curr_total_energy-last_total_energy)/last_total_energy;
 		no_valid = false;

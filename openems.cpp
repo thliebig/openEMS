@@ -17,10 +17,12 @@
 
 #include "openems.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <iomanip>
 #include <iostream>
 #include <fstream>
+#include <stdexcept>
 #include "tools/signal.h"
 #include "tools/useful.h"
 #include "tools/denormal.h"
@@ -1699,7 +1701,9 @@ void openEMS::RunFDTD()
 	int step=PA->Process();
 	if ((step<0) || (step>(int)NrTS)) step=NrTS;
 	bool aborted = false;
-	while ((FDTD_Eng->GetNumberOfTimesteps()<NrTS) && (change>endCrit) && !(aborted = CheckAbortCond()))
+	// an energy that is not finite any more ends the loop, too: the fields overflowed
+	while ((FDTD_Eng->GetNumberOfTimesteps()<NrTS) && (change>endCrit) && std::isfinite(currE)
+	       && !(aborted = CheckAbortCond()))
 	{
 		FDTD_Eng->IterateTS(step);
 		step=PA->Process();
@@ -1769,6 +1773,9 @@ void openEMS::RunFDTD()
 			FDTD_Eng->NextInterval(speed);
 		}
 	}
+	// the loop looks at the energy only periodically: check it at the last timestep
+	const unsigned int overflowTS =
+		std::isfinite(ProcField->CalcTotalEnergyEstimate()) ? 0 : FDTD_Eng->GetNumberOfTimesteps();
 	// the decay reached, two decimals like the progress line
 	ostringstream decay;
 	decay << setprecision(2) << std::fixed << fabs(10.0*log10(change));
@@ -1781,7 +1788,9 @@ void openEMS::RunFDTD()
 			cout << " (-" << decay.str() << "dB)";
 		cout << endl;
 	}
-	else if (endCrit<=0) // none set, nothing to report
+	// an overflow is reported at the end of this function;
+	// without an end criterion there is nothing to report
+	else if (overflowTS || (endCrit<=0))
 		;
 	else if ((change>endCrit) && (FDTD_Op->GetExcitationSignal()->GetExciteType()==0))
 		cerr << "RunFDTD: Warning: Max. number of timesteps was reached before the end-criteria of -" << fabs(10.0*log10(endCrit)) << "dB was reached... " << endl << \
@@ -1817,6 +1826,10 @@ void openEMS::RunFDTD()
 	// the results are written: free the memory of the operator and the engine,
 	// e.g. for a post-processing in the same process (NF2FF, SAR)
 	FreeSimulation();
+
+	if (overflowTS)
+		throw std::runtime_error("RunFDTD: the simulation is unstable: the fields overflowed before timestep "
+		                         + std::to_string(overflowTS) + ", the results are not valid");
 }
 
 bool openEMS::DumpStatistics(const string& filename, double time)
