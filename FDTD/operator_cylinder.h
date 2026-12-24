@@ -40,6 +40,7 @@ public:
 	static Operator_Cylinder* New(unsigned int numThreads = 0);
 	virtual ~Operator_Cylinder();
 
+	virtual void ApplyElectricBC(bool* dirs);
 	virtual void ApplyMagneticBC(bool* dirs);
 
 	virtual unsigned int GetNumberOfLines(int ny, bool full=false) const;

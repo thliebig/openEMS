@@ -156,6 +156,9 @@ to what a user notices, in a few lines; the details belong in the commit.
   the first alpha line is still cut off there, now with a warning.
 - A local absorbing sheet at the edge of the mesh that faces outwards read
   outside the fields, often with a crash. It is skipped with a warning.
+- A dispersive material (Drude, Lorentz, Debye) across the first alpha line of
+  a closed cylindrical mesh was missing there: the fields were wrong, and with
+  a Drude or Lorentz material they could grow without bound.
 - A conducting sheet with a zero conductivity or thickness, or with a 3D
   primitive, reports its fallback to PEC once, not once for every mesh edge.
 - A conducting sheet on a revolved polygon falls back to PEC, like other
