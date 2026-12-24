@@ -112,6 +112,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - An aborted simulation reports the abort, not the max. number of timesteps.
 - The magnetic field beside the line where two Mur boundaries meet increased
   forever, and with it the energy: the end criteria could stay out of reach.
+- A simulation that overflows ends with an error: it is unstable. Before, it
+  reported that the end criterion was reached, with `(-nandB)`.
 - An error during the setup or the run, e.g. out of memory or an unknown
   `--engine`, no longer terminates the process: openEMS ends with an error
   message, Python raises a `RuntimeError`.
