@@ -603,6 +603,15 @@ bool Operator_Cylinder::SetupCSXGrid(CSRectGrid* grid)
 	return true;
 }
 
+// PEC boundaries, but none on the first alpha line of a closed mesh: it has no end there
+void Operator_Cylinder::ApplyElectricBC(bool* dirs)
+{
+	if (dirs==NULL) return;
+	if (CC_closedAlpha)
+		dirs[2]=0; //the last stored line keeps its PEC: no currents are calculated there
+	Operator::ApplyElectricBC(dirs);
+}
+
 void Operator_Cylinder::ApplyMagneticBC(bool* dirs)
 {
 	if (dirs==NULL) return;
