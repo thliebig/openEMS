@@ -68,7 +68,7 @@ public:
 	//! Set dump type: 0 for E-fields, 1 for H-fields, 2 for D-fields, 3 for B-fields, 4 for J-fields, etc...
 	virtual void SetDumpType(DumpType type) {m_DumpType=type;}
 
-	double CalcTotalEnergyEstimate() const;
+	double CalcTotalEnergyEstimate(double* magnetic=NULL) const;
 
 	void SetFileType(FileType fileType) {m_fileType=fileType;}
 

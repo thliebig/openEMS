@@ -42,6 +42,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   the end.
 - HDF5 files have a `data_id`, a random ID (UUID) that changes with every write:
   a script can tell whether the fields it used have changed since.
+- A warning when the fields grow although the sources have ended: the
+  simulation is most likely unstable and its results are not to be trusted.
 - Metal can be meshed without gaps, all of it with
   `openEMS(SeamlessMetal=True)` (Matlab `InitFDTD('SeamlessMetal',1)`) or one
   property with `AddMetal('horn', seamless=True)` (Matlab

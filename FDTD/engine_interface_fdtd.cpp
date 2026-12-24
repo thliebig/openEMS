@@ -183,7 +183,7 @@ double Engine_Interface_FDTD::GetRawField(unsigned int n, const unsigned int* po
 	return 0.0;
 }
 
-double Engine_Interface_FDTD::CalcFastEnergy() const
+double Engine_Interface_FDTD::CalcFastEnergy(double* magnetic) const
 {
 	double E_energy=0.0;
 	double H_energy=0.0;
@@ -193,7 +193,11 @@ double Engine_Interface_FDTD::CalcFastEnergy() const
 	for (int n=0; n<3; ++n)
 		numNodes[n] = m_Op->GetNumberOfLines(n)-1;
 	if (m_Eng->CalcFastEnergy(numNodes, E_energy, H_energy))   // the engine itself, e.g. in its memory order
+	{
+		if (magnetic)
+			*magnetic = H_energy;
 		return EPS0*E_energy + MUE0*H_energy;
+	}
 	if (m_Eng->GetType()==Engine::BASIC)
 	{
 		for (pos[0]=0; pos[0]<m_Op->GetNumberOfLines(0)-1; ++pos[0])
@@ -232,6 +236,8 @@ double Engine_Interface_FDTD::CalcFastEnergy() const
 			}
 		}
 	}
+	if (magnetic)
+		*magnetic = H_energy;
 	return EPS0*E_energy + MUE0*H_energy;
 }
 

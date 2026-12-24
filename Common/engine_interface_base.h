@@ -131,8 +131,9 @@ public:
 	  This method only calculates a very rough estimate of the total energy in the simulation domain.
 	  The result may even be roughly proportional to the real system energy only.
 	  Primary goal is speed, not accuracy.
+	  \param magnetic if given, gets the sum of the squared currents (the magnetic part without MUE0)
 	  */
-	virtual double CalcFastEnergy() const =0;
+	virtual double CalcFastEnergy(double* magnetic=NULL) const =0;
 
 protected:
 	Engine_Interface_Base(Operator_Base* base_op);

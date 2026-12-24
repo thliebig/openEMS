@@ -708,6 +708,58 @@ class Test_Run(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'unstable'):
             self.fdtd.Run('sim', verbose=0)
 
+    def _growth_warnings(self, nrts, sources=((0, 0),), engine='fastest', f_max=2e9, plates=(4, 8, 12),
+                         start=0, dt=0, **material):
+        """ Run 4 layers of this material (from the z line start on) between metal plates, with a source for
+            each (layer, delay (s)), the delayed ones 10 times stronger: what grows, for each warning, and the
+            rates (dB per 1000 timesteps) given at the end """
+        fdtd = openEMS(NrTS=nrts, TimeStep=dt)
+        fdtd.SetGaussExcite(0, f_max)
+        fdtd.SetBoundaryCond(['PEC'] * 6)
+        csx = _make_csx_with_grid()
+        fdtd.SetCSX(csx)
+        z = np.arange(16) * 2.5
+        csx.GetGrid().SetLines('z', z)
+        csx.AddMaterial('body', **material).AddBox([-50, -50, z[start]], [50, 50, z[-1]])
+        for line in plates:
+            csx.AddMetal('plates').AddBox([-50, -50, z[line]], [50, 50, z[line]], priority=1)
+        for i, (layer, delay) in enumerate(sources):
+            exc = csx.AddExcitation('exc{}'.format(i), exc_type=0, delay=delay,
+                                    exc_val=[0, 0, 10 if delay else 1])
+            exc.AddBox([30, 0, z[4*layer + 1]], [30, 0, z[4*layer + 2]])
+        stderr = os.dup(2)
+        with tempfile.TemporaryFile() as log:
+            os.dup2(log.fileno(), 2)
+            try:
+                fdtd.Run(os.path.join(self.tmp.name, 'sim'), verbose=0, engine=engine)
+            finally:
+                os.dup2(stderr, 2)
+                os.close(stderr)
+            log.seek(0)
+            text = log.read().decode(errors='replace')
+        warnings = re.findall(r'fields grow although .*\(timestep \d+, (.*?) \d.* do not trust its results', text)
+        self.assertIn('More timesteps will not help' if warnings else 'choose a higher number', text)
+        changes = re.findall(r'since timestep \d+ the (.*) has grown .*\((.*) dB per 1000', text)
+        return warnings, [float(rate) for name, rate in changes if name in warnings]
+
+    def test_growing_fields(self):
+        # a late source, here a stronger one, is no growth
+        self.assertEqual(self._growth_warnings(3000, sources=((0, 0), (1, 1e-8), (2, 0)), epsilon=2), ([], []))
+        # nor are the rounding errors of the static field that the pulse leaves, which the magnetic field adds up
+        self.assertEqual(self._growth_warnings(10000, f_max=5e8, plates=(), start=8, kappa=0.1), ([], []))
+        # in an amplifying material the fields grow as in an unstable simulation: with kappa<0 first the static
+        # field that the pulse leaves behind (no magnetic energy), with sigma<0 the waves, hidden by this field
+        warnings, rates = self._growth_warnings(3000, dt=4e-12, kappa=-3e-3)
+        self.assertEqual(warnings, ['energy'])
+        # the static field grows by exp(-kappa/eps0*t)
+        np.testing.assert_allclose(rates, [1000*20*np.log10(np.e)*3e-3/8.854e-12*4e-12], rtol=0.01)
+        # the 4 layers: each is in another element of the vectors of the SSE engine
+        for engine, layer in (('basic', 0), ('cpu', 0), ('gpu-reference', 0), ('multithreaded', 0),
+                              ('multithreaded', 1), ('multithreaded', 2), ('multithreaded', 3)):
+            with self.subTest(engine=engine, layer=layer):
+                warnings, rates = self._growth_warnings(4000, sources=((layer, 0),), engine=engine, sigma=-200)
+                self.assertEqual((warnings, len(rates)), (['magnetic energy'], 1))
+
 
 _CONDUCTOR_MODELS_SCRIPT = """
 import os, sys
