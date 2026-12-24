@@ -362,6 +362,29 @@ class Test_Run(unittest.TestCase):
         self.fdtd.Run('sim', verbose=0)
         self.assertGreater(tiny*np.float32(2), 0)
 
+    def test_mur_boundaries_that_meet(self):
+        # where two Mur walls meet, E along the shared line must be close to E one cell further
+        # on the wall
+        self.fdtd.SetNumberOfTimeSteps(500)
+        self.fdtd.SetBoundaryCond(['MUR', 'PEC', 'MUR', 'PEC', 'PEC', 'MUR'])
+        csx = self.fdtd.GetCSX()
+        csx.GetGrid().SetLines('z', np.linspace(-40, 40, 9))
+        csx.AddExcitation('exc', exc_type=0, exc_val=[1, 1, 1]).AddBox([-10]*3, [10]*3)
+        # points on the shared line along each axis, and a cell further on the wall
+        points = [(0, [45, -50, 40], [45, -50, 30]),     # in the last cell of the line
+                  (0, [-45, -50, 40], [-45, -50, 30]),   # in the first one
+                  (1, [-50, 45, 40], [-40, 45, 40]),
+                  (1, [-50, -45, 40], [-40, -45, 40]),
+                  (2, [-50, -50, -15], [-50, -40, -15])]
+        for k, (_, *pair) in enumerate(points):
+            for i in range(2):
+                csx.AddProbe('e{}_{}'.format(k, i), p_type=2).AddPoint(pair[i])
+        self.fdtd.Run('sim', verbose=0)
+        for k, (n, point, _) in enumerate(points):
+            line, further = [np.abs(np.loadtxt('e{}_{}'.format(k, i), comments='%')[:, 1+n]).max() for i in range(2)]
+            with self.subTest(point=point):
+                self.assertAlmostEqual(line/further, 1, delta=0.02)
+
 
 _NUM_THREADS_SCRIPT = """
 import os, sys, time

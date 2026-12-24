@@ -180,6 +180,20 @@ bool Operator_Ext_Mur_ABC::BuildExtension()
 			}
 		}
 	}
+
+	// On the line shared with another Mur boundary, the voltage inward of this one is set by the other one,
+	// after it was read here. Use only its last value (a coefficient of 0), otherwise the shared line gets a wrong
+	// voltage even in a static field, and the magnetic field next to it increases forever.
+	for (size_t n=0; n<m_Op->GetNumberOfExtentions(); ++n)
+	{
+		const Operator_Ext_Mur_ABC* other = dynamic_cast<const Operator_Ext_Mur_ABC*>(m_Op->GetExtension(n));
+		if (other && (other->m_ny==m_nyP))
+			for (unsigned int i=0; i<m_numLines[1]; ++i)
+				m_Mur_Coeff_nyPP(other->m_LineNr, i) = 0;
+		else if (other && (other->m_ny==m_nyPP))
+			for (unsigned int i=0; i<m_numLines[0]; ++i)
+				m_Mur_Coeff_nyP(i, other->m_LineNr) = 0;
+	}
 	return true;
 }
 
