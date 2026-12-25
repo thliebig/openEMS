@@ -363,6 +363,18 @@ int Operator_Cylinder::SnapBox2Mesh(const double* start, const double* stop, uns
 	double a_center = FitToAlphaRange(0.5*(stop[1]+start[1]));
 	double a_start = a_center-a_size/2;
 	double a_stop = a_start + a_size;
+	if (CC_closedAlpha)
+	{
+		const double tol = 1e-6;
+		if (fabs(a_size)>2*PI-tol) // all around, wherever the box starts
+		{
+			a_start = a_min;
+			a_stop = a_min + 2*PI;
+		}
+		else if ((std::min(a_start,a_stop)<a_min-tol) || (std::max(a_start,a_stop)>a_max+tol))
+			cerr << "Operator_Cylinder::SnapBox2Mesh: Warning: the box from alpha = " << start[1] << " to " << stop[1]
+				 << " is cut off at the first alpha line (" << a_min << ") of the closed mesh" << endl;
+	}
 	if (a_stop>a_max)
 		a_stop=a_max;
 	if (a_stop<a_min)

@@ -344,10 +344,10 @@ class Test_Run(unittest.TestCase):
         grid.SetLines('a', np.linspace(-np.pi, np.pi, 17))
         grid.SetLines('z', np.arange(11))
         csx.AddExcitation('ex', 0, [0, 0, 1]).AddBox([3, 0, 3], [3, 0, 5])
-        for name, a in (('circle', np.pi), ('half', np.pi/2)):
-            csx.AddDump(name, dump_type=0, dump_mode=1, file_type=1).AddBox([1, -a, 2], [8, a, 2])
+        for name, a0, a1 in (('circle', -np.pi, np.pi), ('circle_0', 0, 2*np.pi), ('half', -np.pi/2, np.pi/2)):
+            csx.AddDump(name, dump_type=0, dump_mode=1, file_type=1).AddBox([1, a0, 2], [8, a1, 2])
         fdtd.Run('sim', verbose=0)
-        for name, lines, closed in (('circle', 16, True), ('half', 9, False)):
+        for name, lines, closed in (('circle', 16, True), ('circle_0', 16, True), ('half', 9, False)):
             with h5py.File(name + '.h5', 'r') as h:
                 self.assertEqual(len(h['Mesh/alpha']), lines)
                 self.assertEqual(bool(h['Mesh'].attrs['closed_alpha']), closed)

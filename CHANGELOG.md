@@ -143,6 +143,9 @@ to what a user notices, in a few lines; the details belong in the commit.
   still give the old result.
 - A waveguide port around the whole axis of a closed cylindrical mesh missed two
   alpha lines: its power was too low, with 32 alpha lines by about 6 %.
+- A probe or field dump from alpha = 0 to 360 degrees covered only half of the
+  circle on a closed mesh from -180 to 180 degrees. A smaller box that crosses
+  the first alpha line is still cut off there, now with a warning.
 - A conducting sheet with a zero conductivity or thickness, or with a 3D
   primitive, reports its fallback to PEC once, not once for every mesh edge.
 - A conducting sheet on a revolved polygon falls back to PEC, like other
