@@ -63,6 +63,15 @@ void Operator_Ext_UPML::SetRange(const unsigned int start[3], const unsigned int
 	}
 }
 
+// whether a node of the box from start to stop (inclusive) belongs to this pml
+bool Operator_Ext_UPML::Overlaps(const unsigned int start[3], const unsigned int stop[3]) const
+{
+	bool overlap = true;
+	for (int n=0; n<3; ++n)
+		overlap = overlap && (start[n]<m_StartPos[n]+m_numLines[n]) && (stop[n]>=m_StartPos[n]);
+	return overlap;
+}
+
 bool Operator_Ext_UPML::Create_UPML(Operator* op, const int ui_BC[6], const unsigned int ui_size[6], string gradFunc)
 {
 	int BC[6]={ui_BC[0],ui_BC[1],ui_BC[2],ui_BC[3],ui_BC[4],ui_BC[5]};
