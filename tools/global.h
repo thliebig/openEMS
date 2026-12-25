@@ -147,6 +147,9 @@ protected:
 	boost::program_options::options_description* m_optionDesc;
 };
 
+//! A command line switch that sets \a value: off if the option is not given, the options of a Run() in Python are not those of the last one
+boost::program_options::typed_value<bool>* SwitchOption(bool& value, const std::string& message);
+
 OPENEMS_EXPORT extern Global g_settings;
 
 #endif // GLOBAL_H

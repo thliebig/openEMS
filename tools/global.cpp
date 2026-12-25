@@ -39,6 +39,18 @@ Global::Global()
 	m_optionDesc = NULL;
 }
 
+po::typed_value<bool>* SwitchOption(bool& value, const std::string& message)
+{
+	return po::bool_switch()->notifier(
+		[&value, message](bool val)
+		{
+			value = val;
+			if (val)
+				cout << "openEMS - " << message << endl;
+		}
+	);
+}
+
 po::options_description
 Global::optionDesc()
 {
@@ -46,38 +58,17 @@ Global::optionDesc()
 	optdesc.add_options()
 		(
 			"showProbeDiscretization",
-			po::bool_switch()->notifier(
-				[&](bool val)
-				{
-					if (!val) return;
-					cout << "openEMS - showing probe discretization information" << endl;
-					m_showProbeDiscretization = true;
-				}
-			),
+			SwitchOption(m_showProbeDiscretization, "showing probe discretization information"),
 			"Show probe discretization information"
 		)
 		(
 			"nativeFieldDumps",
-			po::bool_switch()->notifier(
-				[&](bool val)
-				{
-					if (!val) return;
-					cout << "openEMS - dumping all fields using the native field components" << endl;
-					m_nativeFieldDumps = true;
-				}
-			),
+			SwitchOption(m_nativeFieldDumps, "dumping all fields using the native field components"),
 			"Dump all fields using the native field components"
 		)
 		(
 			"legacyHDF5Dumps",
-			po::bool_switch()->notifier(
-				[&](bool val)
-				{
-					if (!val) return;
-					cout << "openEMS - dumping all fields using the legacy HDF5 file format as required for Octave/Matlab import" << endl;
-					m_legacyHDF5 = true;
-				}
-			),
+			SwitchOption(m_legacyHDF5, "dumping all fields using the legacy HDF5 file format as required for Octave/Matlab import"),
 			"Dump all fields using the legacy HDF5 file format as required for Octave/Matlab import"
 		)
 		(

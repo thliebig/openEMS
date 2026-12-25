@@ -173,71 +173,36 @@ void openEMS::collectCommandLineArguments()
 			"disable-dumps",
 			po::bool_switch()->notifier(
 				[&](bool val) {
-					if (!val) return;
-					cout << "openEMS - force-disabling all field dumps" << endl;
 					SetEnableDumps(!val);
+					if (val)
+						cout << "openEMS - force-disabling all field dumps" << endl;
 				}
 			),
 			"Disable all field dumps for faster simulation"
 		)
 		(
 			"debug-material",
-			po::bool_switch()->notifier(
-				[&](bool val)
-				{
-					if (!val) return;
-					cout << "openEMS - dumping material to 'material_dump.vtk'" << endl;
-					DebugMaterial();
-				}
-			),
+			SwitchOption(DebugMat, "dumping material to 'material_dump.vtk'"),
 			"Dump material distribution to a vtk file for debugging"
 		)
 		(
 			"debug-PEC",
-			po::bool_switch()->notifier(
-				[&](bool val)
-				{
-					if (!val) return;
-					cout << "openEMS - dumping PEC info to 'PEC_dump.vtk'" << endl;
-					DebugPEC();
-				}
-			),
+			SwitchOption(m_debugPEC, "dumping PEC info to 'PEC_dump.vtk'"),
 			"Dump metal distribution to a vtk file for debugging"
 		)
 		(
 			"debug-operator",
-			po::bool_switch()->notifier(
-				[&](bool val)
-				{
-					if (!val) return;
-					cout << "openEMS - dumping operator to 'operator_dump.vtk'" << endl;
-					DebugOperator();
-				}
-			),
+			SwitchOption(DebugOp, "dumping operator to 'operator_dump.vtk'"),
 			"Dump operator to vtk file for debugging (the CPU and GPU engines: also their cell model, 'cellmodel_dump.h5')"
 		)
 		(
 			"debug-boxes",
-			po::bool_switch()->notifier(
-				[&](bool val)
-				{
-					if (!val) return;
-					cout << "openEMS - dumping boxes to 'box_dump*.vtk'" << endl;
-					DebugBox();
-				}
-			),
+			SwitchOption(m_debugBox, "dumping boxes to 'box_dump*.vtk'"),
 			"Dump e.g. probe boxes to vtk file for debugging"
 		)
 		(
 			"debug-CSX",
-			po::bool_switch()->notifier(
-				[&](bool val)
-				{
-					if (!val) return;
-					cout << "openEMS - dumping CSX geometry to 'debugCSX.xml'" << endl;
-					DebugCSX();
-				}
-			),
+			SwitchOption(m_debugCSX, "dumping CSX geometry to 'debugCSX.xml'"),
 			"Write CSX geometry file to debugCSX.xml"
 		)
 		(
@@ -321,14 +286,7 @@ void openEMS::collectCommandLineArguments()
 		)
 		(
 			"no-simulation",
-			po::bool_switch()->notifier(
-				[&](bool val)
-				{
-					if (!val) return;
-					cout << "openEMS - disabling simulation => preprocessing only" << endl;
-					m_no_simulation = true;
-				}
-			),
+			SwitchOption(m_no_simulation, "disabling simulation => preprocessing only"),
 			"only run preprocessing; do not simulate"
 		)
 		(
@@ -343,30 +301,14 @@ void openEMS::collectCommandLineArguments()
 		)
 		(
 			"dump-statistics",
-			po::bool_switch()->notifier(
-				[&](bool val)
-				{
-					if (!val) return;
-					cout << "openEMS - dump simulation statistics to '"
-						 << OPENEMS_RUN_STAT_FILE << "' and '"
-						 << OPENEMS_STAT_FILE << "'" << endl;
-					m_DumpStats = true;
-				}
-			),
+			SwitchOption(m_DumpStats, "dump simulation statistics to '" OPENEMS_RUN_STAT_FILE "' and '" OPENEMS_STAT_FILE "'"),
 			"dump simulation statistics to '" OPENEMS_RUN_STAT_FILE
 			"' and '" OPENEMS_STAT_FILE "'"
 		)
 		(
 			"exact-endcriteria",
-			po::bool_switch()->notifier(
-				[&](bool val)
-				{
-					if (!val) return;
-					cout << "openEMS - evaluating the end criteria on a fixed timestep schedule "
-						 << "for a machine-independent stopping point (reduces speed)" << endl;
-					m_exactEndCriteria = true;
-				}
-			),
+			SwitchOption(m_exactEndCriteria, "evaluating the end criteria on a fixed timestep schedule "
+				"for a machine-independent stopping point (reduces speed)"),
 			"evaluate the energy end criteria every Nyquist timesteps for the whole "
 			"run, not only during its first minute and then every few seconds of "
 			"wall-clock time, so the run stops at the same timestep regardless of "

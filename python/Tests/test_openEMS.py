@@ -479,6 +479,26 @@ class Test_Run(unittest.TestCase):
                 self.assertEqual(len(h['Mesh/alpha']), lines)
                 self.assertEqual(bool(h['Mesh'].attrs['closed_alpha']), closed)
 
+    def test_option_of_one_run_only(self):
+        # an option is off again in the next run, also of the same object
+        csx = self.fdtd.GetCSX()
+        csx.AddExcitation('exc', exc_type=0, exc_val=[0, 0, 1]).AddBox([0, 0, -2], [0, 0, 2])
+        csx.AddDump('Et', dump_type=0, file_type=1).AddBox([-2, -2, 0], [2, 2, 0])
+        def output(sim, **kw):
+            self.fdtd.Run(os.path.join(self.tmp.name, sim), **kw)
+            legacy = None
+            if os.path.exists('Et.h5'):
+                with h5py.File('Et.h5', 'r') as h:
+                    legacy = bool(h.attrs.get('legacy_fmt', False))
+            return sorted(os.listdir()), legacy
+        plain = output('plain')
+        self.assertIn('Et.h5', plain[0])
+        for option in ('legacyHDF5Dumps', 'no_simulation', 'disable_dumps', 'debug_material', 'debug_PEC',
+                       'debug_operator', 'debug_boxes', 'debug_CSX', 'dump_statistics'):
+            with self.subTest(option):
+                self.assertNotEqual(output(option, **{option: True}), plain)
+                self.assertEqual(output(option + '_off'), plain)
+
     def test_flush_to_zero_restored(self):
         # the engines flush denormals to zero during the run only, not in the calling process
         tiny = np.float32(1e-39)   # a float32 denormal

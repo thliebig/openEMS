@@ -85,6 +85,7 @@ public:
 	void SetMaxTime(double val) {m_maxTime=val;}
 
 	// used by Python binding when running as a shared library
+	// sets every option, one that is not given to its default: call it before e.g. DebugPEC() or SetEnableDumps()
 	void SetLibraryArguments(std::vector<std::string> allOptions);
 
 	void SetNumberOfThreads(int val);
