@@ -75,7 +75,8 @@ public:
 
 	void SetMirror(int type, int dir, float pos);
 
-	bool AddPlane(float **lines, unsigned int* numLines, ArrayLib::ArrayNIJK<std::complex<float>> &E_field, ArrayLib::ArrayNIJK<std::complex<float>> &H_field, int MeshType=0);
+	//! \a closedAlpha: the lines of a cylindrical mesh (\a MeshType 1) go once around, the first one is not repeated at the end
+	bool AddPlane(float **lines, unsigned int* numLines, ArrayLib::ArrayNIJK<std::complex<float>> &E_field, ArrayLib::ArrayNIJK<std::complex<float>> &H_field, int MeshType=0, bool closedAlpha=false);
 
 protected:
 	float m_freq;
@@ -98,6 +99,8 @@ protected:
 	unsigned int m_numPhi;
 	float* m_theta;
 	float* m_phi;
+
+	bool m_ClosedAlpha = false; //see AddPlane()
 
 	//mirror settings
 	MirrorType m_MirrorType[3];

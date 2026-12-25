@@ -171,6 +171,9 @@ protected:
 	unsigned int start[3];
 	unsigned int stop[3];
 
+	//! Whether the box goes once around in the closed direction \a ny of the mesh (alpha of a closed cylindrical mesh). It has no border there, and the first line is not repeated at the end.
+	bool IsClosed(int ny) const;
+
 	//! start/stop timestep
 	unsigned int startTS, stopTS;
 

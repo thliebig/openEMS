@@ -289,8 +289,10 @@ bool nf2ff_calc::AddMirrorPlane(int n, float **lines, unsigned int* numLines, Ar
 	return this->AddSinglePlane(lines, numLines, E_field, H_field, MeshType);
 }
 
-bool nf2ff_calc::AddPlane(float **lines, unsigned int* numLines, ArrayLib::ArrayNIJK<std::complex<float>> &E_field, ArrayLib::ArrayNIJK<std::complex<float>> &H_field, int MeshType)
+bool nf2ff_calc::AddPlane(float **lines, unsigned int* numLines, ArrayLib::ArrayNIJK<std::complex<float>> &E_field, ArrayLib::ArrayNIJK<std::complex<float>> &H_field, int MeshType, bool closedAlpha)
 {
+	m_ClosedAlpha = closedAlpha;
+
 	// the mirrored planes have the same shape, so only this one can fail
 	if (!this->AddSinglePlane(lines, numLines, E_field, H_field, MeshType))
 		return false;
@@ -344,6 +346,25 @@ bool nf2ff_calc::AddPlane(float **lines, unsigned int* numLines, ArrayLib::Array
 	return true;
 }
 
+//! The width of the surface that belongs to each line: up to the middle between it and its neighbours
+static vector<float> GetLineWidths(const float* lines, unsigned int numLines, bool closed)
+{
+	vector<float> width(numLines, 0);
+	for (unsigned int n=0; n+1<numLines; ++n)
+	{
+		float delta = fabs(lines[n+1]-lines[n]);
+		width[n]   += 0.5*delta;
+		width[n+1] += 0.5*delta;
+	}
+	if (closed) // a full circle, with a cell between the last and the first line
+	{
+		float delta = 2*PI - fabs(lines[numLines-1]-lines[0]);
+		width[0]          += 0.5*delta;
+		width[numLines-1] += 0.5*delta;
+	}
+	return width;
+}
+
 bool nf2ff_calc::AddSinglePlane(float **lines, unsigned int* numLines, ArrayLib::ArrayNIJK<std::complex<float>> &E_field, ArrayLib::ArrayNIJK<std::complex<float>> &H_field, int MeshType)
 {
 	//find normal direction
@@ -363,17 +384,8 @@ bool nf2ff_calc::AddSinglePlane(float **lines, unsigned int* numLines, ArrayLib:
 		normDir[ny]=-1;
 	unsigned int pos[3];
 
-	float* edge_length_P = new float[numLines[nP]];
-	for (unsigned int n=1;n<numLines[nP]-1;++n)
-		edge_length_P[n]=0.5*fabs(lines[nP][n+1]-lines[nP][n-1]);
-	edge_length_P[0]=0.5*fabs(lines[nP][1]-lines[nP][0]);
-	edge_length_P[numLines[nP]-1]=0.5*fabs(lines[nP][numLines[nP]-1]-lines[nP][numLines[nP]-2]);
-
-	float* edge_length_PP = new float[numLines[nPP]];
-	for (unsigned int n=1;n<numLines[nPP]-1;++n)
-		edge_length_PP[n]=0.5*fabs(lines[nPP][n+1]-lines[nPP][n-1]);
-	edge_length_PP[0]=0.5*fabs(lines[nPP][1]-lines[nPP][0]);
-	edge_length_PP[numLines[nPP]-1]=0.5*fabs(lines[nPP][numLines[nPP]-1]-lines[nPP][numLines[nPP]-2]);
+	vector<float> edge_length_P  = GetLineWidths(lines[nP],  numLines[nP],  m_ClosedAlpha && (nP==1));
+	vector<float> edge_length_PP = GetLineWidths(lines[nPP], numLines[nPP], m_ClosedAlpha && (nPP==1));
 
 	//check for cylindrical mesh
 	if (MeshType==1)
@@ -565,9 +577,6 @@ bool nf2ff_calc::AddSinglePlane(float **lines, unsigned int* numLines, ArrayLib:
 			if (P_rad(tn, pn)>P_max)
 				P_max = P_rad(tn, pn);
 		}
-
-	delete[] edge_length_P; edge_length_P=NULL;
-	delete[] edge_length_PP; edge_length_PP=NULL;
 
 	// Maximum directivity (unitless) across sampled angles theta and phi
 	// P_max (W/m^2), m_radPower (W), m_radius (m)

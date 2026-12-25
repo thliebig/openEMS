@@ -179,18 +179,20 @@ class TestTransform(unittest.TestCase):
         f = -1j*k*Z0/(4*np.pi)*np.exp(-1j*k)
         return f*np.sum(N*t_hat, axis=0), f*np.sum(N*p_hat, axis=0)
 
-    def write_dump(self, name, lines, fields, cylinder):
+    def write_dump(self, name, lines, fields, cylinder, closed):
         fn = os.path.join(self.tmp.name, name)
         with h5py.File(fn, 'w') as h5:
             h5.attrs['openEMS_HDF5_version'] = np.float64(0.3)
             for axis, l in zip(('rho', 'alpha', 'z') if cylinder else 'xyz', lines):
                 h5['Mesh/' + axis] = l
+            if cylinder:
+                h5['Mesh'].attrs['closed_alpha'] = np.uint8(closed)
             for n, field in enumerate(fields):
                 h5['FieldData/FD/f{}'.format(n)] = field.astype(np.complex64)
             h5['FieldData/FD'].attrs['frequency'] = np.array(self.freq)
         return fn
 
-    def check(self, lines, faces, center, cylinder=False, mirrors=()):
+    def check(self, lines, faces, center, cylinder=False, closed=False, mirrors=()):
         """ Transform the near field on the *faces* (axis, index of the line) of the volume *lines*, compare
             the far field, the radiated power and the directivity with the exact ones """
         sources = [(self.pos, self.moment)]
@@ -217,7 +219,7 @@ class TestTransform(unittest.TestCase):
             if cylinder:
                 EH = [[np.array([F[0]*np.cos(a) + F[1]*np.sin(a), F[1]*np.cos(a) - F[0]*np.sin(a), F[2]]) for F in fields]
                       for fields in EH]
-            files = [self.write_dump(name, face, F, cylinder) for name, F in zip(('E.h5', 'H.h5'), zip(*EH))]
+            files = [self.write_dump(name, face, F, cylinder, closed) for name, F in zip(('E.h5', 'H.h5'), zip(*EH))]
             self.assertTrue(nfc.AnalyseFile(*files))
         fn = os.path.join(self.tmp.name, 'nf2ff.h5')
         nfc.Write2HDF5(fn)
@@ -245,8 +247,9 @@ class TestTransform(unittest.TestCase):
         r, z = np.linspace(0, 0.9, 41)*self.lam, np.linspace(-0.2, 0.8, 41)*self.lam
         ends = [(0, -1), (2, 0), (2, -1)]
         center = [0.2*self.lam, 0.6, 0.2*self.lam]
-        with self.subTest('closed'):
-            self.check([r, np.linspace(0, 2*np.pi, 121), z], ends, center, cylinder=True)
+        with self.subTest('closed'):    # the first line is not repeated at the end
+            self.check([r, np.linspace(0, 2*np.pi, 40, endpoint=False), z], ends, center,
+                       cylinder=True, closed=True)
         with self.subTest('wedge'):
             self.check([r, np.linspace(-0.5, 2.0, 61), z], ends + [(1, 0), (1, -1)], center, cylinder=True)
 

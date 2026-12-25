@@ -331,6 +331,27 @@ class Test_Run(unittest.TestCase):
         finally:
             os.environ.pop('OPENEMS_AVAILABLE_MEMORY', None)
 
+    def test_closed_alpha_dump(self):
+        # a dump of a closed cylindrical mesh says if it goes once around, the NF2FF needs it
+        fdtd = openEMS(NrTS=10, EndCriteria=0, CoordSystem=1)
+        fdtd.SetGaussExcite(1e9, 1e9)
+        fdtd.SetBoundaryCond(['PEC'] * 6)
+        csx = ContinuousStructure(CoordSystem=1)
+        fdtd.SetCSX(csx)
+        grid = csx.GetGrid()
+        grid.SetDeltaUnit(1e-3)
+        grid.SetLines('r', np.arange(11))
+        grid.SetLines('a', np.linspace(-np.pi, np.pi, 17))
+        grid.SetLines('z', np.arange(11))
+        csx.AddExcitation('ex', 0, [0, 0, 1]).AddBox([3, 0, 3], [3, 0, 5])
+        for name, a in (('circle', np.pi), ('half', np.pi/2)):
+            csx.AddDump(name, dump_type=0, dump_mode=1, file_type=1).AddBox([1, -a, 2], [8, a, 2])
+        fdtd.Run('sim', verbose=0)
+        for name, lines, closed in (('circle', 16, True), ('half', 9, False)):
+            with h5py.File(name + '.h5', 'r') as h:
+                self.assertEqual(len(h['Mesh/alpha']), lines)
+                self.assertEqual(bool(h['Mesh'].attrs['closed_alpha']), closed)
+
     def test_flush_to_zero_restored(self):
         # the engines flush denormals to zero during the run only, not in the calling process
         tiny = np.float32(1e-39)   # a float32 denormal

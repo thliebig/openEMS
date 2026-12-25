@@ -383,6 +383,10 @@ bool nf2ff::AnalyseFile(string E_Field_file, string H_Field_file)
 	for (int n=0;n<3;++n)
 		delete[] H_lines[n];
 
+	bool closedAlpha = false;
+	if (E_meshType==1)
+		E_file.ReadAttribute("/Mesh", "closed_alpha", closedAlpha, true);
+
 	if (m_Verbose>0)
 		cerr << "nf2ff: Data-Size: " << E_numLines[0] << "x" << E_numLines[1] << "x"  << E_numLines[2] << endl;
 
@@ -498,7 +502,7 @@ bool nf2ff::AnalyseFile(string E_Field_file, string H_Field_file)
 		{
 			if (m_Verbose>1)
 				cerr << "nf2ff: f = " << m_freq.at(fn) << "Hz (" << fn+1 << "/" << m_freq.size() << ") ...";
-			if (!m_nf2ff.at(fn)->AddPlane(E_lines, E_numLines, *E_fd_data.at(fn), *H_fd_data.at(fn),E_meshType))
+			if (!m_nf2ff.at(fn)->AddPlane(E_lines, E_numLines, *E_fd_data.at(fn), *H_fd_data.at(fn), E_meshType, closedAlpha))
 			{
 				for (size_t fn=0;fn<m_nf2ff.size();++fn)
 				{
@@ -552,7 +556,7 @@ bool nf2ff::AnalyseFile(string E_Field_file, string H_Field_file)
 
 			if (m_Verbose>1)
 				cerr << "nf2ff: f = " << m_freq.at(n) << "Hz (" << n+1 << "/" << m_freq.size() << ") ...";
-			if (!m_nf2ff.at(n)->AddPlane(E_lines, E_numLines, E_fd_data, H_fd_data, E_meshType))
+			if (!m_nf2ff.at(n)->AddPlane(E_lines, E_numLines, E_fd_data, H_fd_data, E_meshType, closedAlpha))
 			{
 				for (int n=0;n<3;++n)
 					delete[] E_lines[n];

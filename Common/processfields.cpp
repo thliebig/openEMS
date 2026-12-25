@@ -171,6 +171,8 @@ void ProcessFields::InitProcess()
 		double discScaling = Op->GetGridDelta();
 		#endif
 		m_HDF5_Dump_File->WriteRectMesh(numLines,discLines,(int)m_Mesh_Type,discScaling);
+		if (m_Mesh_Type==CYLINDRICAL_MESH)
+			m_HDF5_Dump_File->WriteAttribute("/Mesh", "closed_alpha", IsClosed(1));
 
 		m_HDF5_Dump_File->WriteAttribute("/", "openEMS_HDF5_version", OPENEMS_HDF5_VERSION);
 		m_HDF5_Dump_File->WriteAttribute("/", "dump_type", m_DumpType);

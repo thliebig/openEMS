@@ -137,6 +137,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   line or on the axis r=0 had no effect, and one through the axis or across the
   first alpha line could be torn; with a multi-grid also one across the split
   radius. The same for a source along a curve.
+- The far field (NF2FF) of a box around the whole axis of a closed cylindrical
+  mesh missed one alpha cell: with 32 alpha lines the radiated power was up to
+  5 % and the directivity 0.15 dB too low. Fields recorded by an older version
+  still give the old result.
 - A conducting sheet with a zero conductivity or thickness, or with a 3D
   primitive, reports its fallback to PEC once, not once for every mesh edge.
 - A conducting sheet on a revolved polygon falls back to PEC, like other

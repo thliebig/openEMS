@@ -200,6 +200,12 @@ void Processing::DefineStartStopCoord(double* dstart, double* dstop)
 	}
 }
 
+bool Processing::IsClosed(int ny) const
+{
+	unsigned int first, last;
+	return Op->GetClosedMeshLines(ny, first, last) && (start[ny]==first) && (stop[ny]==last-1);
+}
+
 void Processing::ShowSnappedCoords()
 {
 	cerr << m_Name << ": snapped ";

@@ -183,6 +183,7 @@ bool HDF5_File_Reader::ReadAttribute(std::string grp_name, std::string attr_name
 	H5Aclose(attr);
 	return true;
 }
+template bool HDF5_File_Reader::ReadAttribute<bool>(std::string grp_name, std::string attr_name, bool &value, bool silent);
 
 bool HDF5_File_Reader::ReadAttribute(std::string grp_name, std::string attr_name, std::vector<float> &attr_values)
 {
