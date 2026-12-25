@@ -27,9 +27,8 @@ function FDTD = InitFDTD(varargin)
 %                         if the cells are homogeneous. IEC/IEEE 62704-1 also
 %                         requires one material per voxel.
 % - SeamlessMetal:  set to 1 to mesh metal without gaps, what is connected
-%                   stays connected (Cartesian mesh only). This is for every
-%                   metal that does not say so itself, see 'Seamless' of
-%                   AddMetal.
+%                   stays connected. This is for every metal that does not
+%                   say so itself, see 'Seamless' of AddMetal.
 %
 % examples:
 %

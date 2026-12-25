@@ -135,7 +135,7 @@ public:
 	void SetCellConstantMaterial() {m_MatAverageMethod=CentralCell;}
 
 	//! Set whether a metal that does not say so itself (CSPropMetal::SetSeamless()) is meshed without gaps, see SurfaceSnap
-	void SetSeamlessMetal(bool val) {m_SeamlessMetal=val;}
+	virtual void SetSeamlessMetal(bool val) {m_SeamlessMetal=val;}
 
 	virtual double GetNumberCells() const;
 

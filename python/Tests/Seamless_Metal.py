@@ -12,15 +12,21 @@
  2. A sphere of radius a = 20 cells on a mesh shifted against it:
     TM101 at  f = 2.7437 c0 / (2 pi a),  TE101 at  f = 4.4934 c0 / (2 pi a).
 
+ 3. The cube with walls of a third of a cell, tilted, around the axis r=0 of
+    a closed cylindrical mesh. Nothing gets out.
+
  Pass criteria (measured)
    1: |f / f_TE101 - 1| < 0.1 %                       -0.009 %
    2: |f / f_mode - 1| < 2 %, TM101 and TE101          +1.0 %, +1.4 %
+   3: |f / f_TE101 - 1| < 1 %                           -0.07 %
+      field outside / inside < 1e-6                    0
 
  For comparison, the metal meshed by its edge midpoints (without the
  option) gives -7.0 % for the cube: on mesh lines the edge midpoints of
  the walls lie on the air box, which wins by priority, so the walls move out
  by a cell. For the sphere it gives -2.7 % and -1.8 %, and twice that on a
  mesh of half the resolution, where seamless metal gives +2.3 %, +2.7 %.
+ The thin walls get holes: +6.9 %, field outside / inside 0.36.
 
  Tested with
   - python 3.14
@@ -41,8 +47,25 @@ unit = 1e-3   # drawing unit: mm
 h    = 0.5    # mesh
 
 
+def peaks(sim_path, f_modes):
+    """ the peaks of the field spectrum near the given frequencies """
+    d = np.loadtxt(os.path.join(sim_path, 'et'), comments='%')
+    t, e = d[:, 0], d[:, 1:4]
+    k0 = np.searchsorted(t, 0.5e-9)     # after the pulse
+    sig = e[k0:] * np.hanning(len(t) - k0)[:, None]
+    n = 16 * len(sig)
+    f = np.fft.rfftfreq(n, t[1] - t[0])
+    S = (np.abs(np.fft.rfft(sig, n, axis=0))**2).sum(1)
+    out = []
+    for fm in f_modes:
+        i = np.argmax(np.where((f > 0.92*fm) & (f < 1.08*fm), S, 0))
+        y0, y1, y2 = np.log(S[i-1:i+2])
+        out.append(f[i] + 0.5*(y0 - y2)/(y0 - 2*y1 + y2) * (f[1] - f[0]))
+    return out
+
+
 def resonances(name, lines, add_cavity, f0, fc, nts, f_modes):
-    """ ring down of the cavity: the peaks of the field spectrum near the given frequencies """
+    """ ring down of the cavity """
     FDTD = openEMS(NrTS=nts, EndCriteria=0, SeamlessMetal=True)
     FDTD.SetGaussExcite(f0, fc)
     FDTD.SetBoundaryCond(['PEC'] * 6)
@@ -62,19 +85,7 @@ def resonances(name, lines, add_cavity, f0, fc, nts, f_modes):
     Sim_Path = os.path.join(tempfile.gettempdir(), 'Seamless_Metal_' + name)
     FDTD.Run(Sim_Path, cleanup=True)
 
-    d = np.loadtxt(os.path.join(Sim_Path, 'et'), comments='%')
-    t, e = d[:, 0], d[:, 1:4]
-    k0 = np.searchsorted(t, 0.5e-9)     # after the pulse
-    sig = e[k0:] * np.hanning(len(t) - k0)[:, None]
-    n = 16 * len(sig)
-    f = np.fft.rfftfreq(n, t[1] - t[0])
-    S = (np.abs(np.fft.rfft(sig, n, axis=0))**2).sum(1)
-    out = []
-    for fm in f_modes:
-        i = np.argmax(np.where((f > 0.92*fm) & (f < 1.08*fm), S, 0))
-        y0, y1, y2 = np.log(S[i-1:i+2])
-        out.append(f[i] + 0.5*(y0 - y2)/(y0 - 2*y1 + y2) * (f[1] - f[0]))
-    return out
+    return peaks(Sim_Path, f_modes)
 
 
 ### 1. the cube on mesh lines
@@ -100,3 +111,35 @@ for (m, fr), f in zip(zip(modes, f_ref), fs):
     print(f'  sphere: {m} {f/1e9:.4f} GHz, {100*err:+.2f} % of {fr/1e9:.4f} GHz')
     assert abs(err) < 2e-2, f'FAIL [sphere]: {m} {100*err:+.2f} % off, expected < 2 %'
 print('PASS [sphere]')
+
+### 3. the tilted housing on a cylindrical mesh
+FDTD = openEMS(CoordSystem=1, NrTS=40000, EndCriteria=0, SeamlessMetal=True)
+FDTD.SetGaussExcite(11e9, 6e9)
+FDTD.SetBoundaryCond(['PEC'] * 6)
+CSX = ContinuousStructure(CoordSystem=1)
+FDTD.SetCSX(CSX)
+mesh = CSX.GetGrid()
+mesh.SetDeltaUnit(unit)
+r, alpha, z = np.arange(23), np.linspace(-np.pi, np.pi, 97), np.arange(-22, 23)
+mesh.SetLines('r', r)
+mesh.SetLines('a', alpha)
+mesh.SetLines('z', z)
+w = 0.3
+for prop, half, prio in ((CSX.AddMetal('wall'), s/2+w, 0), (CSX.AddMaterial('air', epsilon=1), s/2, 10)):
+    box = prop.AddBox([-half]*3, [half]*3, priority=prio)
+    box.SetCoordinateSystem(0)
+    for axis, angle in zip('xyz', (20, 35, 10)):
+        box.AddTransform('RotateAxis', axis, angle)
+CSX.AddExcitation('src', exc_type=0, exc_val=[0.3, 0.4, 1.0]).AddBox([2, alpha[50], -3], [3, alpha[51], 2])
+CSX.AddProbe('et', p_type=2).AddPoint([4, alpha[20], 2])
+CSX.AddProbe('out', p_type=2).AddPoint([21, alpha[60], 0])
+Sim_Path = os.path.join(tempfile.gettempdir(), 'Seamless_Metal_cylinder')
+FDTD.Run(Sim_Path, cleanup=True)
+f, = peaks(Sim_Path, [f_cube])
+err = f/f_cube - 1
+inside, outside = [np.linalg.norm(np.loadtxt(os.path.join(Sim_Path, p), comments='%')[:, 1:4]) for p in ('et', 'out')]
+print(f'  tilted housing, cylindrical mesh: TE101 {f/1e9:.4f} GHz, {100*err:+.2f} % of {f_cube/1e9:.4f} GHz, '
+      f'field outside / inside {outside/inside:.1e}')
+assert abs(err) < 1e-2, f'FAIL [cylinder]: TE101 {100*err:+.2f} % off, expected < 1 %'
+assert outside < 1e-6*inside, 'FAIL [cylinder]: the housing leaks'
+print('PASS [cylinder]')

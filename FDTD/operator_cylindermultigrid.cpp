@@ -68,6 +68,12 @@ void Operator_CylinderMultiGrid::SetEngineType(Engine_Types::EngineType type)
 	m_InnerOp->SetEngineType(type);
 }
 
+void Operator_CylinderMultiGrid::SetSeamlessMetal(bool val)
+{
+	Operator_Cylinder::SetSeamlessMetal(val);
+	m_InnerOp->SetSeamlessMetal(val);
+}
+
 Engine* Operator_CylinderMultiGrid::CreateEngine()
 {
 	// the engine of this grid, of the chosen type, then the one of the sub-grid (created by its

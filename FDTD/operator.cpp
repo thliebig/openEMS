@@ -2531,18 +2531,17 @@ bool Operator::CalcPEC()
 		else if (metal->GetSeamless())
 			cerr << "Operator::CalcPEC: Warning: seamless is not supported for the conducting sheet \"" << metal->GetName() << "\", it is meshed by its edges" << endl;
 	}
-	if (!seamless.empty() && (m_MeshType!=CARTESIAN))
-	{
-		cerr << "Operator::CalcPEC: Warning: seamless metal needs a Cartesian mesh, the metal is meshed by its edges" << endl;
-		seamless.clear();
-	}
 	std::unique_ptr<SurfaceSnap> snap;
 	if (!seamless.empty())
 	{
 		std::vector<double> lines[3];
 		for (int n=0; n<3; ++n)
 			lines[n].assign(discLines[n], discLines[n]+numLines[n]);
-		snap.reset(new SurfaceSnap(CSX, lines, numThreads));
+		unsigned int first, last;
+		bool closed = GetClosedMeshLines(1, first, last);
+		if (closed)
+			lines[1].resize(last+1);
+		snap.reset(new SurfaceSnap(CSX, lines, numThreads, m_MeshType, closed));
 		snap->Run(seamless);
 		if (g_settings.GetVerboseLevel()>0)
 			snap->ShowStat(cout);
@@ -2665,14 +2664,15 @@ void Operator::CalcPEC_Curves()
 	// the thin bodies of seamless metal: unlike a curve only where they win by their priority
 	for (const SurfaceSnap::Segment& seg : m_Snap->GetSegments())
 	{
-		std::copy(seg.p[0], seg.p[0]+3, p1);
-		std::copy(seg.p[1], seg.p[1]+3, p2);
+		TransformCoordSystem(seg.p[0], p1, CARTESIAN, m_MeshType);
+		TransformCoordSystem(seg.p[1], p2, CARTESIAN, m_MeshType);
 		path = FindPath(p1,p2);
 		for (size_t t=0; t<path.dir.size(); ++t)
 		{
 			unsigned int pos[3] = {path.posPath[0].at(t), path.posPath[1].at(t), path.posPath[2].at(t)};
 			double coord[3];
 			GetYeeCoords(path.dir.at(t), pos, coord, false);
+			TransformCoordSystem(coord, coord, m_MeshType, CARTESIAN);
 			if (!m_Snap->SegmentWins(seg, coord))
 				continue;
 			setPEC(t);
@@ -2705,9 +2705,12 @@ void Operator::CalcPEC_Sources()
 		edges.push_back(e);
 		prio.push_back(prim->GetPriority());
 	};
+	// a closed mesh has no border in alpha and none at the axis
+	unsigned int first, last;
+	const bool closed = GetClosedMeshLines(1, first, last), axis = closed && (discLines[0][0]==0);
 	auto snapped = [&](int n, const unsigned int pos[3]) {
 		for (int m=0; m<3; ++m)
-			if ((m!=n) && ((pos[m]==0) || (pos[m]+1==numLines[m])))
+			if ((m!=n) && !(closed && (m==1)) && (((pos[m]==0) && !(axis && (m==0))) || (pos[m]+1==numLines[m])))
 				return false;
 		return m_Snap->IsConductorEdge(n, pos) || (m_SnapLineEdges.count(3*GetECIndex(pos)+n)>0);
 	};

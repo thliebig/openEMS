@@ -44,6 +44,7 @@ public:
 
 	//! The engine of every grid level
 	virtual void SetEngineType(Engine_Types::EngineType type);
+	virtual void SetSeamlessMetal(bool val);
 	virtual Engine* CreateEngine();
 
 	virtual bool SetGeometryCSX(ContinuousStructure* geo);

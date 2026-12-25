@@ -19,6 +19,7 @@
   Tests for FDTD/surface_snap on a 24^3 mesh of unit cells: metal thinner than a cell snaps to the
   nearest mesh planes, and a housing keeps its inside apart from its outside, whatever its walls are
   made of, their thickness and tilt. Bodies thinner than a cell in two directions become a line of edges.
+  The same on cylindrical meshes, closed or a sector, with the axis r=0 or without.
 
   Build with -DOPENEMS_BUILD_TESTS=ON and run it through ctest. Exits non-zero and prints
   "FAIL: ..." per failed check.
@@ -27,13 +28,16 @@
 #include "FDTD/excitation.h"
 #include "FDTD/extensions/operator_ext_excitation.h"
 #include "FDTD/operator.h"
+#include "FDTD/operator_cylinder.h"
 #include "FDTD/surface_snap.h"
+#include "tools/constants.h"
 
 #include "ContinuousStructure.h"
 #include "CSPrimBox.h"
 #include "CSPrimCurve.h"
 #include "CSPrimCylinder.h"
 #include "CSPrimLinPoly.h"
+#include "CSPrimMultiBox.h"
 #include "CSPrimSphere.h"
 #include "CSPrimWire.h"
 #include "CSPropExcitation.h"
@@ -42,7 +46,9 @@
 #include "CSTransform.h"
 
 #include <array>
+#include <cmath>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <random>
 #include <set>
@@ -68,23 +74,44 @@ struct Model
 	CSPropMetal* metal;
 	CSProperties* diel;
 	std::unique_ptr<SurfaceSnap> snap;
+	std::vector<double> lines[3];
+	bool polar = false, closed = false;
 
 	Model()
 	{
+		for (int n=0; n<3; ++n)
+			for (unsigned int i=0; i<=N; ++i)
+				lines[n].push_back(-12.0+i);
 		csx.AddProperty(metal = new CSPropMetal(csx.GetParameterSet()));
 		csx.AddProperty(diel = new CSPropMaterial(csx.GetParameterSet()));
 	}
+	// a cylindrical mesh of num cells from the angle a0, the primitives stay Cartesian
+	Model(unsigned int num, double r0, double a0, double angle=0) : Model()
+	{
+		polar = true;
+		closed = angle==0;
+		csx.SetCoordInputType(CYLINDRICAL);
+		lines[0].clear();
+		lines[1].clear();
+		for (unsigned int i=0; r0+i<=12; ++i)
+			lines[0].push_back(r0+i);
+		for (unsigned int i=0; i<=num; ++i)
+			lines[1].push_back(a0 + (closed ? 2*PI : angle)*i/num);
+	}
+	unsigned int Cells(int n) const {return lines[n].size()-1;}
 	void Box(CSProperties* prop, int prio, double x0, double x1, double y0, double y1, double z0, double z1)
 	{
 		CSPrimBox* box = new CSPrimBox(csx.GetParameterSet(), prop);
 		double c[6] = {x0, x1, y0, y1, z0, z1};
 		for (int n=0; n<6; ++n)
 			box->SetCoord(n, c[n]);
+		box->SetCoordinateSystem(CARTESIAN);
 		box->SetPriority(prio);
 	}
 	void Sphere(CSProperties* prop, int prio, double r)
 	{
 		CSPrimSphere* sphere = new CSPrimSphere(csx.GetParameterSet(), prop);
+		sphere->SetCoordinateSystem(CARTESIAN);
 		sphere->SetRadius(r);
 		sphere->SetPriority(prio);
 	}
@@ -100,12 +127,19 @@ struct Model
 				p->GetTransform()->Translate(shift);
 			}
 		csx.Update();
-		std::vector<double> lines[3];
-		for (int n=0; n<3; ++n)
-			for (unsigned int i=0; i<=N; ++i)
-				lines[n].push_back(-12.0+i);
-		snap.reset(new SurfaceSnap(&csx, lines, 2));
+		snap.reset(new SurfaceSnap(&csx, lines, 2, polar ? CYLINDRICAL : CARTESIAN, closed));
 		snap->Run({metal});
+	}
+	// turned by angle about the axes and moved to pos
+	void Place(const double angle[3], const double pos[3])
+	{
+		for (CSPrimitives* p : csx.GetAllPrimitives())
+		{
+			p->GetTransform()->RotateX(angle[0]);
+			p->GetTransform()->RotateY(angle[1]);
+			p->GetTransform()->RotateZ(angle[2]);
+			p->GetTransform()->Translate(pos);
+		}
 	}
 	size_t Edges() const
 	{
@@ -124,32 +158,52 @@ struct Model
 		unsigned int p[3] = {(unsigned int)(x+12), 12, 12};
 		return snap->IsConductorEdge(1, p);
 	}
-	// the inside is reached from the outside, through mesh faces that are not all conductor edges
-	bool Leaks() const
+	// an edge of a face that is closed: metal, or without a length
+	bool Closed(int n, const unsigned int p[3]) const
 	{
-		std::vector<char> seen(N*N*N, 0);
-		std::vector<unsigned int> todo(1, 0);
-		seen[0] = 1;
+		return (polar && (n==1) && (lines[0][p[0]]==0)) || snap->IsConductorEdge(n, p);
+	}
+	// the cell with the point in is reached from the first cell (the outermost in r), through mesh faces that
+	// are not all conductor edges
+	bool Leaks(const double* in=NULL) const
+	{
+		const unsigned int num[3] = {Cells(0), Cells(1), Cells(2)};
+		unsigned int inside[3] = {num[0]/2, num[1]/2, num[2]/2};
+		if (in)
+		{
+			double q[3];
+			TransformCoordSystem(in, q, CARTESIAN, polar ? CYLINDRICAL : CARTESIAN);
+			while (polar && (q[1]<lines[1].front()))
+				q[1] += 2*PI;
+			while (polar && (q[1]>=lines[1].back()))
+				q[1] -= 2*PI;
+			for (int n=0; n<3; ++n)
+				for (inside[n]=0; lines[n][inside[n]+1]<=q[n]; ++inside[n]) {}
+		}
+		std::vector<char> seen((size_t)num[0]*num[1]*num[2], 0);
+		std::vector<unsigned int> todo(1, polar ? (num[0]-1)*num[1]*num[2] : 0);
+		seen[todo[0]] = 1;
 		while (!todo.empty())
 		{
 			unsigned int id = todo.back();
 			todo.pop_back();
-			unsigned int c[3] = {id/N/N, id/N%N, id%N};
+			unsigned int c[3] = {id/num[2]/num[1], id/num[2]%num[1], id%num[2]};
 			for (int a=0; a<3; ++a)
 				for (int up=0; up<2; ++up)
 				{
-					if (up ? (c[a]+1==N) : (c[a]==0))
+					bool wrap = closed && (a==1);
+					if (!wrap && (up ? (c[a]+1==num[a]) : (c[a]==0)))
 						continue;
 					unsigned int e[3] = {c[0], c[1], c[2]}, f[3] = {c[0], c[1], c[2]};
-					e[a] += up ? 1 : -1;
+					e[a] = (c[a]+(up ? 1 : num[a]-1))%num[a];
 					f[a] += up;
 					int u = (a+1)%3, v = (a+2)%3;
 					unsigned int fu[3] = {f[0], f[1], f[2]}, fv[3] = {f[0], f[1], f[2]};
 					++fu[u];
 					++fv[v];
-					if (snap->IsConductorEdge(u, f) && snap->IsConductorEdge(v, f) && snap->IsConductorEdge(v, fu) && snap->IsConductorEdge(u, fv))
+					if (Closed(u, f) && Closed(v, f) && Closed(v, fu) && Closed(u, fv))
 						continue;
-					unsigned int next = (e[0]*N+e[1])*N+e[2];
+					unsigned int next = (e[0]*num[1]+e[1])*num[2]+e[2];
 					if (!seen[next])
 					{
 						seen[next] = 1;
@@ -157,7 +211,7 @@ struct Model
 					}
 				}
 		}
-		return seen[(N/2*N+N/2)*N+N/2];
+		return seen[(inside[0]*num[1]+inside[1])*num[2]+inside[2]];
 	}
 };
 
@@ -171,11 +225,11 @@ static std::unique_ptr<Operator> Setup(Model& m, Excitation& exc, bool seamless)
 	CSRectGrid* grid = m.csx.GetGrid();
 	grid->SetDeltaUnit(1e-3);
 	for (int n=0; n<3; ++n)
-		for (unsigned int i=0; i<=N; ++i)
-			grid->AddDiscLine(n, -12.0+i);
+		for (double line : m.lines[n])
+			grid->AddDiscLine(n, line);
 	m.csx.Update();
 	exc.SetupDiracPulse(1e9);
-	std::unique_ptr<Operator> op(Operator::New());
+	std::unique_ptr<Operator> op(m.polar ? Operator_Cylinder::New() : Operator::New());
 	op->SetExcitationSignal(&exc);
 	op->SetEngineType(Engine_Types::BASIC);
 	op->SetSeamlessMetal(seamless);
@@ -219,8 +273,30 @@ static void Cylinder(Model& m, CSProperties* prop, int prio, const double p[6], 
 	CSPrimCylinder* cyl = new CSPrimCylinder(m.csx.GetParameterSet(), prop);
 	for (int n=0; n<6; ++n)
 		cyl->SetCoord(n, p[n]);
+	cyl->SetCoordinateSystem(CARTESIAN);
 	cyl->SetRadius(r);
 	cyl->SetPriority(prio);
+}
+
+static bool Connected(const EdgeSet& edges, const Node& from, const Node& to)
+{
+	std::set<Node> seen = {from};
+	std::vector<Node> todo = {from};
+	while (!todo.empty())
+	{
+		Node p = todo.back();
+		todo.pop_back();
+		for (int n=0; n<3; ++n)
+			for (int up=0; up<2; ++up)
+			{
+				Node e = p, q = p;
+				e[n] -= !up;
+				q[n] += up ? 1 : -1;
+				if (edges.count(std::make_pair(e, n)) && seen.insert(q).second)
+					todo.push_back(q);
+			}
+	}
+	return seen.count(to)>0;
 }
 
 static void TestThinLines()
@@ -308,6 +384,19 @@ static void TestThinLines()
 	lp->SetLength(10);
 	check(PecEdges(poly)==Line(5, 5, -4, 6), "thin polygon");
 
+
+	// a wire is not lost in the coarse cells of a graded mesh, there it is thin
+	for (unsigned int fine : {4, 12})     // it is thin on most of its length, and on less than half of it
+	{
+		Model m;
+		for (int n=0; n<2; ++n)
+			for (unsigned int i=0; i<N; ++i)
+				m.lines[n][i+1] = m.lines[n][i] + ((std::abs(2*(int)i+1-(int)N)<(int)fine) ? 0.4 : 1.2);
+		const std::vector<double>& L = m.lines[0];
+		double ends[6] = {L[1], L[N-1], L[5], L[17], 0, 0};
+		Cylinder(m, m.metal, 0, ends, 0.3);
+		check(Connected(PecEdges(m), Node{{1, 5, N/2}}, Node{{N-1, 17, N/2}}), "wire on a graded mesh, fine cells " + std::to_string(fine));
+	}
 }
 
 static CSPrimLinPoly* Post(Model& m, CSProperties* prop, int prio, double x, double y, double w, double z0, double z1)
@@ -527,8 +616,258 @@ static void TestNoStrayEdges()
 	check(PecEdges(both)==edges, "corner of a box in a sphere");
 }
 
+// the PEC edges off the outer border, of a closed cylindrical mesh each once: those on the axis at alpha line 0,
+// the others on the lines 1 to the last one
+static EdgeSet PolarEdges(Model& m)
+{
+	EdgeSet edges;
+	Excitation exc;
+	std::unique_ptr<Operator> op = Setup(m, exc, true);
+	const unsigned int num = m.Cells(1);
+	const bool axis = m.lines[0][0]==0;
+	for (unsigned int r=axis ? 0 : 1; op && (r<m.Cells(0)); ++r)
+		for (unsigned int a=1; a<=num; ++a)
+			for (unsigned int z=1; z<N; ++z)
+				for (int n=0; n<3; ++n)
+				{
+					// the z edges on the axis are one, those along alpha have no length
+					if ((r==0) && ((n==1) || ((n==2) && (a>1))))
+						continue;
+					unsigned int k = (r==0) && (n==2) ? 0 : ((n==1) ? a%num : a);
+					if ((op->GetVV(n, r, k, z)==0) && (op->GetVI(n, r, k, z)==0))
+						edges.insert(std::make_pair(Node{{r, k, z}}, n));
+				}
+	return edges;
+}
+
+// a line of edges: not empty, every node has two of them but the ends, which are as near to p0 and p1 as nodes can be
+static bool IsPath(const Model& m, const EdgeSet& edges, const double p0[3], const double p1[3])
+{
+	std::map<Node,int> nodes;
+	for (const auto& e : edges)
+		for (int up=0; up<2; ++up)
+		{
+			Node q = e.first;
+			q[e.second] += up;
+			q[1] = (q[0]==0) ? 0 : q[1]%m.Cells(1);
+			++nodes[q];
+		}
+	int near[2] = {0, 0}, ends = 0;
+	for (const auto& q : nodes)
+	{
+		if (q.second>2)
+			return false;
+		if (q.second==2)
+			continue;
+		++ends;
+		double r = m.lines[0][q.first[0]], a = m.lines[1][q.first[1]];
+		double x[3] = {r*cos(a), r*sin(a), m.lines[2][q.first[2]]};
+		for (int k=0; k<2; ++k)
+		{
+			const double* p = k ? p1 : p0;
+			double cell = std::max(1.0, r*(m.lines[1][1]-m.lines[1][0]));
+			near[k] += std::hypot(std::hypot(x[0]-p[0], x[1]-p[1]), x[2]-p[2])<=0.55*std::sqrt(2+cell*cell);     // half a cell, and the arc
+		}
+	}
+	return (ends==2) && near[0] && near[1];
+}
+
+static CSPrimBox* PolarBox(Model& m, CSProperties* prop, int prio, double r0, double r1, double a0, double a1, double z0, double z1)
+{
+	CSPrimBox* box = new CSPrimBox(m.csx.GetParameterSet(), prop);
+	double c[6] = {r0, r1, a0, a1, z0, z1};
+	for (int n=0; n<6; ++n)
+		box->SetCoord(n, c[n]);
+	box->SetPriority(prio);
+	return box;
+}
+
+static void TestCylindrical()
+{
+	std::mt19937 rng(5);
+	std::uniform_real_distribution<double> uni(0, 1);
+	auto turn = [&](double angle[3]) {
+		for (int n=0; n<3; ++n)
+			angle[n] = 6*uni(rng);
+	};
+	// housings, closed ones on every mesh and place: on the axis, across it, over the seam
+	for (int k=0; k<96; ++k)
+	{
+		const bool closed = k%2, axis = (k/2)%2;
+		const int kind = (k/4)%3;
+		const double w = (k%5==0) ? 0.05 : 0.6, r0 = axis ? 0 : 1.7;
+		std::string what = "cylindrical mesh, housing " + std::to_string(k);
+		double angle[3], b = 3+uni(rng), r = (closed && axis && (k%3==0)) ? 0 : (axis ? 8*uni(rng) : 6.5);
+		if (!closed)
+			r = 6.5;
+		turn(angle);
+		for (bool open : {false, true})
+		{
+			Model m(closed ? 9+4*(k%11) : 18, r0, k%7, closed ? 0 : 3.8);
+			double a = k%7 + (closed ? 6*uni(rng) : 1.9), pos[3] = {r*cos(a), r*sin(a), uni(rng)-0.5};
+			if (kind==0)
+			{
+				m.Box(m.metal, 0, -b-w, b+w, -b-w, b+w, -b-w, b+w);
+				m.Box(m.diel, 1, -b, b, -b, b, -b, b);
+			}
+			else if (kind==1)
+			{
+				m.Sphere(m.metal, 0, b+w);
+				m.Sphere(m.diel, 1, b);
+			}
+			else
+				for (int n=0; n<6; ++n)
+				{
+					double c[6] = {-b, b, -b, b, -b, b};
+					c[n^1] = c[n];
+					if (!open || (n<5))
+						m.Box(m.metal, 0, c[0], c[1], c[2], c[3], c[4], c[5]);
+				}
+			if (open && (kind<2))
+				m.Box(m.diel, 2, -2.5, 2.5, -2.5, 2.5, 0, b+2);
+			m.Place(angle, pos);
+			m.Snap();
+			check(m.Leaks(pos)==open, what + (open ? " with a hole" : ""));
+		}
+	}
+
+	// a thin coaxial shell is one ring of edges, whatever its radius: the triangles are flat, but no radial edges
+	for (int k=0; k<60; ++k)
+	{
+		const bool closed = k%2;
+		const double r0 = (k%4<2) ? 0 : 1.7, r = (k%3) ? 3+8*uni(rng) : r0+4.5+0.01*(k%7-3);
+		Model m(10+k, r0, 0.3, closed ? 0 : 2.5);
+		double axis[6] = {0, 0, 0, 0, -14, 14}, in[6] = {0, 0, 0, 0, -15, 15};
+		Cylinder(m, m.metal, 0, axis, r+0.05);
+		Cylinder(m, m.diel, 1, in, r-0.05);
+		m.Snap();
+		std::set<unsigned int> radii;
+		bool radial = false;
+		for (unsigned int i=0; i<m.lines[0].size(); ++i)
+			for (unsigned int j=0; j<m.Cells(1); ++j)
+			{
+				unsigned int p[3] = {i, j, 7};
+				radial |= m.snap->IsConductorEdge(0, p);
+				if (m.snap->IsConductorEdge(1, p) && m.snap->IsConductorEdge(2, p))
+					radii.insert(i);
+			}
+		bool cells = radii.size()==2;    // it holds the centres of a whole ring of cells
+		check((radii.size()==1) ? !radial : cells, "cylindrical mesh, coaxial shell " + std::to_string(k));
+	}
+
+	// turned by whole cells the metal gets the same edges, turned
+	for (int k=0; k<20; ++k)
+	{
+		const unsigned int num = 11+2*k, step = 1+k*7%num;
+		double angle[3], r = (k%2) ? 7*uni(rng) : 6, a = 6*uni(rng);
+		turn(angle);
+		std::set<Node> edges[2];
+		for (int i=0; i<2; ++i)
+		{
+			Model m(num, (k%2) ? 0 : 1.7, 0.4);
+			double da = 2*PI*step/num*i, tilt[3] = {angle[0], angle[1], angle[2]+da}, pos[3] = {r*cos(a+da), r*sin(a+da), 0.3};
+			m.Box(m.metal, 0, -3, 3, -2.5, 2.5, -2, 2);
+			m.Box(m.diel, 1, -2.8, 2.7, -2.5, 2.3, -1.8, 1.7);
+			m.Place(tilt, pos);
+			m.Snap();
+			for (unsigned int x=0; x<=m.Cells(0); ++x)
+				for (unsigned int y=0; y<num; ++y)
+					for (unsigned int z=0; z<N; ++z)
+						for (unsigned int n=0; n<3; ++n)
+						{
+							unsigned int p[3] = {x, (y+i*step)%num, z};
+							if (m.snap->IsConductorEdge(n, p))
+								edges[i].insert(Node{{(x*num+y)*3+n, z, 0}});
+						}
+		}
+		check(!edges[0].empty() && (edges[0]==edges[1]), "cylindrical mesh, turned by cells " + std::to_string(k));
+	}
+
+	// metal on either end of a sector is metal at the axis, too
+	for (int last=0; last<2; ++last)
+	{
+		Model m(8, 0, 0.3, 2);
+		const double a = last ? m.lines[1].back() : m.lines[1].front();
+		PolarBox(m, m.metal, 0, 0, 8, a, a, -6, 6);
+		m.Snap();
+		const unsigned int pos[3] = {0, 0, N/2};
+		check(m.snap->IsConductorEdge(2, pos), std::string("the axis at the ") + (last ? "last" : "first") + " line of a sector");
+	}
+
+	// a thin body is one path of edges, across the axis and the seam as well
+	for (int k=0; k<60; ++k)
+	{
+		const bool hole = k%3==2;
+		Model m(12+k, hole ? 1.7 : 0, 0.4);
+		double p[2][3], a = 6*uni(rng);
+		for (int i=0; i<2; ++i)
+		{
+			double r = hole ? 9.5+uni(rng) : 11*uni(rng);
+			if (k%6<2)          // on the axis, and on the seam
+			{
+				r = (k%6==0) ? 0 : 5;
+				a = 0.4;
+			}
+			p[i][0] = r*cos(a);
+			p[i][1] = r*sin(a);
+			p[i][2] = i ? 1+9*uni(rng) : -9*uni(rng);
+			a += hole ? 0.9 : 6*uni(rng);
+		}
+		double c[6] = {p[0][0], p[1][0], p[0][1], p[1][1], p[0][2], p[1][2]};
+		Cylinder(m, m.metal, 0, c, (k%2) ? 0.05 : 0);
+		check(IsPath(m, PolarEdges(m), p[0], p[1]), "cylindrical mesh, wire " + std::to_string(k));
+	}
+
+	// boxes in cylindrical coordinates: a spoke, an arc and a post, next to a mesh line
+	for (int n=0; n<3; ++n)
+	{
+		Model m(24, 0, 0);
+		const double da = 2*PI/24;
+		double c[6] = {5.2, 5.2, 7.2*da, 7.2*da, 2.1, 2.1};
+		const double from[3] = {0, 3*da, -6}, to[3] = {9, 20*da, 6};
+		for (int i=0; i<3; ++i)
+		{
+			const double half[3] = {0.05, 0.01, 0.05};
+			c[2*i] = (i==n) ? from[i] : c[2*i]-half[i];
+			c[2*i+1] = (i==n) ? to[i] : c[2*i+1]+half[i];
+		}
+		PolarBox(m, m.metal, 0, c[0], c[1], c[2], c[3], c[4], c[5]);
+		EdgeSet edges;
+		const unsigned int lo[3] = {0, 3, 6}, num[3] = {9, 17, 12};
+		for (unsigned int i=0; i<num[n]; ++i)
+		{
+			Node q = {{5, 7, 14}};
+			q[n] = lo[n]+i;
+			edges.insert(std::make_pair(q, n));
+		}
+		check(PolarEdges(m)==edges, "cylindrical mesh, thin box along " + std::to_string(n));
+	}
+
+	// the metal takes the edges of a source next to it: 3 x 4 on an alpha line, on the seam in both copies
+	for (int line : {0, 5})
+	{
+		size_t num[2];
+		for (int prio=0; prio<2; ++prio)
+		{
+			Model m(24, 0, 0);
+			const double da = 2*PI/24;
+			CSPropExcitation* source = new CSPropExcitation(m.csx.GetParameterSet());
+			m.csx.AddProperty(source);
+			source->SetExcitType(0);
+			source->SetExcitation(1, 2);
+			PolarBox(m, m.metal, 0, 3, 8, (line+0.2)*da, (line+0.3)*da, -6, 6);
+			PolarBox(m, source, prio, 4, 6, (line-3)*da, (line+0.1)*da, -2, 2);
+			Excitation exc;
+			std::unique_ptr<Operator> op = Setup(m, exc, true);
+			num[prio] = (op && op->GetExcitationExtension()) ? op->GetExcitationExtension()->GetVoltCount() : 0;
+		}
+		check(num[1]-num[0]==((line==0) ? 24 : 12), "cylindrical mesh, source next to metal on alpha line " + std::to_string(line));
+	}
+}
+
 int main()
 {
+	TestCylindrical();
 	TestThinLines();
 	TestSetting();
 	TestSource();
@@ -576,6 +915,23 @@ int main()
 		}
 	}
 
+	// a flat part of a solid is metal like a sheet
+	{
+		Model multi, two;
+		CSPrimMultiBox* boxes = new CSPrimMultiBox(multi.csx.GetParameterSet(), multi.metal);
+		const double c[2][6] = {{-5, 5, -5, 5, 0.2, 0.2}, {5, 7, -2, 2, -3, 3}};
+		for (int i=0; i<2; ++i)
+		{
+			boxes->AddBox(-1);
+			for (int n=0; n<6; ++n)
+				boxes->SetCoord(6*i+n, c[i][n]);
+			two.Box(two.metal, 0, c[i][0], c[i][1], c[i][2], c[i][3], c[i][4], c[i][5]);
+		}
+		multi.Snap();
+		two.Snap();
+		check((multi.Edges()>220) && (multi.Edges()==two.Edges()), "flat part of a solid");
+	}
+
 	// metal on the border of the mesh
 	for (int n=0; n<6; ++n)
 		for (double w : {0.0, 0.2})
@@ -597,7 +953,7 @@ int main()
 
 	// housings
 	for (int k=0; k<20; ++k)
-		for (double w : {0.0, 0.1, 0.4, 0.8})
+		for (double w : {0.0, 1e-7, 0.1, 0.4, 0.8})
 		{
 			double angle[3] = {k ? uni(rng) : 0, k ? uni(rng) : 0, k ? uni(rng) : 0};
 			double b = 5+w;

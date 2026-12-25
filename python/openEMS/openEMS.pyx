@@ -181,7 +181,7 @@ cdef class openEMS:
 
         This is the default for every metal that does not say so itself;
         ``CSX.AddMetal(name, seamless=...)`` decides for one of them. Conducting
-        sheets are not affected, and it needs a Cartesian mesh.
+        sheets are not affected.
 
         It is meant for thin, tilted or imported metal. A well resolved round
         line, e.g. a coax, has no gaps to close; ``seamless=False`` gives the
