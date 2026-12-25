@@ -119,11 +119,11 @@ void Global::parseLibraryArguments(std::vector<std::string> allOptions)
 			option = "--" + option;
 	}
 
-	// may throw
+	// may throw; no guessing: a part of an option name is a typo here
 	po::store(
 		po::command_line_parser(allOptions).options(*m_optionDesc)
 			.style(
-				po::command_line_style::unix_style |
+				(po::command_line_style::unix_style & ~po::command_line_style::allow_guessing) |
 				po::command_line_style::case_insensitive)
 			.run(),
 		m_options

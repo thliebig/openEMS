@@ -181,6 +181,15 @@ class Test_LibraryArguments(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'not-an-option'):
             openEMS()._SetLibraryArguments({'debug_PEC': False, 'not_an_option': True})
 
+    def test_no_abbreviated_option(self):
+        # the documented names are complete, and a part of one is a typo, not the option
+        names = re.findall(r'^ *\* (\w+) \(', openEMS.Run.__doc__, re.M)
+        self.assertIn('verbose', names)
+        for name in names:
+            openEMS()._SetLibraryArguments({name: {'engine': 'fastest', 'verbose': 0}.get(name, 1)})
+        with self.assertRaisesRegex(RuntimeError, 'verbos'):
+            openEMS()._SetLibraryArguments({'verbos': 1})
+
     def test_unknown_engine(self):
         # a typo must not silently run the default engine
         with self.assertRaisesRegex(RuntimeError, "'cuda'.*engine"):
