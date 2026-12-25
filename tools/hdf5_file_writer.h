@@ -52,6 +52,9 @@ public:
 	bool WriteVectorField(std::string dataSetName, ArrayLib::ArrayNIJK<T> &data, bool legacy_fmt=false);
 
 	//! A dataset or attribute written before is written again: a dataset of the same shape and type in place, so the file does not grow
+	/*!
+	  Every write of a dataset gives the file a new "data_id", see WriteDataID()
+	  */
 	bool WriteData(std::string dataSetName, float const* field_buf, size_t dim, size_t* datasize, std::string d_order="");
 	bool WriteData(std::string dataSetName, double const* field_buf, size_t dim, size_t* datasize, std::string d_order="");
 	bool WriteData(std::string dataSetName, std::complex<float> const* field_buf, size_t dim, size_t* datasize, std::string d_order="");
@@ -63,6 +66,7 @@ public:
 	bool WriteAttribute(std::string locName, std::string attr_name, std::vector<double> values);
 	bool WriteAttribute(std::string locName, std::string attr_name, std::vector<int> values);
 	bool WriteAttribute(std::string locName, std::string attr_name, std::vector<unsigned int> values);
+	bool WriteAttribute(std::string locName, std::string attr_name, std::vector<std::string> values);
 	bool WriteAttribute(std::string locName, std::string attr_name, float value);
 	bool WriteAttribute(std::string locName, std::string attr_name, double value);
 	bool WriteAttribute(std::string locName, std::string attr_name, int value);
@@ -87,6 +91,8 @@ protected:
 	void CloseFile(hid_t hdf5_file);
 
 	hid_t OpenGroup(hid_t hdf5_file, std::string group);
+	//! Give the file a new random ID (UUID), the root attribute "data_id": the same ID means the same data
+	bool WriteDataID(hid_t hdf5_file);
 	bool WriteData(hid_t group, std::string dataSetName, hid_t mem_type, void const* field_buf, size_t dim, size_t* datasize, std::string d_order="");
 	bool WriteAttribute(hid_t loc, std::string attr_name, void const* value, hsize_t size, hid_t mem_type);
 };

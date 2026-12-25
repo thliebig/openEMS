@@ -185,6 +185,25 @@ bool HDF5_File_Reader::ReadAttribute(std::string grp_name, std::string attr_name
 }
 template bool HDF5_File_Reader::ReadAttribute<bool>(std::string grp_name, std::string attr_name, bool &value, bool silent);
 
+std::string HDF5_File_Reader::ReadDataID()
+{
+	hid_t hdf5_file = getFile();
+	if ((hdf5_file<0) || (H5Aexists(hdf5_file, "data_id")<=0))
+		return "";
+	std::string id;
+	hid_t attr = H5Aopen(hdf5_file, "data_id", H5P_DEFAULT);
+	hid_t type = H5Aget_type(attr);
+	if ((H5Tget_class(type)==H5T_STRING) && (H5Tis_variable_str(type)==0))
+	{
+		id.resize(H5Tget_size(type));
+		if (H5Aread(attr, type, &id[0])<0)
+			id.clear();
+	}
+	H5Tclose(type);
+	H5Aclose(attr);
+	return id;
+}
+
 bool HDF5_File_Reader::ReadAttribute(std::string grp_name, std::string attr_name, std::vector<float> &attr_values)
 {
 	std::vector<double> d_attr_values;

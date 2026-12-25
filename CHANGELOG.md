@@ -40,6 +40,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   `DUMP_FD` in the simulation folder (removed once they are written), or call
   `RequestFDDump()` in Python from another thread. They are written again at
   the end.
+- HDF5 files have a `data_id`, a random ID (UUID) that changes with every write:
+  a script can tell whether the fields it used have changed since.
 - Metal can be meshed without gaps, all of it with
   `openEMS(SeamlessMetal=True)` (Matlab `InitFDTD('SeamlessMetal',1)`) or one
   property with `AddMetal('horn', seamless=True)` (Matlab

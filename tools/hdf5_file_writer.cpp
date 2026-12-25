@@ -19,6 +19,9 @@ using namespace std;
 
 #include "hdf5_file_writer.h"
 #include <boost/algorithm/string.hpp>
+#include <boost/uuid/uuid.hpp>
+#include <boost/uuid/uuid_generators.hpp>
+#include <boost/uuid/uuid_io.hpp>
 #include <hdf5.h>
 
 #include <sstream>
@@ -358,6 +361,24 @@ bool HDF5_File_Writer::WriteData(std::string dataSetName, std::complex<double> c
 	return WriteData(dataSetName, complex_id, field_buf,dim, datasize, d_order);
 }
 
+//! Text of a fixed length: one of a variable length takes new space in the file every time it is written
+static hid_t FixedLengthText(size_t length)
+{
+	hid_t tid = H5Tcopy(H5T_C_S1);
+	H5Tset_size(tid, max(length, size_t(1)));
+	H5Tset_strpad(tid, H5T_STR_NULLPAD);
+	return tid;
+}
+
+bool HDF5_File_Writer::WriteDataID(hid_t hdf5_file)
+{
+	const string id = boost::uuids::to_string(boost::uuids::random_generator()());
+	hid_t tid = FixedLengthText(id.size());
+	bool ok = WriteAttribute(hdf5_file, "data_id", id.c_str(), 0, tid);
+	H5Tclose(tid);
+	return ok;
+}
+
 bool HDF5_File_Writer::WriteData(std::string dataSetName,  hid_t mem_type, void const* field_buf, size_t dim, size_t* datasize, std::string d_order)
 {
 	hid_t hdf5_file = OpenFile();
@@ -375,7 +396,9 @@ bool HDF5_File_Writer::WriteData(std::string dataSetName,  hid_t mem_type, void 
 		return false;
 	}
 
-	bool ok = WriteData(group, dataSetName, mem_type, field_buf, dim, datasize, d_order);
+	// before the data: new data must never have the old ID, also if the write fails
+	bool ok = WriteDataID(hdf5_file);
+	ok &= WriteData(group, dataSetName, mem_type, field_buf, dim, datasize, d_order);
 
 	H5Gclose(group);
 	CloseFile(hdf5_file);
@@ -542,6 +565,23 @@ bool HDF5_File_Writer::WriteAttribute(std::string locName, std::string attr_name
 		val[n]=values.at(n);
 	bool ok =  HDF5_File_Writer::WriteAttribute(locName, attr_name, val, values.size(), H5T_NATIVE_UINT);
 	delete[] val; val=NULL;
+	return ok;
+}
+
+bool HDF5_File_Writer::WriteAttribute(std::string locName, std::string attr_name, vector<string> values)
+{
+	size_t length = 1;
+	for (const string &value : values)
+		length = max(length, value.size());
+	string buffer;
+	for (string value : values)
+	{
+		value.resize(length, '\0');
+		buffer += value;
+	}
+	hid_t tid = FixedLengthText(length);
+	bool ok = HDF5_File_Writer::WriteAttribute(locName, attr_name, buffer.data(), values.size(), tid);
+	H5Tclose(tid);
 	return ok;
 }
 

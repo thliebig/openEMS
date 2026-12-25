@@ -576,7 +576,7 @@ class Test_FDDumpRequest(unittest.TestCase):
         # DUMP_FD in sim_path: the FD dumps are written at the first timesteps and again, in place,
         # at the end, as without the request; the file is removed
         with tempfile.TemporaryDirectory() as tmp:
-            f0 = []
+            f0, ids = [], set()
             for mode in ('request', 'none'):
                 sim = os.path.join(tmp, mode)
                 out = subprocess.run([sys.executable, '-c', _FD_DUMP_SCRIPT, sim, mode],
@@ -586,7 +586,9 @@ class Test_FDDumpRequest(unittest.TestCase):
                 self.assertFalse(os.path.exists(os.path.join(sim, 'DUMP_FD')))
                 with h5py.File(os.path.join(sim, 'Ef.h5'), 'r') as h:
                     f0.append(np.array(h['/FieldData/FD/f0']))
+                    ids.add(h.attrs['data_id'])
         np.testing.assert_allclose(f0[0], f0[1], rtol=0, atol=1e-6*np.abs(f0[1]).max())
+        self.assertEqual(len(ids), 2)
 
 
 _SHEET_SCRIPT = """

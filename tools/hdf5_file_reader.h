@@ -80,6 +80,9 @@ public:
 	  */
 	bool CalcFDVectorData(std::vector<float> &frequencies, std::vector<ArrayLib::ArrayNIJK<std::complex<float>>*> &FD_data);
 
+	//! The ID of the data in this file, see HDF5_File_Writer::WriteDataID(). Empty if it has none (written by openEMS v0.37 or older)
+	std::string ReadDataID();
+
 	bool ReadAttribute(std::string grp_name, std::string attr_name, std::vector<double> &attr_values);
 	bool ReadAttribute(std::string grp_name, std::string attr_name, std::vector<float> &attr_values);
 
