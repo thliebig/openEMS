@@ -141,6 +141,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   mesh missed one alpha cell: with 32 alpha lines the radiated power was up to
   5 % and the directivity 0.15 dB too low. Fields recorded by an older version
   still give the old result.
+- A waveguide port around the whole axis of a closed cylindrical mesh missed two
+  alpha lines: its power was too low, with 32 alpha lines by about 6 %.
 - A conducting sheet with a zero conductivity or thickness, or with a 3D
   primitive, reports its fallback to PEC once, not once for every mesh edge.
 - A conducting sheet on a revolved polygon falls back to PEC, like other

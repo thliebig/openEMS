@@ -9,10 +9,14 @@
 
  Boundary: PEC cylindrical shell at r=R, PML at the two propagation-axis faces.
 
+ Then a closed cylindrical mesh with only 16 alpha lines, the TE11 mode at 0 and
+ 90 deg.
+
  Pass criteria (per direction):
    max(dB(S11)) < -25 dB   (low reflection)
    min(dB(S21)) > -0.1 dB  (near-lossless transmission)
    max(dB(S21)) < +0.01 dB (sign-error guard)
+ closed mesh: the port gives the same U and I for both polarizations
 
  Tested with
   - python 3.14
@@ -171,7 +175,36 @@ def run_direction(exc_dir):
         plt.show()
 
 
+def run_closed_mesh():
+    """ A closed cylindrical mesh with few alpha lines: the mode turned by 90 deg must give the same voltage and
+        current at the port, i.e. no alpha line is missing in the mode matching """
+    ui = []
+    for pol in (0, np.pi/2):
+        Sim_Path = os.path.join(tempfile.gettempdir(), 'CircWG_closed')
+        FDTD = openEMS(NrTS=1500, EndCriteria=0, CoordSystem=1)
+        FDTD.SetGaussExcite(f_0, 0.5*(f_stop - f_start))
+        FDTD.SetBoundaryCond(['PEC']*4 + ['PML_8']*2)
+        CSX = ContinuousStructure(CoordSystem=1)
+        FDTD.SetCSX(CSX)
+        mesh = CSX.GetGrid()
+        mesh.SetDeltaUnit(unit)
+        mesh.SetLines('r', np.arange(0, R+1))
+        mesh.SetLines('a', np.linspace(-np.pi, np.pi, 17))
+        mesh.SetLines('z', np.arange(0, 41))
+        port = CircWGPort(CSX, 1, [0, -np.pi, 10], [R, np.pi, 20], 'z', R*unit, 'TE11', pol_ang=pol, excite=1)
+        FDTD.Run(Sim_Path, cleanup=True)
+        port.CalcPort(Sim_Path, np.array([f_0]))
+        ui.append([abs(port.uf_tot[0]), abs(port.if_tot[0])])
+    dev = np.max(np.abs(np.array(ui[1])/ui[0] - 1))
+    print(f'  max. deviation of U and I between both polarizations: {dev:.1e}')
+    assert dev < 1e-3, f'FAIL [closed mesh]: U or I changes by {100*dev:.1f} % when the mode is turned by 90 deg'
+
+
 for direction in ('x', 'y', 'z'):
     print('Testing direction: {}'.format(direction))
     run_direction(direction)
     print('PASS [{}]'.format(direction))
+
+print('Testing a closed cylindrical mesh')
+run_closed_mesh()
+print('PASS [closed mesh]')

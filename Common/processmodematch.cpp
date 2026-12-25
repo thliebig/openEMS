@@ -94,15 +94,18 @@ void ProcessModeMatch::InitProcess()
 			stop[n]=help;
 		}
 
-		//exclude boundaries from mode-matching
-		if (start[n]==0)
-			++start[n];
-		if (stop[n]==Op->GetNumberOfLines(n)-1)
-			--stop[n];
-		else if ((dualMesh) && (stop[n]>(start[n]+1)))
-			// stop is on the end of the box,
-			// the dual mesh add half a cell and would go beyond the box
-			--stop[n];
+		//exclude boundaries from mode-matching, a closed direction has none
+		if (!IsClosed(n))
+		{
+			if (start[n]==0)
+				++start[n];
+			if (stop[n]==Op->GetNumberOfLines(n)-1)
+				--stop[n];
+			else if ((dualMesh) && (stop[n]>(start[n]+1)))
+				// stop is on the end of the box,
+				// the dual mesh add half a cell and would go beyond the box
+				--stop[n];
+		}
 
 		if (stop[n]!=start[n])
 			++Dump_Dim;
