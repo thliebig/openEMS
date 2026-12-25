@@ -5,7 +5,7 @@ Created on Sun Feb 19 20:29:25 2017
 @author: thorsten
 """
 
-import sys
+import warnings
 import numpy as np
 
 from CSXCAD import CSPrimitives
@@ -25,13 +25,24 @@ def mesh_combine(mesh1, mesh2, sort=True):
             mesh[ny] = list(sorted(mesh1[ny] + mesh2[ny]))
     return mesh
 
+def _has_transform(primitive):
+    # its coordinates are those before the transform, no place for a mesh line
+    if primitive.HasTransform():
+        warnings.warn('no mesh lines for a {} with a transform (property "{}")'.format(
+            primitive.GetTypeName(), primitive.GetProperty().GetName()), stacklevel=3)   # the caller of the hint function
+        return True
+    return False
+
 def mesh_hint_from_primitive(primitive, dirs, **kw):
+    if primitive.GetType() not in (CSPrimitives.PrimitiveType.POINT, CSPrimitives.PrimitiveType.BOX):
+        warnings.warn('no mesh lines for a {} (property "{}"), only for boxes and points'.format(
+            primitive.GetTypeName(), primitive.GetProperty().GetName()), stacklevel=2)
+        return None
+    if _has_transform(primitive):
+        return None
     if primitive.GetType() == CSPrimitives.PrimitiveType.POINT:
         return mesh_hint_from_point(primitive, dirs, **kw)
-    if primitive.GetType() == CSPrimitives.PrimitiveType.BOX:
-        return mesh_hint_from_box(primitive, dirs, **kw)
-    else:
-        return None
+    return mesh_hint_from_box(primitive, dirs, **kw)
 
 def mesh_hint_from_point(point, dirs, **kw):
     """ mesh_hint_from_point(point, dirs)
@@ -42,6 +53,8 @@ def mesh_hint_from_point(point, dirs, **kw):
     :param mesh: combine mesh hint to existing mesh
     :returns: (3,) list of mesh hints
     """
+    if _has_transform(point):
+        return None
     hint = [None, None, None]
     coord = point.GetCoord()
     for ny in GetMultiDirs(dirs):
@@ -71,9 +84,8 @@ def mesh_hint_from_box(box, dirs, **kw):
         mer = 0
     else:
         mer = np.array([-1.0, 2.0])/3 * metal_edge_res
-    if box.HasTransform():
-        sys.stderr.write('FDTD::automesh: Warning, cannot add edges to grid with transformations enabled\n')
-        return
+    if _has_transform(box):
+        return None
     hint = [None, None, None]
     start = np.fmin(box.GetStart(), box.GetStop())
     stop  = np.fmax(box.GetStart(), box.GetStop())

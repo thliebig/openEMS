@@ -96,6 +96,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   the setup fails, instead of returning a number.
 - Python: `SetBoundaryCond()` rejects numbers that are not a boundary
   condition, and its error names the entry and the valid values.
+- Python: `AddEdges2Grid()` warns about primitives it adds no mesh lines for,
+  i.e. everything but boxes and points, and those with a transform.
 
 ### Fixed
 

@@ -20,6 +20,7 @@ import unittest
 import numpy as np
 
 from CSXCAD import ContinuousStructure
+from openEMS import openEMS
 from openEMS.automesh import mesh_hint_from_primitive, mesh_hint_from_box, mesh_combine
 
 
@@ -96,10 +97,20 @@ class Test_MeshHintFromPrimitive(unittest.TestCase):
         hint = mesh_hint_from_primitive(box, 'xyz')
         self.assertIsNotNone(hint)
 
-    def test_unsupported_primitive_returns_none(self):
+    def test_unsupported_primitive_warns(self):
+        # no lines without a word: the mesh would miss the edges
         sphere = self.metal.AddSphere([0, 0, 0], 5)
-        hint = mesh_hint_from_primitive(sphere, 'xyz')
-        self.assertIsNone(hint)
+        rotated = self.metal.AddBox([1, 2, 3], [4, 5, 6])
+        rotated.AddTransform('RotateAxis', 'z', 30)
+        moved = self.metal.AddPoint([1, 2, 3])
+        moved.AddTransform('Translate', [3, 0, 0])
+        fdtd = openEMS()
+        fdtd.SetCSX(self.csx)
+        for prim, reason in ((sphere, 'Sphere.*metal'), (rotated, 'Box.*transform'), (moved, 'Point.*transform')):
+            with self.subTest(reason), self.assertWarnsRegex(UserWarning, reason) as warning:
+                fdtd.AddEdges2Grid('xyz', primitives=prim)
+            self.assertEqual(warning.filename, __file__)   # the line of the script, not one in openEMS
+        self.assertEqual([self.csx.GetGrid().GetQtyLines(n) for n in range(3)], [0, 0, 0])
 
 
 class Test_MeshCombine(unittest.TestCase):
