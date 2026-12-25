@@ -57,14 +57,9 @@ bool Operator_Ext_Cylinder::BuildExtension()
 	vi_R0 = new FDTD_FLOAT[m_Op->GetNumberOfLines(2,true)];
 
 	unsigned int pos[3];
-	double coord[3];
 	double inEC[4];
 	double dT = m_Op->GetTimestep();
 	pos[0]=0;
-	std::vector<CSPrimitives*> vPrims_metal = m_Op->GetPrimitivesBoundBox(
-		pos[0], -1, -1,
-		(CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL)
-	);
 
 	for (pos[2]=0; pos[2]<m_Op->GetNumberOfLines(2,true); ++pos[2])
 	{
@@ -94,20 +89,14 @@ bool Operator_Ext_Cylinder::BuildExtension()
 			m_Op->SetEC(2, node, (1u<<Operator::EC_CAP) | (1u<<Operator::EC_CON), ec, true);   // the material dumps keep the material of the node
 		}
 
-		//search for metal on z-axis
-		m_Op_Cyl->GetYeeCoords(2,pos,coord,false);
-		CSProperties* prop = m_Op->CSX->GetPropertyByCoordPriority(coord, vPrims_metal, true);
-		if (prop)
+		if (m_Op_Cyl->m_AxisPEC.at(pos[2]))    // metal on the axis
 		{
-			if (prop->GetType()==CSProperties::METAL) //set to PEC
-			{
-				m_Op->SetVV(2,0,0,pos[2], 0);
-				vv_R0[pos[2]] = 0;
-				vi_R0[pos[2]] = 0;
-				const unsigned int axis[3] = {0, 0, pos[2]};
-				const double ec[4] = {0, 0, 0, 0};
-				m_Op->SetEC(2, axis, (1u<<Operator::EC_CAP) | (1u<<Operator::EC_CON), ec, true);   // the material dumps keep the material of the node
-			}
+			m_Op->SetVV(2,0,0,pos[2], 0);
+			vv_R0[pos[2]] = 0;
+			vi_R0[pos[2]] = 0;
+			const unsigned int axis[3] = {0, 0, pos[2]};
+			const double ec[4] = {0, 0, 0, 0};
+			m_Op->SetEC(2, axis, (1u<<Operator::EC_CAP) | (1u<<Operator::EC_CON), ec, true);   // the material dumps keep the material of the node
 		}
 	}
 	return true;

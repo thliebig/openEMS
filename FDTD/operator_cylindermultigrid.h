@@ -79,6 +79,7 @@ protected:
 	virtual void Reset();
 
 	virtual bool SetupCSXGrid(CSRectGrid* grid);
+	virtual unsigned int GetCoarseLines() const {return m_Split_Pos;}
 
 	virtual int CalcECOperator( DebugFlags debugFlags = None );
 

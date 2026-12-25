@@ -2577,6 +2577,12 @@ bool Operator::CalcPEC()
 	return true;
 }
 
+void Operator::SetPEC(int n, const unsigned int pos[3])
+{
+	SetVV(n, pos[0], pos[1], pos[2], 0);
+	SetVI(n, pos[0], pos[1], pos[2], 0);
+}
+
 void Operator::CalcPEC_Range(unsigned int startX, unsigned int stopX, unsigned int* counter)
 {
 	double coord[3];
@@ -2611,8 +2617,7 @@ void Operator::CalcPEC_Range(unsigned int startX, unsigned int stopX, unsigned i
 					}
 					if (pec) //set to PEC
 					{
-						SetVV(n,pos[0],pos[1],pos[2], 0 );
-						SetVI(n,pos[0],pos[1],pos[2], 0 );
+						SetPEC(n, pos);
 						++counter[n];
 					}
 				}
@@ -2628,8 +2633,8 @@ void Operator::CalcPEC_Curves()
 	double p2[3];
 	Grid_Path path;
 	auto setPEC = [&](size_t t) {
-		SetVV(path.dir.at(t),path.posPath[0].at(t),path.posPath[1].at(t),path.posPath[2].at(t), 0 );
-		SetVI(path.dir.at(t),path.posPath[0].at(t),path.posPath[1].at(t),path.posPath[2].at(t), 0 );
+		const unsigned int pos[3] = {path.posPath[0].at(t), path.posPath[1].at(t), path.posPath[2].at(t)};
+		SetPEC(path.dir.at(t), pos);
 		++m_Nr_PEC[path.dir.at(t)];
 	};
 	std::vector<CSProperties*> vec_prop = CSX->GetPropertyByType(CSProperties::METAL);

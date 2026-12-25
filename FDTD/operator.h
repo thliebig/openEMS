@@ -317,6 +317,8 @@ protected:
 	virtual bool CalcPEC();
 	virtual void CalcPEC_Range(unsigned int startX, unsigned int stopX, unsigned int* counter);	//internal to CalcPEC
 	virtual void CalcPEC_Curves();	//internal to CalcPEC
+	//! Make an edge PEC, internal to CalcPEC (from several threads, each with its own lines in the first direction)
+	virtual void SetPEC(int n, const unsigned int pos[3]);
 	//! Find the soft E-field source edges that seamless metal takes, internal to CalcPEC
 	/*!
 	  Source and metal are both looked up at the middle of an edge, but seamless metal also takes edges beside it. A

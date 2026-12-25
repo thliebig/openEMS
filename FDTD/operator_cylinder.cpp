@@ -22,6 +22,9 @@
 #include "extensions/operator_ext_cylinder.h"
 #include "tools/useful.h"
 
+#include <algorithm>
+#include <cmath>
+
 using std::cout;
 using std::cerr;
 using std::endl;
@@ -374,173 +377,165 @@ int Operator_Cylinder::SnapBox2Mesh(const double* start, const double* stop, uns
 	return Operator::SnapBox2Mesh(l_start, l_stop, uiStart, uiStop, dualMesh, fullMesh, SnapMethod, bStartIn, bStopIn);
 }
 
-int Operator_Cylinder::SnapLine2Mesh(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop, bool dualMesh, bool fullMesh) const
+bool Operator_Cylinder::CalcPEC()
 {
-	int ret = Operator::SnapLine2Mesh(start, stop, uiStart, uiStop, dualMesh, fullMesh);
-
-	if ((stop[1]>start[1]) && (uiStop[1]<uiStart[1]) && (uiStop[1]==0))
-		uiStop[1] = GetNumberOfLines(1, fullMesh)-1-(int)CC_closedAlpha;
-	if ((stop[1]<start[1]) && (uiStop[1]>uiStart[1]) && (uiStop[1]==GetNumberOfLines(1, fullMesh)-1-(int)CC_closedAlpha))
-		uiStop[1] = 0;
-
-	return ret;
+	m_AxisPEC.assign(numLines[2], 0);
+	return Operator::CalcPEC();
 }
 
+void Operator_Cylinder::SetPEC(int n, const unsigned int pos[3])
+{
+	Operator::SetPEC(n, pos);
+	if ((n==2) && (pos[0]==0))
+		m_AxisPEC[pos[2]] = 1;
+}
 
 Grid_Path Operator_Cylinder::FindPath(double start[], double stop[])
 {
-	double l_start[3];
-	double l_stop[3];
+	double A[3], D[3];
+	TransformCoordSystem(start, A, m_MeshType, CARTESIAN);
+	TransformCoordSystem(stop, D, m_MeshType, CARTESIAN);
+	for (int n=0; n<3; ++n)
+		D[n] -= A[n];
 
-	for (int n=0;n<3;++n)
+	unsigned int first, last;
+	const bool closed = GetClosedMeshLines(1, first, last);
+	const unsigned int num[3] = {numLines[0], closed ? last : numLines[1], numLines[2]};
+	const double a0 = discLines[1][0];
+
+	// A point belongs to the node nearest in r, alpha and z. The limits between two nodes, a little off the middle: a
+	// line may lie on one, and stays with the lower node there; and the borders of the mesh, a little outside.
+	std::vector<double> limit[3];
+	double border[3][2], tol[3];
+	for (int n=0; n<3; ++n)
 	{
-		l_start[n] = start[n];
-		l_stop[n] = stop[n];
+		tol[n] = 1e-9*(discLines[n][numLines[n]-1]-discLines[n][0]);
+		for (unsigned int i=0; i+1<num[n]+(closed && (n==1)); ++i)
+			limit[n].push_back(GetDiscLine(n, i, true)+tol[n]);
+		border[n][0] = discLines[n][0]-tol[n];
+		border[n][1] = discLines[n][numLines[n]-1]+tol[n];
 	}
+	// the nodes a sub-grid has as well, on its lines including the one it shares with this grid: every second in alpha
+	const unsigned int coarse = GetCoarseLines();
+	std::vector<double> limitCoarse;
+	for (unsigned int i=0; coarse && (i+2<numLines[1]); i+=2)
+		limitCoarse.push_back((discLines[1][i]+discLines[1][i+2])/2+tol[1]);
 
-	while (fabs(l_stop[1]-l_start[1])>PI)
-	{
-		if (l_stop[1]>l_start[1])
-			l_stop[1]-=2*PI;
-		else
-			l_stop[1]+=2*PI;
-	}
-
-	double help=0;
-	if (l_start[1]>l_stop[1])
-	{
-		for (int n=0;n<3;++n)
+	// where the line passes from one node to the next one
+	std::vector<double> pass(1, 0);
+	auto add = [&](double t) {
+		if ((t>0) && (t<1))
+			pass.push_back(t);
+	};
+	auto addR = [&](double r) {
+		double a = D[0]*D[0]+D[1]*D[1], b = A[0]*D[0]+A[1]*D[1], s = b*b-a*(A[0]*A[0]+A[1]*A[1]-r*r);
+		if ((a>0) && (s>=0))
 		{
-			help = l_start[n];
-			l_start[n] = l_stop[n];
-			l_stop[n] = help;
+			add((-b-sqrt(s))/a);
+			add((-b+sqrt(s))/a);
 		}
-	}
-
-	double a_start = FitToAlphaRange(l_start[1]);
-	double a_stop = FitToAlphaRange(l_stop[1]);
-
-	if (a_stop >= a_start)
+	};
+	auto addA = [&](double alpha) {
+		double s = sin(alpha), c = cos(alpha), d = c*D[1]-s*D[0];
+		if (d!=0)
+			add((s*A[0]-c*A[1])/d);
+	};
+	auto addZ = [&](double z) {
+		if (D[2]!=0)
+			add((z-A[2])/D[2]);
+	};
+	for (double r : limit[0])
+		addR(r);
+	for (const std::vector<double>* l : {&limit[1], &limitCoarse})
+		for (double a : *l)
+			addA(a);
+	for (double z : limit[2])
+		addZ(z);
+	for (int k=0; k<2; ++k)
 	{
-		l_start[1] = a_start;
-		l_stop[1] = a_stop;
-		return Operator::FindPath(l_start, l_stop);
+		addR(border[0][k]);
+		addA(border[1][k]);
+		addZ(border[2][k]);
 	}
-
-	// if a-stop fitted to disc range is now smaller than a-start, it must step over the a-bounds...
+	pass.push_back(1);
+	std::sort(pass.begin(), pass.end());
 
 	Grid_Path path;
-	for (int n=0;n<3;++n)
-	{
-		if ((l_start[n]<GetDiscLine(n,0)) && (l_stop[n]<GetDiscLine(n,0)))
-			return path; //lower bound violation
-		if ((l_start[n]>GetDiscLine(n,GetNumberOfLines(n,true)-1)) && (l_stop[n]>GetDiscLine(n,GetNumberOfLines(n,true)-1)))
-			return path; //upper bound violation
-	}
-
-	if (g_settings.GetVerboseLevel()>2)
-		cerr << __func__ << ": A path was leaving the alpha-direction mesh..." << endl;
-
-	// this section comes into play, if the line moves over the angulare mesh-end/start
-	// we try to have one part of the path on both "ends" of the mesh and stitch them together
-
-	Grid_Path path1;
-	Grid_Path path2;
-
-	// calculate the intersection of the line with the a-max boundary
-	double p0[3],p1[3],p2[3];
-	for (int n=0;n<3;++n)
-	{
-		p0[n] = GetDiscLine(n,0);
-		p1[n] = p0[n];
-		p2[n] = p0[n];
-	}
-	p0[1] = GetDiscLine(1,GetNumberOfLines(1,true)-1-(int)CC_closedAlpha);
-	p1[1] = p0[1];
-	p2[1] = p0[1];
-	p1[0] = discLines[0][numLines[0]-1];
-	p2[2] = discLines[2][numLines[2]-1];
-
-	TransformCoordSystem(p0,p0,m_MeshType,CARTESIAN);
-	TransformCoordSystem(p1,p1,m_MeshType,CARTESIAN);
-	TransformCoordSystem(p2,p2,m_MeshType,CARTESIAN);
-
-	double c_start[3],c_stop[3];
-	TransformCoordSystem(l_start,c_start,m_MeshType,CARTESIAN);
-	TransformCoordSystem(l_stop,c_stop,m_MeshType,CARTESIAN);
-	double intersect[3];
-	double dist;
-	int ret = LinePlaneIntersection(p0,p1,p2,c_start,c_stop,intersect,dist);
-	if (ret<0)
-	{
-		cerr << __func__ << ": Error, unable to calculate intersection, this should not happen!" << endl;
-		return path; // return empty path;
-	}
-
-	if (ret==0)
-	{
-		TransformCoordSystem(intersect,intersect,CARTESIAN,m_MeshType);
-		intersect[1] = GetDiscLine(1,GetNumberOfLines(1,true)-1-(int)CC_closedAlpha);
-		l_start[1] = FitToAlphaRange(l_start[1]);
-		path1 = Operator::FindPath(l_start, intersect);
-		if (g_settings.GetVerboseLevel()>2)
-			cerr << __func__ << ": Intersection top: " << intersect[0] << "," << intersect[1] << "," << intersect[2] << endl;
-	} //otherwise the path was not intersecting the upper a-bound...
-
-	if (CC_closedAlpha==false)
-	{
-		for (int n=0;n<3;++n)
+	unsigned int node[3] = {0, 0, 0};
+	bool inside = false;
+	auto go = [&](int n, unsigned int to) {
+		while (node[n]!=to)
 		{
-			p0[n] = GetDiscLine(n,0);
-			p1[n] = p0[n];
-			p2[n] = p0[n];
+			bool up = to>node[n];
+			if (closed && (n==1))      // the shorter way round
+				up = (to+num[1]-node[1])%num[1]<=num[1]/2;
+			unsigned int next = up ? node[n]+1 : node[n]-1+num[n]*(node[n]==0);
+			if (closed && (n==1))
+				next %= num[1];
+			unsigned int edge[3] = {node[0], node[1], node[2]};
+			edge[n] = up ? node[n] : next;
+			node[n] = next;
+			if ((n==1) && (discLines[0][edge[0]]==0))
+				continue;              // no length on the axis
+			if (!path.dir.empty() && (path.dir.back()==n) && (path.posPath[0].back()==edge[0])
+				&& (path.posPath[1].back()==edge[1]) && (path.posPath[2].back()==edge[2]))
+			{
+				// there and back: not a part of the line
+				path.dir.pop_back();
+				for (int m=0; m<3; ++m)
+					path.posPath[m].pop_back();
+				continue;
+			}
+			path.dir.push_back(n);
+			for (int m=0; m<3; ++m)
+				path.posPath[m].push_back(edge[m]);
 		}
-		p1[0] = discLines[0][numLines[0]-1];
-		p2[2] = discLines[2][numLines[2]-1];
-
-		TransformCoordSystem(p0,p0,m_MeshType,CARTESIAN);
-		TransformCoordSystem(p1,p1,m_MeshType,CARTESIAN);
-		TransformCoordSystem(p2,p2,m_MeshType,CARTESIAN);
-
-		TransformCoordSystem(l_start,c_start,m_MeshType,CARTESIAN);
-		TransformCoordSystem(l_stop,c_stop,m_MeshType,CARTESIAN);
-
-		ret = LinePlaneIntersection(p0,p1,p2,c_start,c_stop,intersect,dist);
-		TransformCoordSystem(intersect,intersect,CARTESIAN,m_MeshType);
-	}
-
-	if (ret==0)
+	};
+	for (size_t i=0; i+1<pass.size(); ++i)
 	{
-		intersect[1] = GetDiscLine(1,0);
-		l_stop[1] = FitToAlphaRange(l_stop[1]);
-		path2 = Operator::FindPath(intersect, l_stop);
-		if (g_settings.GetVerboseLevel()>2)
-			cerr << __func__ << ": Intersection bottom: " << intersect[0] << "," << intersect[1] << "," << intersect[2] << endl;
-	}
-
-	//combine path
-	for (size_t t=0; t<path1.dir.size(); ++t)
-	{
-		path.posPath[0].push_back(path1.posPath[0].at(t));
-		path.posPath[1].push_back(path1.posPath[1].at(t));
-		path.posPath[2].push_back(path1.posPath[2].at(t));
-		path.dir.push_back(path1.dir.at(t));
-	}
-	for (size_t t=0; t<path2.dir.size(); ++t)
-	{
-		path.posPath[0].push_back(path2.posPath[0].at(t));
-		path.posPath[1].push_back(path2.posPath[1].at(t));
-		path.posPath[2].push_back(path2.posPath[2].at(t));
-		path.dir.push_back(path2.dir.at(t));
-	}
-
-	if (CC_closedAlpha==true)
-		for (size_t t=0; t<path.dir.size(); ++t)
+		if (pass[i+1]-pass[i]<1e-12)
+			continue;
+		double t = (pass[i]+pass[i+1])/2, x = A[0]+t*D[0], y = A[1]+t*D[1];
+		double c[3] = {sqrt(x*x+y*y), atan2(y, x), A[2]+t*D[2]};
+		if (c[0]<=tol[0])
+			c[1] = a0;                 // any alpha on the axis
+		while (c[1]<border[1][0])
+			c[1] += 2*PI;
+		while (c[1]>=border[1][0]+2*PI)
+			c[1] -= 2*PI;
+		bool in = true;
+		unsigned int to[3];
+		for (int n=0; n<3; ++n)
 		{
-			if ( ((path.dir.at(t)==0) || (path.dir.at(t)==2)) && (path.posPath[1].at(t)==0))
-				path.posPath[1].at(t) = numLines[1]-2;
+			in = in && (c[n]>=border[n][0]) && (c[n]<=border[n][1]);
+			to[n] = std::upper_bound(limit[n].begin(), limit[n].end(), c[n]) - limit[n].begin();
 		}
+		if (to[0]<coarse)
+			to[1] = 2*(std::upper_bound(limitCoarse.begin(), limitCoarse.end(), c[1]) - limitCoarse.begin());
+		to[1] %= num[1];
+		if (in && inside)
+		{
+			if (discLines[0][node[0]]==0)
+				go(1, to[1]);          // turn on the axis
+			for (int n=0; n<3; ++n)
+				go(n, to[n]);
+		}
+		else if (in)
+			std::copy(to, to+3, node);
+		inside = in;
+	}
+	if (!closed)
+		return path;
 
+	const size_t len = path.dir.size();
+	for (size_t t=0; t<len; ++t)
+		if ((path.dir[t]!=1) && (path.posPath[1][t]==first))
+		{
+			path.dir.push_back(path.dir[t]);
+			path.posPath[0].push_back(path.posPath[0][t]);
+			path.posPath[1].push_back(last);
+			path.posPath[2].push_back(path.posPath[2][t]);
+		}
 	return path;
 }
 
