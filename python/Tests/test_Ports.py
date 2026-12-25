@@ -16,6 +16,8 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 
+import os
+import tempfile
 import unittest
 import numpy as np
 
@@ -181,6 +183,22 @@ class Test_RectWGPort(unittest.TestCase):
             RectWGPort(self.csx, port_nr=1,
                        start=[0, 0, 0], stop=[0, 20, 10], exc_dir='x',
                        a=20e-3, b=10e-3, mode_name='TM11', excite=0)
+
+    def test_calc_port_frequencies(self):
+        # an array, a list or a single frequency, as for the other ports
+        port = RectWGPort(self.csx, port_nr=1, start=[0, 0, 0], stop=[20, 10, 50],
+                          exc_dir='z', a=20e-3, b=10e-3, mode_name='TE10', excite=0)
+        t = np.linspace(0, 1e-9, 101)
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in port.U_filenames + port.I_filenames:
+                np.savetxt(os.path.join(tmp, name), np.column_stack([t, np.sin(2*np.pi*10e9*t)]),
+                           header='t/s\tvalue', comments='% ')
+            res = []
+            for freq in (np.array([10e9, 12e9]), [10e9, 12e9], 10e9):
+                port.CalcPort(tmp, freq)
+                res.append(port.uf_inc)
+        np.testing.assert_array_equal(res[1], res[0])
+        np.testing.assert_array_equal(res[2], res[0][:1])
 
     def test_kc_te10(self):
         port = RectWGPort(self.csx, port_nr=1,

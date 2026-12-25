@@ -181,6 +181,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   calculated again unless it is the requested one and the recorded fields are
   unchanged. Without recorded fields it raises an error, before the directivity
   was 0. A recording box with a single face works.
+- Python: `CalcPort()` of a waveguide port takes a list of frequencies, like
+  the other ports.
 
 ### Build
 

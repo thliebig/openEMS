@@ -616,7 +616,7 @@ class WaveguidePort(Port):
 
         :param ZL: float -- override the analytic wave impedance
         """
-        k = 2.0*np.pi*freq/C0*self.ref_index
+        k = 2.0*np.pi*np.asarray(freq)/C0*self.ref_index
         self.beta = np.sqrt(k**2 - self.kc**2)
         if ZL <= 0:
             self.ZL = k * Z0 / self.beta    #analytic waveguide impedance
