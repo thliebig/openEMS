@@ -22,6 +22,7 @@
 //#include "cond_sheet_parameter.h"
 
 #include "operator_ext_lumpedRLC.h"
+#include "operator_ext_upml.h"
 #include "engine_ext_lumpedRLC.h"
 
 #include "CSPrimBox.h"
@@ -266,6 +267,23 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 				if (uiStart[dir]==uiStop[dir])
 				{
 					cerr << "Operator_Ext_LumpedRLC::BuildExtension(): Warning: Lumped RLC with zero (snapped) length is invalid! skipping. "
+							<< " ID: " << cs_RLC_prims.at(boxIdx)->GetID() << " @ Property: " << cs_RLC_props->GetName() << endl;
+					continue;
+				}
+
+				// The UPML has coefficients of its own on the edges of its box, up to its first line
+				unsigned int lastEdge[3] = {uiStop[0], uiStop[1], uiStop[2]};
+				--lastEdge[dir];
+				bool inPML = false;
+				for (size_t m = 0 ; m < m_Op->GetNumberOfExtentions() ; ++m)
+				{
+					const Operator_Ext_UPML* pml = dynamic_cast<const Operator_Ext_UPML*>(m_Op->GetExtension(m));
+					inPML = inPML || (pml && pml->Overlaps(uiStart, lastEdge));
+				}
+				if (inPML)
+				{
+					cerr << "Operator_Ext_LumpedRLC::BuildExtension(): Warning: "
+							<< "Lumped RLC touches the PML, which is not supported! skipping. "
 							<< " ID: " << cs_RLC_prims.at(boxIdx)->GetID() << " @ Property: " << cs_RLC_props->GetName() << endl;
 					continue;
 				}

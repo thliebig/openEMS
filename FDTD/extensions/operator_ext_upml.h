@@ -48,6 +48,9 @@ public:
 
 	void SetRange(const unsigned int start[3], const unsigned int stop[3]);
 
+	//! Whether a node of the box \a start to \a stop (inclusive) belongs to this pml
+	bool Overlaps(const unsigned int start[3], const unsigned int stop[3]) const;
+
 	//! Set the grading function for the pml
 	/*!
 		Define the pml grading grading function.

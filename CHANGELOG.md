@@ -127,6 +127,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   numbers of its setup with two decimals, e.g. `Timestep (s): 0.00` (#256).
 - `--disable-dumps` (`disable_dumps=True`) made a run with a frequency domain
   field dump fail at its end.
+- A lumped RLC element (series, or parallel with an L) that touches the PML
+  made the fields explode. It is skipped with a warning.
 - A series lumped RL element (no C) made the fields grow again late in a
   simulation, with any R exponentially until they exploded (#241).
 - On a closed cylindrical mesh including r=0, E_z on the axis took one alpha

@@ -17,6 +17,7 @@
 #
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -260,6 +261,66 @@ class Test_CreateNF2FFBox(unittest.TestCase):
         nf2ff = self.fdtd.CreateNF2FFBox('nf2ff', self.start, self.stop)
         self.assertEqual(list(nf2ff.directions), [True]*4 + [False, True])
         self.assertEqual(list(nf2ff.mirror), [0, 0, 0, 0, 1, 0])
+
+
+class Test_LumpedRLC(unittest.TestCase):
+    """A lumped element with an L has no PML version: one that touches the PML is skipped."""
+
+    def _is_skipped(self, fdtd):
+        """ Set openEMS up without a run: does it say that it skips the element 'rlc'? """
+        cwd, stderr = os.getcwd(), os.dup(2)   # Run() changes into the simulation path
+        with tempfile.TemporaryDirectory() as path, tempfile.TemporaryFile() as log:
+            os.dup2(log.fileno(), 2)
+            try:
+                self.assertEqual(fdtd.Run(path, setup_only=True, verbose=0), 0)
+            finally:
+                os.dup2(stderr, 2)
+                os.close(stderr)
+                os.chdir(cwd)
+            log.seek(0)
+            return re.search(rb'touches the PML.* ID: \d+ @ Property: rlc', log.read()) is not None
+
+    def _is_used(self, n, line, bc):
+        """ Does openEMS use an element along x that starts at this line of axis n, 2 cells long and 1 cell wide?
+            If not, it has to say so. bc: the lower and upper boundary """
+        fdtd = openEMS(NrTS=100)
+        fdtd.SetGaussExcite(1e9, 1e9)
+        fdtd.SetBoundaryCond(bc*3)
+        csx = ContinuousStructure()
+        fdtd.SetCSX(csx)
+        csx.GetGrid().SetDeltaUnit(1e-3)
+        for a in range(3):
+            csx.GetGrid().SetLines(a, np.arange(17))
+        csx.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([8, 8, 8], [8, 8, 9])
+        start = np.array([8, 7, 7])
+        start[n] = line
+        element = csx.AddLumpedElement('rlc', ny='x', R=50, L=1e-9).AddBox(start, start + [2, 1, 1])
+        self.assertEqual(self._is_skipped(fdtd), not element.GetPrimitiveUsed())
+        return element.GetPrimitiveUsed()
+
+    def test_element_at_the_pml(self):
+        # PML_4: the lines 0 to 4 or 12 to 16; two PML_8 do not fit into the mesh and are dropped
+        for bc, lines in ((['PML_4', 'MUR'], range(5, 15)), (['PEC', 'PML_4'], range(0, 11)),
+                          (['PML_8', 'PML_8'], range(0, 15))):
+            for n in range(3):
+                used = [line for line in range(15) if self._is_used(n, line, bc)]
+                self.assertEqual(used, list(lines), f'axis {n}, {bc}')
+
+    def test_element_at_the_pml_of_the_inner_grid(self):
+        # a cylindrical multi-grid: its inner grid, here up to r=10, has PML extensions of its own
+        for line, skipped in ((4, True), (5, False), (11, False), (12, True)):
+            fdtd = openEMS(NrTS=100, CoordSystem=1, MultiGrid=[10])
+            fdtd.SetGaussExcite(1e9, 1e9)
+            fdtd.SetBoundaryCond(['PEC', 'MUR', 'PEC', 'PEC', 'PML_4', 'PML_4'])
+            csx = ContinuousStructure(CoordSystem=1)
+            fdtd.SetCSX(csx)
+            csx.GetGrid().SetDeltaUnit(1e-3)
+            csx.GetGrid().SetLines('r', np.arange(4, 21))
+            csx.GetGrid().SetLines('a', np.linspace(-np.pi, np.pi, 33))
+            csx.GetGrid().SetLines('z', np.arange(17))
+            csx.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([7, 0, 8], [7, 0, 9])
+            csx.AddLumpedElement('rlc', ny='z', R=50, L=1e-9).AddBox([6, 0, line], [6, 0, line+1])
+            self.assertEqual(self._is_skipped(fdtd), skipped, f'z line {line}')
 
 
 class Test_AddLumpedPort(unittest.TestCase):
