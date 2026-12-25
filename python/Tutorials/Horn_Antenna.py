@@ -2,21 +2,26 @@
 """
  Horn Antenna Tutorial with Coaxial Pin Feed
 
- A pyramidal horn antenna fed by a coaxial probe (pin) inside the
- rectangular feed waveguide.  The back of the waveguide is closed by a
+ A pyramidal horn antenna for 12.4 to 18 GHz, fed by a coaxial probe (pin)
+ inside a standard WR-62 waveguide.  The back of the waveguide is closed by a
  metal short-circuit plate (back-short) instead of being terminated into a
  PML absorber.  A vertical pin, modelled as a lumped port, excites the TE10
  waveguide mode.
 
  Design rules used here:
-   * Back-short distance from pin to the back wall = lambda_g / 4
-     (quarter guided wavelength at f0 ⟹ maximum forward wave coupling)
-   * Pin length  ≈ 0.55 * b_wg  (starting point; tune for 50 Ω match)
    * Pin is centred at x=0 where the TE10 E-field is maximum
+   * First guess: a pin of half the waveguide height, a quarter guided
+     wavelength from the back wall (6.5 mm at f0)
+   * Tuned for a 50 Ohm match over the whole band: the pin a bit closer to the
+     back wall, and not too thin, which would cost bandwidth
+
+ The walls are plates only 0.15 mm thick, much thinner than a mesh cell, and
+ those of the horn are tilted.  Normal metal would lose them on the mesh and
+ the wave would pass through; as seamless metal they are closed.
 
  Tested with
   - python 3.14
-  - openEMS v0.37
+  - openEMS v0.37+
 
  (c) 2025 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -39,34 +44,35 @@ post_proc_only = False
 unit = 1e-3     # all lengths in mm
 
 ### Waveguide and Horn Parameters
-a_wg = 20.0     # feed waveguide width  [mm] – TE10 propagates above fc = C0/(2a)
-b_wg = 10.0     # feed waveguide height [mm]
-wg_t  = 2.0     # metal wall thickness  [mm]
+a_wg = 15.8     # feed waveguide width  [mm] – WR-62, TE10 propagates above fc = C0/(2a)
+b_wg = 7.9      # feed waveguide height [mm]
+wg_t = 0.15     # metal wall thickness  [mm] – thinner than a mesh cell, needs seamless metal
 
-feed_length = 50.0  # length of the closed feed waveguide behind the horn mouth [mm]
+feed_length = 30.0  # length of the closed feed waveguide behind the horn mouth [mm]
 
-horn_length = 50.0  # horn length in propagation direction (z) [mm]
+horn_length = 50.0  # length of the horn plates, measured along their slope [mm]
 horn_angle  = 20.0  # horn opening half-angle in both x and y [degrees]
 
 ### Frequency
-f_start = 10e9
-f_stop  = 20e9
+f_start = 12e9
+f_stop  = 18e9
 f0      = 15e9      # centre frequency of interest [Hz]
 
 ### Derived parameters
 fc_wg    = C0 / (2 * a_wg * unit)                          # TE10 cutoff [Hz]
 lambda_g = C0/f0/unit / np.sqrt(1 - (fc_wg/f0)**2)        # guided wavelength at f0 [mm]
 
-back_short = lambda_g / 4       # quarter-wave back-short [mm]
-pin_length = b_wg * 0.55        # probe length [mm]  ← tune for best impedance match
-pin_r      = 0.5                # probe cross-section half-width [mm] (≈ SMA inner conductor)
+back_short = 4.5                # pin to back wall [mm]  ← tuned, first guess lambda_g/4
+pin_length = 4.0                # probe length [mm]      ← tuned, first guess b_wg/2
+pin_r      = 0.6                # probe cross-section half-width [mm] (≈ SMA inner conductor)
 port_h     = 1.0                # lumped-port gap height at pin base [mm]
 feed_R     = 50.0               # feed resistance [Ohm]
 
 z_back = -feed_length           # inner face of the back-short wall [mm]
 z_pin  = z_back + back_short    # pin position along the waveguide axis [mm]
 
-# Horn aperture half-dimensions (at z = horn_length)
+# Horn aperture position and half-dimensions
+horn_z  = np.cos(np.deg2rad(horn_angle)) * horn_length
 horn_ax = a_wg/2 + np.sin(np.deg2rad(horn_angle)) * horn_length
 horn_ay = b_wg/2 + np.sin(np.deg2rad(horn_angle)) * horn_length
 
@@ -75,9 +81,9 @@ A_aperture = (2*horn_ax*unit) * (2*horn_ay*unit)
 
 print(f'TE10 cutoff:            {fc_wg/1e9:.2f} GHz')
 print(f'Guided wavelength at f0:{lambda_g:.2f} mm')
-print(f'Back-short distance:    {back_short:.2f} mm')
-print(f'Pin z-position:         {z_pin:.2f} mm  (from back wall: {back_short:.2f} mm)')
-print(f'Pin length:             {pin_length:.2f} mm  (tune for matching)')
+print(f'Back-short distance:    {back_short:.2f} mm  (lambda_g/4 = {lambda_g/4:.2f} mm)')
+print(f'Pin z-position:         {z_pin:.2f} mm')
+print(f'Pin length:             {pin_length:.2f} mm')
 print(f'Pin cross-section:      {2*pin_r:.1f} x {2*pin_r:.1f} mm')
 
 ### FDTD setup
@@ -91,7 +97,7 @@ FDTD.SetCSX(CSX)
 mesh = CSX.GetGrid()
 mesh.SetDeltaUnit(unit)
 
-max_res   = C0/f_stop/unit/20       # ≈ lambda/20 at highest frequency ≈ 0.75 mm
+max_res   = C0/f_stop/unit/20       # ≈ lambda/20 at highest frequency ≈ 0.83 mm
 
 # Simulation box dimensions: structure edge + lambda/4 air gap + 8-cell PML estimate
 lam0      = C0/f0/unit            # free-space wavelength at f0 [mm]
@@ -104,17 +110,17 @@ z_sim_back  = lam0/4 + bc_offset*max_res  # lambda/4 free space + PML overhead b
 z_sim_front = margin              # in front of horn aperture: lambda/2 + PML
 
 # Fixed mesh lines at key geometry locations
-mesh.AddLine('x', [-x_max, -horn_ax, -(a_wg/2 + wg_t), -a_wg/2, -pin_r, pin_r,
-                   a_wg/2, a_wg/2 + wg_t, horn_ax, x_max])
-mesh.AddLine('y', [-y_max, -horn_ay, -(b_wg/2 + wg_t), -b_wg/2,
-                   -b_wg/2+port_h, -b_wg/2+pin_length,
-                   b_wg/2, b_wg/2 + wg_t, horn_ay, y_max])
-mesh.AddLine('z', [z_back - z_sim_back, z_back - lam0/4, z_back - wg_t, z_back,
-                   z_pin-pin_r, z_pin+pin_r,
-                   0, horn_length, horn_length + z_sim_front])
+# Every wall has one line, at its inner side.  A second one for the thickness
+# would only create very thin cells and with them a much smaller timestep.
+mesh.AddLine('x', [-x_max, -horn_ax, -a_wg/2, -pin_r, pin_r, a_wg/2, horn_ax, x_max])
+mesh.AddLine('y', [-y_max, -horn_ay, -b_wg/2, -b_wg/2+port_h, -b_wg/2+pin_length,
+                   b_wg/2, horn_ay, y_max])
+mesh.AddLine('z', [z_back - z_sim_back, z_back - lam0/4, z_back,
+                   z_pin-pin_r, z_pin+pin_r, 0, horn_z, horn_z + z_sim_front])
 
 ### Create horn antenna geometry
-horn = CSX.AddMetal('horn')
+# seamless: the walls become closed surfaces on the nearest mesh planes
+horn = CSX.AddMetal('horn', seamless=True)
 
 ## Feed waveguide walls (closed rectangular tube from z_back to z=0)
 # left wall  (at x = -a_wg/2)
@@ -200,7 +206,8 @@ pin_metal.AddBox(priority=10,
 
 ### Smooth mesh and create NF2FF recording box
 mesh.SmoothMeshLines('all', max_res, 1.4)
-nf2ff = FDTD.CreateNF2FFBox()
+# record the far field at f0 only, instead of all fields over time (3 MB instead of 300 MB)
+nf2ff = FDTD.CreateNF2FFBox(frequency=[f0])
 
 ### Optional: write XML and launch AppCSXCAD for geometry inspection
 if 1:
@@ -262,8 +269,8 @@ E_norm = (20.0*np.log10(nf2ff_res.E_norm[0] / np.max(nf2ff_res.E_norm[0]))
           + Dmax_dBi)
 
 fig, ax = plt.subplots(num='Pattern', tight_layout=True)
-ax.plot(theta, E_norm[:, 0], 'k-',  linewidth=2, label='E-plane  (phi=0°)')
-ax.plot(theta, E_norm[:, 1], 'r--', linewidth=2, label='H-plane  (phi=90°)')
+ax.plot(theta, E_norm[:, 0], 'k-',  linewidth=2, label='H-plane  (phi=0°)')
+ax.plot(theta, E_norm[:, 1], 'r--', linewidth=2, label='E-plane  (phi=90°)')
 ax.grid()
 ax.set_xmargin(0)
 ax.set_xlabel('Theta (deg)')

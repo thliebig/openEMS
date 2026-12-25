@@ -1,9 +1,9 @@
 %
-% Tutorials / Horn Antenna
+% Tutorials / Horn Antenna with a coaxial pin feed
 %
 % Tested with
 %  - Octave 11.3
-%  - openEMS v0.37
+%  - openEMS v0.37+
 %
 % (C) 2011-2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -13,42 +13,53 @@ clc
 
 %% Simulation Parameters
 %% ---------------------
-%% Define the horn antenna geometry, simulation box, and frequency range of
-%% interest. The horn dimensions (width, height, length) and opening angle
-%% jointly control the aperture area and therefore the achievable directivity;
-%% the frequency range is centred at 15 GHz where the TE10 mode propagates
-%% through the rectangular feed waveguide.
+%% Define the horn antenna geometry and the frequency range of interest. The
+%% feed is a standard WR-62 waveguide for 12.4 to 18 GHz, closed by a metal wall
+%% at its back. The horn dimensions and opening angle control the aperture area
+%% and therefore the achievable directivity. All walls are only 0.15 mm thick,
+%% much thinner than a mesh cell.
 physical_constants;
 unit = 1e-3; % all length in mm
 
-% horn width in x-direction
-horn.width  = 20;
-% horn height in y-direction
-horn.height = 30;
-% horn length in z-direction
+% feed waveguide (WR-62), width in x- and height in y-direction
+horn.width  = 15.8;
+horn.height = 7.9;
+% length of the closed feed waveguide
+horn.feed_length = 30;
+
+% length of the horn plates, along their slope
 horn.length = 50;
-
-horn.feed_length = 50;
-
-horn.thickness = 2;
-
 % horn opening angle in x, y
 horn.angle = [20 20]*pi/180;
 
-% size of the simulation box
-SimBox = [200 200 200];
+% wall thickness, needs seamless metal
+horn.thickness = 0.15;
+
+% coaxial pin feed: a first guess is a pin of half the waveguide height, a
+% quarter guided wavelength (6.5 mm) from the back wall. These values are tuned
+% for a 50 Ohm match over the whole band.
+pin.back_short = 4.5; % distance to the back wall
+pin.length     = 4.0;
+pin.r          = 0.6; % half width of the square pin, not too thin, which would cost bandwidth
+pin.gap        = 1.0; % height of the lumped port below the pin
+feed.R         = 50;  % feed resistance
 
 % frequency range of interest
-f_start =  10e9;
-f_stop  =  20e9;
+f_start =  12e9;
+f_stop  =  18e9;
 
 % frequency of interest
 f0 = 15e9;
 
-% waveguide TE-mode definition
-TE_mode = 'TE10';
 a = horn.width;
 b = horn.height;
+
+% positions: back wall, pin and half size of the horn aperture
+back.z = -horn.feed_length;
+pin.z  = back.z + pin.back_short;
+aperture.x = a/2 + sin(horn.angle(1))*horn.length;
+aperture.y = b/2 + sin(horn.angle(2))*horn.length;
+aperture.z = cos(max(horn.angle))*horn.length;
 
 %% FDTD Solver and Excitation Setup
 %% ---------------------------------
@@ -65,23 +76,25 @@ FDTD = SetBoundaryCond( FDTD, BC );
 %% CSXCAD Geometry and Mesh Initialization
 %% ----------------------------------------
 %% Build the Cartesian mesh that the FDTD solver will use throughout the
-%% simulation. Fixed mesh lines are placed at structural boundaries (simulation
-%% box edges and waveguide walls) to capture field discontinuities accurately;
-%% SmoothMeshLines fills the gaps with a gradual cell-size transition, keeping
-%% the maximum cell size at approximately lambda/15 to limit numerical dispersion.
+%% simulation. Fixed mesh lines are placed at the waveguide walls, the pin and
+%% the aperture; SmoothMeshLines fills the gaps with a gradual cell-size
+%% transition, keeping the maximum cell size at approximately lambda/20 to limit
+%% numerical dispersion. Every wall has one line only: a second one for the
+%% thickness would create very thin cells and with them a much smaller timestep.
 % currently, openEMS cannot automatically generate a mesh
-max_res = c0 / (f_stop) / unit / 15; % cell size: lambda/20
+max_res = c0 / (f_stop) / unit / 20; % cell size: lambda/20
 CSX = InitCSX();
 
-% create fixed lines for the simulation box, substrate and port
-mesh.x = [-SimBox(1)/2 -a/2 a/2 SimBox(1)/2];
+% free space around the antenna: half a wavelength and the PML
+space = c0/f0/unit/2 + 9*max_res;
+
+mesh.x = [-aperture.x-space -aperture.x -a/2 -pin.r pin.r a/2 aperture.x aperture.x+space];
 mesh.x = SmoothMeshLines( mesh.x, max_res, 1.4); % create a smooth mesh between specified fixed mesh lines
 
-mesh.y = [-SimBox(2)/2 -b/2 b/2 SimBox(2)/2];
+mesh.y = [-aperture.y-space -aperture.y -b/2 -b/2+pin.gap -b/2+pin.length b/2 aperture.y aperture.y+space];
 mesh.y = SmoothMeshLines( mesh.y, max_res, 1.4 );
 
-% create fixed lines for the simulation box and given number of lines inside the substrate
-mesh.z = [-horn.feed_length 0 SimBox(3)-horn.feed_length ];
+mesh.z = [back.z-space back.z pin.z-pin.r pin.z+pin.r 0 aperture.z aperture.z+space];
 mesh.z = SmoothMeshLines( mesh.z, max_res, 1.4 );
 
 CSX = DefineRectGrid( CSX, unit, mesh );
@@ -90,22 +103,28 @@ CSX = DefineRectGrid( CSX, unit, mesh );
 %% ---------------------
 %% Construct the horn as a PEC metal object composed of rectangular boxes
 %% (the closed feed waveguide section) and linearly-extruded polygons (the
-%% four flared opening panels). The flare angle directly controls the aperture
-%% area: a larger angle yields a wider aperture and therefore higher theoretical
-%% gain, but also increases the physical length needed to keep phase errors small.
+%% four flared opening panels). Normal metal would lose the thin walls on the
+%% mesh, those of the horn are tilted too, and the wave would pass through.
+%% With 'Seamless' they become closed surfaces on the nearest mesh planes.
+CSX = AddMetal(CSX, 'horn', 'Seamless', 1);
+
 % horn feed rect waveguide
-CSX = AddMetal(CSX, 'horn');
-start = [-a/2-horn.thickness -b/2 mesh.z(1)];
+start = [-a/2-horn.thickness -b/2 back.z];
 stop  = [-a/2                 b/2 0];
 CSX = AddBox(CSX,'horn',10,start,stop);
-start = [a/2+horn.thickness -b/2 mesh.z(1)];
+start = [a/2+horn.thickness -b/2 back.z];
 stop  = [a/2                 b/2 0];
 CSX = AddBox(CSX,'horn',10,start,stop);
-start = [-a/2-horn.thickness b/2+horn.thickness mesh.z(1)];
+start = [-a/2-horn.thickness b/2+horn.thickness back.z];
 stop  = [ a/2+horn.thickness b/2                0];
 CSX = AddBox(CSX,'horn',10,start,stop);
-start = [-a/2-horn.thickness -b/2-horn.thickness mesh.z(1)];
+start = [-a/2-horn.thickness -b/2-horn.thickness back.z];
 stop  = [ a/2+horn.thickness -b/2                0];
+CSX = AddBox(CSX,'horn',10,start,stop);
+
+% back wall
+start = [-a/2-horn.thickness -b/2-horn.thickness back.z-horn.thickness];
+stop  = [ a/2+horn.thickness  b/2+horn.thickness back.z];
 CSX = AddBox(CSX,'horn',10,start,stop);
 
 % horn opening
@@ -134,27 +153,29 @@ CSX = AddLinPoly( CSX, 'horn', 10, 0, -horn.thickness/2, p, horn.thickness, 'Tra
 % horn aperture
 A = (a + 2*sin(horn.angle(1))*horn.length)*unit * (b + 2*sin(horn.angle(2))*horn.length)*unit;
 
-%% Waveguide Port Excitation
-%% -------------------------
-%% Define a rectangular waveguide port that launches the TE10 mode into the
-%% feed section and simultaneously records the incident and reflected field
-%% amplitudes at every frequency. Setting the excitation flag to 1 designates
-%% this port as the signal source; the ratio of reflected to incident voltage
-%% waves directly gives the input reflection coefficient S11.
-start=[-a/2 -b/2 mesh.z(8) ];
-stop =[ a/2  b/2 mesh.z(1)+horn.feed_length/2 ];
-[CSX, port] = AddRectWaveGuidePort( CSX, 0, 1, start, stop, 2, a*unit, b*unit, TE_mode, 1);
+%% Coaxial Pin Feed
+%% ----------------
+%% The inner conductor of a coaxial connector reaches through the wide wall of
+%% the waveguide and excites the TE10 mode, whose electric field is maximum in
+%% the middle. The pin is a metal box, and the connector a short lumped port
+%% between the waveguide wall and the pin.
+start = [-pin.r -b/2         pin.z-pin.r];
+stop  = [ pin.r -b/2+pin.gap pin.z+pin.r];
+[CSX, port] = AddLumpedPort( CSX, 5, 1, feed.R, start, stop, [0 1 0], true);
+
+CSX = AddMetal(CSX, 'pin');
+start = [-pin.r -b/2+pin.gap    pin.z-pin.r];
+stop  = [ pin.r -b/2+pin.length pin.z+pin.r];
+CSX = AddBox(CSX,'pin',10,start,stop);
 
 %% Near-Field to Far-Field Transformation Box
 %% -------------------------------------------
 %% Place the NF2FF recording surface a few cells inside the PML boundaries
-%% so that it fully encloses the antenna. The bottom face is excluded via the
-%% Directions flag because the waveguide feed passes through it; including that
-%% face would capture conducted rather than radiated power and corrupt the
-%% far-field integral.
+%% so that it fully encloses the antenna. Only the fields at f0 are recorded;
+%% without 'Frequency' it is all fields over time, 3 MB become 300 MB.
 start = [mesh.x(9) mesh.y(9) mesh.z(9)];
 stop  = [mesh.x(end-8) mesh.y(end-8) mesh.z(end-8)];
-[CSX nf2ff] = CreateNF2FFBox(CSX, 'nf2ff', start, stop, 'Directions', [1 1 1 1 0 1]);
+[CSX nf2ff] = CreateNF2FFBox(CSX, 'nf2ff', start, stop, 'Frequency', f0);
 
 %% Simulation Output Directory
 %% ---------------------------
@@ -193,10 +214,10 @@ RunOpenEMS(Sim_Path, Sim_CSX);
 %% S-Parameter Post-Processing
 %% ----------------------------
 %% Calculate the port voltages and currents over the sampled frequency range to
-%% extract the input impedance and reflection coefficient S11. A deep S11 notch
-%% across the band confirms that the horn is well-matched to its rectangular
-%% waveguide feed, ensuring most of the input power is radiated rather than
-%% reflected back to the source.
+%% extract the input impedance and reflection coefficient S11. A low S11 across
+%% the band confirms that the pin is well-matched to the 50 Ohm feed, ensuring
+%% most of the input power is radiated rather than reflected back to the source.
+%% The ripple comes from the reflections of the pin and the horn adding up.
 freq = linspace(f_start,f_stop,201);
 
 port = calcPort(port, Sim_Path, freq);
@@ -205,11 +226,11 @@ Zin = port.uf.tot ./ port.if.tot;
 s11 = port.uf.ref ./ port.uf.inc;
 
 plot( freq/1e9, 20*log10(abs(s11)), 'k-', 'Linewidth', 2 );
-ylim([-60 0]);
+ylim([-40 0]);
 grid on
 title( 'reflection coefficient S_{11}' );
 xlabel( 'frequency f / GHz' );
-ylabel( 'reflection coefficient |S_{11}|' );
+ylabel( 'reflection coefficient |S_{11}| (dB)' );
 
 drawnow
 
@@ -218,8 +239,8 @@ drawnow
 %% Compute the far-field directivity patterns at phi=0 and phi=90 degrees using
 %% the tangential near-field data recorded on the NF2FF box. The reported Dmax
 %% and aperture efficiency quantify how closely the horn approaches its
-%% theoretical aperture gain, and comparing the two principal-plane cuts reveals
-%% the asymmetry introduced by different E- and H-plane flare angles.
+%% theoretical aperture gain. The cut at phi=0 is the H-plane, the one at phi=90
+%% degrees the E-plane.
 
 % calculate the far field at phi=0 degrees and at phi=90 degrees
 thetaRange = (0:2:359) - 180;

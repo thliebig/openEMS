@@ -2,13 +2,15 @@
 """
  Tutorials / Conical Horn Antenna
 
- A conical horn antenna fed by a circular waveguide, excited in its
- dominant TE11 mode.  Horn and feed are built as a single rotationally
- symmetric body from a cross-sectional polygon swept about the z-axis.
+ A conical horn antenna fed by a circular waveguide of a standard size (C 140),
+ excited in its dominant TE11 mode. Horn and feed are built as a single
+ rotationally symmetric body from a cross-sectional polygon swept about the
+ z-axis. The wall is only 0.15 mm thick, much thinner than a mesh cell, and is
+ modelled as seamless metal.
 
  Tested with
   - python 3.14
-  - openEMS v0.37
+  - openEMS v0.37+
 
  (c) 2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -27,25 +29,28 @@ from openEMS.physical_constants import *
 ## Define the length unit and all geometric parameters of the conical horn.
 ## `horn_radius` is the inner radius of the feeding circular waveguide; its
 ## value sets the TE11 cut-off frequency and therefore the useful bandwidth
-## of the antenna.
+## of the antenna. Here it is the standard size C 140 of IEC 60153-4, with an
+## inner diameter of 15.088 mm and a TE11 cut-off at 11.6 GHz.
 Sim_Path = os.path.join(tempfile.gettempdir(), 'Conical_Horn')
 print(f'{Sim_Path=}')
 
 post_proc_only = False
 unit = 1e-3     # all length in mm
 
-horn_radius      = 20                # feed waveguide inner radius
+horn_radius      = 15.088/2          # feed waveguide inner radius
 horn_length      = 50                # horn length in z-direction
-horn_feed_length = 50                # length of the circular feed waveguide
-horn_thickness   = 2                 # metal wall thickness
+horn_feed_length = 30                # length of the circular feed waveguide
+horn_thickness   = 0.15              # metal wall thickness, much thinner than a mesh cell
 horn_angle       = 20*np.pi/180      # horn opening angle
 
 # size of the simulation box
-SimBox = np.array([100, 100, 100])*2
+SimBox = np.array([100, 100, 80])
 
-# frequency range of interest
-f_start = 10e9
-f_stop  = 20e9
+# frequency range of interest, not too close to the cut-off: the mesh makes a
+# staircase of the round waveguide, which shifts the cut-off to 11.3 GHz. At
+# 12 GHz that changes the wave impedance a lot, and S11 would be far too low.
+f_start = 13e9
+f_stop  = 18e9
 
 # frequency of interest
 f0 = 15e9
@@ -89,13 +94,15 @@ z_lines = mesh.GetLines('z')
 ## Construct the metallic horn and its circular waveguide feed as a single
 ## rotationally-symmetric body. A cross-sectional polygon is defined in the
 ## (radial, z) plane and rotated 360 degrees about the z-axis using
-## AddRotPoly, which approximates the circular profile on the rectangular
-## FDTD grid. The aperture area `A` is precomputed here for use in the
-## aperture efficiency calculation during post-processing.
+## AddRotPoly. The wall is curved and much thinner than a mesh cell: normal
+## metal would be full of holes on the mesh and the wave would pass through.
+## With seamless=True it becomes a closed surface on the nearest mesh faces.
+## The aperture area `A` is precomputed here for use in the aperture
+## efficiency calculation during post-processing.
 #
 # AddRotPoly with norm_dir='x' takes the polygon in the y-z plane, so
 # points[0] is the radial distance from the z-axis and points[1] is z.
-horn = CSX.AddMetal('Conical_Horn')
+horn = CSX.AddMetal('Conical_Horn', seamless=True)
 
 r_out = horn_radius + horn_thickness
 r_ap  = horn_radius + np.sin(horn_angle)*horn_length   # inner aperture radius
@@ -131,10 +138,12 @@ Exc_dump.AddBox([-horn_radius, -horn_radius, z_lines[7]],
 ## Place a Huygens surface just inside the PML on five faces to record
 ## near-field data during the FDTD run. The bottom face (-z direction) is
 ## excluded because the waveguide feed reaches the lower simulation boundary,
-## making that face unsuitable for a Huygens surface.
+## making that face unsuitable for a Huygens surface. Only the fields at f0
+## are recorded; without `frequency` it is all fields over time, 3 MB become 200 MB.
 start = [x_lines[8],  y_lines[8],  z_lines[8]]
 stop  = [x_lines[-9], y_lines[-9], z_lines[-9]]
-nf2ff = FDTD.CreateNF2FFBox('nf2ff', start, stop, directions=[1, 1, 1, 1, 0, 1])
+nf2ff = FDTD.CreateNF2FFBox('nf2ff', start, stop, directions=[1, 1, 1, 1, 0, 1],
+                            frequency=[f0])
 
 ### Preview Geometry
 ## Open the AppCSXCAD viewer to inspect the mesh and geometry before
@@ -255,6 +264,8 @@ axis.plot_surface(x, y, z, cmap='viridis', linewidth=0, antialiased=True,
                   facecolors=plt.cm.viridis(E_far_normalized))
 axis.set_title(f'normalized 3D far field at {f0/1e9:.0f} GHz')
 axis.set_xlabel('x'); axis.set_ylabel('y'); axis.set_zlabel('z')
+# same scale on all axes, to see the real shape of the beam
+axis.set_xlim(-0.5, 0.5); axis.set_ylim(-0.5, 0.5); axis.set_zlim(0, 1)
 axis.set_box_aspect([1, 1, 1])
 
 # show all plots

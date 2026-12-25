@@ -3,7 +3,7 @@
 %
 % Tested with
 %  - Octave 11.3
-%  - openEMS v0.37
+%  - openEMS v0.37+
 %
 % (C) 2011-2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -16,28 +16,32 @@ clc
 %% Define the physical constants, length unit, and all geometric parameters
 %% of the conical horn. ``horn.radius`` is the inner radius of the feeding
 %% circular waveguide; its value sets the TE11 cut-off frequency and therefore
-%% the useful bandwidth of the antenna.
+%% the useful bandwidth of the antenna. Here it is the standard size C 140 of
+%% IEC 60153-4, with an inner diameter of 15.088 mm and a TE11 cut-off at 11.6 GHz.
 physical_constants;
 unit = 1e-3; % all length in mm
 
-% horn radius
-horn.radius  = 20;
+% inner radius of the feed waveguide
+horn.radius  = 15.088/2;
 % horn length in z-direction
 horn.length = 50;
 
-horn.feed_length = 50;
+horn.feed_length = 30;
 
-horn.thickness = 2;
+% wall thickness, much thinner than a mesh cell
+horn.thickness = 0.15;
 
 % horn opening angle
 horn.angle = 20*pi/180;
 
 % size of the simulation box
-SimBox = [100 100 100]*2;
+SimBox = [100 100 80];
 
-% frequency range of interest
-f_start =  10e9;
-f_stop  =  20e9;
+% frequency range of interest, not too close to the cut-off: the mesh makes a
+% staircase of the round waveguide, which shifts the cut-off to 11.3 GHz. At
+% 12 GHz that changes the wave impedance a lot, and S11 would be far too low.
+f_start =  13e9;
+f_stop  =  18e9;
 
 % frequency of interest
 f0 = 15e9;
@@ -61,7 +65,7 @@ FDTD = SetBoundaryCond( FDTD, BC );
 %% fills in the interior at roughly lambda/15 resolution to resolve the fields
 %% accurately without oversampling the free-space region.
 % currently, openEMS cannot automatically generate a mesh
-max_res = c0 / (f_stop) / unit / 15; % cell size: lambda/20
+max_res = c0 / (f_stop) / unit / 15; % cell size: lambda/15
 CSX = InitCSX();
 
 % create fixed lines for the simulation box, substrate and port
@@ -80,12 +84,14 @@ CSX = DefineRectGrid( CSX, unit, mesh );
 %% ---------------------
 %% Construct the metallic horn and its circular waveguide feed as a single
 %% rotationally-symmetric body. A cross-sectional polygon is defined in the
-%% x-z plane and rotated 360 degrees about the z-axis using ``AddRotPoly``,
-%% which approximates the circular profile on the rectangular FDTD grid.
+%% x-z plane and rotated 360 degrees about the z-axis using ``AddRotPoly``.
+%% The wall is curved and much thinner than a mesh cell: normal metal would be
+%% full of holes on the mesh and the wave would pass through. With ``Seamless``
+%% it becomes a closed surface on the nearest mesh faces.
 %% The aperture area ``A`` is precomputed here for use in the aperture
 %% efficiency calculation during post-processing.
 % horn + waveguide, defined by a rotational polygon
-CSX = AddMetal(CSX, 'Conical_Horn');
+CSX = AddMetal(CSX, 'Conical_Horn', 'Seamless', 1);
 p(1,1) = horn.radius+horn.thickness;   % x-coord point 1
 p(2,1) = -horn.feed_length;     % z-coord point 1
 p(1,end+1) = horn.radius+horn.thickness;   % x-coord point 1
@@ -129,10 +135,11 @@ CSX = AddBox(CSX,'Exc_dump',0,start,stop);
 %% Place a Huygens surface just inside the PML on five faces to record
 %% near-field data during the FDTD run. The bottom face (-z direction) is
 %% excluded because the waveguide feed reaches the lower simulation boundary,
-%% making that face unsuitable for a Huygens surface.
+%% making that face unsuitable for a Huygens surface. Only the fields at f0 are
+%% recorded; without ``Frequency`` it is all fields over time, 3 MB become 200 MB.
 start = [mesh.x(9) mesh.y(9) mesh.z(9)];
 stop  = [mesh.x(end-8) mesh.y(end-8) mesh.z(end-8)];
-[CSX nf2ff] = CreateNF2FFBox(CSX, 'nf2ff', start, stop, 'Directions', [1 1 1 1 0 1]);
+[CSX nf2ff] = CreateNF2FFBox(CSX, 'nf2ff', start, stop, 'Directions', [1 1 1 1 0 1], 'Frequency', f0);
 
 %% Simulation Folder Setup
 %% -----------------------
@@ -185,7 +192,7 @@ ylim([-60 0]);
 grid on
 title( 'reflection coefficient S_{11}' );
 xlabel( 'frequency f / GHz' );
-ylabel( 'reflection coefficient |S_{11}|' );
+ylabel( 'reflection coefficient |S_{11}| (dB)' );
 
 drawnow
 

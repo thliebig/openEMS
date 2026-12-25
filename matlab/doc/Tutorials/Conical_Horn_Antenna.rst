@@ -3,8 +3,9 @@
 Conical Horn Antenna
 ====================
 
-Simulate a conical horn antenna fed by a circular waveguide, compute its
-S-parameters and far-field radiation pattern, and evaluate aperture efficiency.
+Simulate a conical horn antenna fed by a circular waveguide of the standard
+size C 140, compute its S-parameters and far-field radiation pattern, and
+evaluate the aperture efficiency.
 
 **This tutorial covers:**
 
@@ -12,9 +13,12 @@ S-parameters and far-field radiation pattern, and evaluate aperture efficiency.
   **Cartesian** grid — even though the horn is rotationally symmetric, openEMS
   uses a rectangular mesh throughout; the circular profile is approximated by
   the rotational polygon
+* A curved wall much thinner than a mesh cell, as seamless metal, see
+  :ref:`concept_seamless_metal`
 * Circular waveguide port (``AddCircWaveGuidePort``, TE11 mode) with
   ``horn.radius`` set to the circular waveguide (feed) radius
-* Simulation time: < 10 min; far-field calculations: ~1 hour
+* Far-field pattern, directivity and aperture efficiency via NF2FF, from fields
+  recorded at one frequency only
 * Note: the z-mesh does not extend to ``-SimBox/2`` but starts at
   ``-horn.feed_length`` — the mesh only covers the actual structure
 
@@ -26,30 +30,13 @@ Octave/Matlab Script
 Images
 ------
 
-.. figure:: images/Conical-horn-model.png
-    :width: 80%
-    :alt: Conical horn model
+.. figure:: images/Conical_Horn_Antenna_Structure.png
+    :width: 100%
+    :alt: The conical horn as drawn and its metal on the mesh
 
-    Conical horn geometry with circular waveguide feed (AppCSXCAD)
-
-.. figure:: images/Conical-horn-xsection.png
-    :width: 80%
-    :alt: Cross-section of the conical horn
-
-    Cross-section showing the rotational polygon that defines the horn wall
-
-.. figure:: images/Conical-horn-mesh.png
-    :width: 80%
-    :alt: Mesh in the x-z plane
-
-    Cartesian mesh in the x-z plane — note the mesh starts at
-    ``-horn.feed_length`` in z, not at the SimBox boundary
-
-.. figure:: images/Conical-horn-gridding.png
-    :width: 80%
-    :alt: Detail of mesh gridding near the aperture
-
-    Mesh detail near the aperture edge
+    Conical horn and circular waveguide feed, swept from a single
+    cross-sectional polygon, and its metal as openEMS uses it: closed, on the
+    nearest mesh planes
 
 .. figure:: images/Conical_Horn_Antenna_S11.png
     :width: 80%
@@ -61,7 +48,8 @@ Images
     :width: 80%
     :alt: 2D polar farfield at 15 GHz
 
-    2D polar far-field pattern at 15 GHz
+    2D polar far-field pattern at 15 GHz, 16.4 dBi at its maximum. With normal
+    instead of seamless metal only 7.5 dBi are left.
 
 .. figure:: images/Conical_Horn_Antenna_RadPattern.png
     :width: 80%
