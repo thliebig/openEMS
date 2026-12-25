@@ -140,7 +140,7 @@ class Test_BoundaryConditions(unittest.TestCase):
         self.fdtd.SetBoundaryCond([0, 0, 0, 0, 0, 0])
 
     def test_int_mixed(self):
-        self.fdtd.SetBoundaryCond([0, 1, 2, 3, 0, 1])
+        self.fdtd.SetBoundaryCond([0, 1, 2, 3, np.int64(0), np.int32(1)])
 
     def test_string_pec(self):
         self.fdtd.SetBoundaryCond(['PEC', 'PEC', 'PEC', 'PEC', 'PEC', 'PEC'])
@@ -168,9 +168,10 @@ class Test_BoundaryConditions(unittest.TestCase):
         with self.assertRaises(Exception):
             self.fdtd.SetBoundaryCond([0, 0, 0, 0, 0, 0, 0])
 
-    def test_unknown_string_raises(self):
-        with self.assertRaises(Exception):
-            self.fdtd.SetBoundaryCond(['PEC', 'PEC', 'PEC', 'PEC', 'PEC', 'UNKNOWN'])
+    def test_invalid_raises(self):
+        for bc in ('UNKNOWN', 'PML', 'PML_x', 'PML_-8', 'mur', -1, 4, 2.0, None):
+            with self.subTest(bc=bc), self.assertRaisesRegex(ValueError, "ymin.*'PML_8'"):
+                self.fdtd.SetBoundaryCond(['PEC', 'PEC', bc, 'PEC', 'PEC', 'PEC'])
 
 
 class Test_LibraryArguments(unittest.TestCase):

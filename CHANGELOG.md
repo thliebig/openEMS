@@ -94,6 +94,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   the reason and returned a number, and the script went on.
 - C++: `openEMS::SetupFDTD()` throws a `std::runtime_error` with the reason if
   the setup fails, instead of returning a number.
+- Python: `SetBoundaryCond()` rejects numbers that are not a boundary
+  condition, and its error names the entry and the valid values.
 
 ### Fixed
 

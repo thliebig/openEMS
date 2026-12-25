@@ -346,24 +346,22 @@ cdef class openEMS:
         * 0 or 'PEC' : perfect electric conductor (default)
         * 1 or 'PMC' : perfect magnetic conductor, useful for symmetries
         * 2 or 'MUR' : simple MUR absorbing boundary conditions
-        * 3 or 'PML_8' : PML absorbing boundary conditions
+        * 3 or 'PML_8' : PML absorbing boundary conditions, 8 cells deep; 'PML_<cells>' for another depth
 
-        :param BC: (8,) array or list -- see options above
+        :param BC: (6,) array or list -- xmin, xmax, ymin, ymax, zmin, zmax, see options above
         """
         if not len(BC)==6:
-            raise Exception('Invalid boundary condition size!')
-        for n in range(len(BC)):
-            if type(BC[n])==int:
-                self.thisptr.Set_BC_Type(n, BC[n])
-                continue
-            if BC[n] in ['PEC', 'PMC', 'MUR']:
-                self.thisptr.Set_BC_Type(n, ['PEC', 'PMC', 'MUR'].index(BC[n]))
-                continue
-            if BC[n].startswith('PML_'):
-                size = int(BC[n].strip('PML_'))
-                self.thisptr.Set_BC_PML(n, size)
-                continue
-            raise Exception('Unknown boundary condition')
+            raise ValueError('SetBoundaryCond: needs 6 entries (xmin, xmax, ymin, ymax, zmin, zmax), got {}'.format(len(BC)))
+        for n, bc in enumerate(BC):
+            if isinstance(bc, (int, np.integer)) and 0<=bc<=3:
+                self.thisptr.Set_BC_Type(n, bc)
+            elif bc in ('PEC', 'PMC', 'MUR'):
+                self.thisptr.Set_BC_Type(n, ('PEC', 'PMC', 'MUR').index(bc))
+            elif isinstance(bc, str) and bc.startswith('PML_') and bc[4:].isdigit():
+                self.thisptr.Set_BC_PML(n, int(bc[4:]))
+            else:
+                raise ValueError("SetBoundaryCond: {} is {!r}, needs 'PEC', 'PMC', 'MUR', 'PML_8' (or another number of "
+                                 "cells) or 0..3".format(('xmin', 'xmax', 'ymin', 'ymax', 'zmin', 'zmax')[n], bc))
 
     def AddLumpedPort(self, port_nr, R, start, stop, p_dir, excite=0, **kw):
         """ AddLumpedPort(port_nr, R, start, stop, p_dir, excite=0, **kw)
