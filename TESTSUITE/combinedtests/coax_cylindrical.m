@@ -13,11 +13,8 @@ function pass = coax_cylindrical(varargin)
 %   - the TEM mode is rotationally symmetric, so the voltage does not depend
 %     on alpha at all -- that is what breaks first if the duplicated mesh line
 %     of a closed alpha range is mishandled
-%
-% Not checked here: the characteristic impedance. It needs a current probe
-% around the inner conductor, and such a probe reports one alpha cell too
-% little on a closed cylindrical mesh (ZL comes out a factor N/(N-1) high for
-% N alpha cells, measured over N = 8..64). Add the check once that is fixed.
+%   - ZL = Z0/(2*pi)*log(r_o/r_i), with a current probe all around the inner
+%     conductor: from the first alpha line, and from half a turn before it
 %
 % See ts_options for the accepted options.
 %
@@ -35,6 +32,7 @@ physical_constants;
 % LIMITS
 limit_beta     = 0.01;   % 1% on the propagation constant
 limit_profile  = 0.01;   % 1% on the radial voltage distribution
+limit_ZL       = 0.01;   % 1% on the characteristic impedance
 limit_symmetry = 1e-9;   % the rotational symmetry is exact, not approximate
 if ~isempty(strfind(opt.openEMS_opts, '--engine=cpu'))
     % the CPU engine factorises its coefficients into per-line mesh factors, rounded in single
@@ -85,6 +83,12 @@ CSX = AddBox(CSX, 'u1_part', 0, [coax_rad_i 0 z1], [coax_rad_p 0 z1]);
 CSX = AddProbe(CSX, 'u2', 0);           % full gap, further down the line
 CSX = AddBox(CSX, 'u2', 0, [coax_rad_i 0 z2], [coax_rad_o 0 z2]);
 
+%% current probes around the inner conductor, half a cell before and behind u1
+CSX = AddProbe(CSX, 'i1', 1);
+CSX = AddBox(CSX, 'i1', 0, [0 0 z1-5], [coax_rad_p 2*pi z1-5]);
+CSX = AddProbe(CSX, 'i2', 1);
+CSX = AddBox(CSX, 'i2', 0, [0 -pi z1+5], [coax_rad_p pi z1+5]);
+
 %% run
 WriteOpenEMS([Sim_Path '/' Sim_CSX], FDTD, CSX);
 Settings.LogFile = [Sim_Path '/openEMS.log'];
@@ -97,6 +101,9 @@ u1      = U.FD{1}.val;
 u1_rot  = U.FD{2}.val;
 u1_part = U.FD{3}.val;
 u2      = U.FD{4}.val;
+
+I  = ReadUI({'i1','i2'}, Sim_Path, f);
+ZL = u1 ./ (0.5*(I.FD{1}.val + I.FD{2}.val));
 
 % the line ends in a PML, so u2/u1 is the phase delay of a forward travelling
 % wave over the distance between the two probes
@@ -127,6 +134,9 @@ pass = ts_check_rel('TEM propagation, beta = k0', phase_meas, phase_ref, limit_b
 
 pass = ts_check_rel('radial voltage distribution follows log(r)', ...
                     profile, profile_ref, limit_profile) && pass;
+
+pass = ts_check_rel('characteristic impedance', real(ZL), ...
+                    Z0/(2*pi)*log(coax_rad_o/coax_rad_i), limit_ZL) && pass;
 
 sym_err = max(abs(u1_rot./u1 - 1));
 pass = ts_check('TEM mode is rotationally symmetric', sym_err <= limit_symmetry, ...

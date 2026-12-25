@@ -103,24 +103,27 @@ double ProcessCurrent::CalcIntegral()
 	{
 		const Engine* Eng = EI_FDTD->GetFDTDEngine();
 
+		// a box all around a closed mesh has no ends in y (alpha): no currents along them, but the y-current of every line
+		const bool closed = IsClosed(1);
+		const unsigned int startY = closed ? start[1] : start[1]+1;
 
 		switch (m_normDir)
 		{
 		case 0:
 			//y-current
 			if (m_stop_inside[0] && m_start_inside[2])
-				for (unsigned int i=start[1]+1; i<=stop[1]; ++i)
+				for (unsigned int i=startY; i<=stop[1]; ++i)
 					current+=Eng->GetCurr(1,stop[0],i,start[2]);
 			//z-current
-			if (m_stop_inside[0] && m_stop_inside[1])
+			if (m_stop_inside[0] && m_stop_inside[1] && !closed)
 				for (unsigned int i=start[2]+1; i<=stop[2]; ++i)
 					current+=Eng->GetCurr(2,stop[0],stop[1],i);
 			//y-current
 			if (m_start_inside[0] && m_stop_inside[2])
-				for (unsigned int i=start[1]+1; i<=stop[1]; ++i)
+				for (unsigned int i=startY; i<=stop[1]; ++i)
 					current-=Eng->GetCurr(1,start[0],i,stop[2]);
 			//z-current
-			if (m_start_inside[0] && m_start_inside[1])
+			if (m_start_inside[0] && m_start_inside[1] && !closed)
 				for (unsigned int i=start[2]+1; i<=stop[2]; ++i)
 					current-=Eng->GetCurr(2,start[0],start[1],i);
 			break;
@@ -144,20 +147,20 @@ double ProcessCurrent::CalcIntegral()
 			break;
 		case 2:
 			//x-current
-			if (m_start_inside[1] && m_start_inside[2])
+			if (m_start_inside[1] && m_start_inside[2] && !closed)
 				for (unsigned int i=start[0]+1; i<=stop[0]; ++i)
 					current+=Eng->GetCurr(0,i,start[1],start[2]);
 			//y-current
 			if (m_stop_inside[0] && m_start_inside[2])
-				for (unsigned int i=start[1]+1; i<=stop[1]; ++i)
+				for (unsigned int i=startY; i<=stop[1]; ++i)
 					current+=Eng->GetCurr(1,stop[0],i,start[2]);
 			//x-current
-			if (m_stop_inside[1] && m_stop_inside[2])
+			if (m_stop_inside[1] && m_stop_inside[2] && !closed)
 				for (unsigned int i=start[0]+1; i<=stop[0]; ++i)
 					current-=Eng->GetCurr(0,i,stop[1],stop[2]);
 			//y-current
 			if (m_start_inside[0] && m_stop_inside[2])
-				for (unsigned int i=start[1]+1; i<=stop[1]; ++i)
+				for (unsigned int i=startY; i<=stop[1]; ++i)
 					current-=Eng->GetCurr(1,start[0],i,stop[2]);
 			break;
 		default:
