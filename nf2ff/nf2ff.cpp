@@ -383,6 +383,9 @@ bool nf2ff::AnalyseFile(string E_Field_file, string H_Field_file)
 	for (int n=0;n<3;++n)
 		delete[] H_lines[n];
 
+	m_DataIDs.push_back(E_file.ReadDataID());
+	m_DataIDs.push_back(H_file.ReadDataID());
+
 	bool closedAlpha = false;
 	if (E_meshType==1)
 		E_file.ReadAttribute("/Mesh", "closed_alpha", closedAlpha, true);
@@ -685,6 +688,10 @@ bool nf2ff::Write2HDF5(string filename)
 
 	//write frequency attribute
 	hdf_file.WriteAttribute("/nf2ff", "Frequency",m_freq);
+
+	//what this result was calculated from
+	if (m_DataIDs.size()>0)
+		hdf_file.WriteAttribute("/nf2ff", "RecordedDataIDs", m_DataIDs);
 
 	buffer = new double[m_freq.size()];
 	//write radiated power attribute

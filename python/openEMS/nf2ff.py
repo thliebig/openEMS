@@ -106,7 +106,8 @@ class nf2ff:
         :param radius: float -- Radius to calculate the far-field (default is 1m)
         :param center: (3,) array -- phase center, must be inside the recording box
         :param outfile: str -- File to save results in. (defaults to recording name)
-        :param read_cached: bool -- enable/disable read already existing results (default on)
+        :param read_cached: bool -- use the result stored in the file, if it is the requested one and the
+            recorded fields are still the same files (default on). Otherwise it is calculated and stored again.
         :param verbose: int -- set verbose level (default 0)
 
         :returns: nf2ff_results class instance
@@ -126,7 +127,20 @@ class nf2ff:
             fn = os.path.join(sim_path, self.name + '.h5')
         else:
             fn = os.path.join(sim_path,  outfile)
-        if  not read_cached or not os.path.exists(fn):
+        files = self._RecordedFiles(sim_path)
+        current = [self._DataID(f) for pair in files for f in pair if os.path.exists(f)]
+        try:
+            result = nf2ff_results(fn)
+        except (OSError, KeyError):     # there is none, or it was not completed
+            result = None
+        # the result was calculated from the recorded fields that are (still) there, unless one has no ID
+        stored = [] if result is None or result.recorded is None else list(result.recorded)
+        unchanged = len(stored)>0 and all(i and i in stored for i in current)
+        if not (read_cached and unchanged and self._IsRequested(result, radius)):
+            deleted = unchanged and len(current)<len(stored)
+            if deleted or len(current)==0:
+                raise FileNotFoundError('CalcNF2FF: {} fields recorded for "{}" in "{}", run the simulation first (with the same sim_path)'.format(
+                                        'not all' if deleted else 'no', self.name, os.path.abspath(sim_path)))
             nfc = _nf2ff._nf2ff(self.freq, np.deg2rad(theta), np.deg2rad(phi), center, verbose=verbose)
 
             for ny in range(3):
@@ -135,26 +149,42 @@ class nf2ff:
 
             nfc.SetRadius(radius)
 
-            for n in range(6):
-                fn_e = os.path.join(sim_path, self.e_file + '_{}.h5'.format(n))
-                fn_h = os.path.join(sim_path, self.h_file + '_{}.h5'.format(n))
-                if os.path.exists(fn_e) and os.path.exists(fn_h):
-                    if not nfc.AnalyseFile(fn_e, fn_h):
-                        raise Exception('CalcNF2FF:: Unable to analyse files!')
+            for fn_e, fn_h in files:
+                if not nfc.AnalyseFile(fn_e, fn_h):
+                    raise RuntimeError('CalcNF2FF: unable to analyse "{}" and "{}"'.format(fn_e, fn_h))
 
-            nfc.Write2HDF5(fn)
-
-        result = nf2ff_results(fn)
-        if result.phi is not None:
-            if not np.abs((result.r-radius)/radius)<1e-6:
-                raise Exception('Radius does not match. Did you read an invalid cached result? Try "read_cached=False"')
-            if not utilities.Check_Array_Equal(np.rad2deg(result.theta), self.theta, 1e-4):
-                raise Exception('Theta array does not match. Did you read an invalid cached result? Try "read_cached=False"')
-            if not utilities.Check_Array_Equal(np.rad2deg(result.phi), self.phi, 1e-4):
-                raise Exception('Phi array does not match. Did you read an invalid cached result? Try "read_cached=False"')
-            if not utilities.Check_Array_Equal(result.freq, self.freq, 1e-6, relative=True):
-                raise Exception('Frequency array does not match. Did you read an invalid cached result? Try "read_cached=False"')
+            if not nfc.Write2HDF5(fn):
+                raise RuntimeError('CalcNF2FF: unable to write "{}"'.format(fn))
+            with h5py.File(fn, 'a') as h5_file:
+                h5_file['nf2ff'].attrs['Center'] = center
+                h5_file['nf2ff'].attrs['Mirror'] = self.mirror
+            result = nf2ff_results(fn)
         return result
+
+    def _RecordedFiles(self, sim_path):
+        """ The E- and H-field file of each recorded face. A face outside of the mesh has none. """
+        num = np.count_nonzero(self.directions)
+        # openEMS numbers the boxes of a dump, but not a single one
+        numbers = [''] if num==1 else ['_{}'.format(n) for n in range(num)]
+        files = [[os.path.join(sim_path, '{}{}.h5'.format(name, nr)) for name in (self.e_file, self.h_file)] for nr in numbers]
+        return [f for f in files if os.path.exists(f[0]) or os.path.exists(f[1])]
+
+    @staticmethod
+    def _DataID(fn):
+        """ The ID of the data in a file, openEMS changes it with every write. Empty for a file of openEMS v0.37 or older. """
+        try:
+            with h5py.File(fn, 'r') as h5_file:
+                return h5_file.attrs.get('data_id', b'')
+        except OSError:     # not a complete file, AnalyseFile() will say so
+            return b''
+
+    def _IsRequested(self, result, radius):
+        """ Whether the *result* is for these angles, frequencies, ... """
+        return (np.array_equal(result.center, self.center) and np.array_equal(result.mirror, self.mirror)
+                and np.abs((result.r-radius)/radius)<1e-6
+                and utilities.Check_Array_Equal(np.rad2deg(result.theta), self.theta, 1e-4)
+                and utilities.Check_Array_Equal(np.rad2deg(result.phi), self.phi, 1e-4)
+                and utilities.Check_Array_Equal(result.freq, self.freq, 1e-6, relative=True))
 
 class nf2ff_results:
     """
@@ -168,6 +198,9 @@ class nf2ff_results:
     * `phi`  : phi angles
     * `r`    : radius
     * `freq` : frequencies
+    * `center`: phase center, None in a file not written by CalcNF2FF
+    * `mirror`: boundary mirroring, None in a file not written by CalcNF2FF
+    * `recorded`: `data_id` of each file with recorded fields, None in a file of openEMS v0.37 or older
     * `Dmax` : directivity over frequency
     * `Prad` : total radiated power over frequency
 
@@ -191,6 +224,9 @@ class nf2ff_results:
 
             self.Dmax = np.array(data.attrs['Dmax'])
             self.Prad = np.array(data.attrs['Prad'])
+            self.center = data.attrs.get('Center')
+            self.mirror = data.attrs.get('Mirror')
+            self.recorded = data.attrs.get('RecordedDataIDs')
 
             THETA, PHI = np.meshgrid(self.theta, self.phi, indexing='ij')
             cos_phi = np.cos(PHI)

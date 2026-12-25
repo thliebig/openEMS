@@ -43,6 +43,7 @@ public:
 	nf2ff(std::vector<float> freq, std::vector<float> theta, std::vector<float> phi, std::vector<float> center, unsigned int numThreads=0);
 	~nf2ff();
 
+	//! Add the far field of a recorded plane; Write2HDF5() stores the data_id of its files with the result
 	bool AnalyseFile(std::string E_Field_file, std::string H_Field_file);
 
 	void SetRadius(float radius);
@@ -77,6 +78,7 @@ protected:
 	int m_Verbose;
 	bool m_legacy_fmt;
 	std::vector<nf2ff_calc*> m_nf2ff;
+	std::vector<std::string> m_DataIDs; //!< of each file read by AnalyseFile(), E and H in turn
 };
 
 #endif // NF2FF_H

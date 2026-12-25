@@ -42,7 +42,7 @@ cdef class _nf2ff:
         if not os.path.exists(e_file):
             raise Exception('File "{}" does not exist'.format(e_file))
         if not os.path.exists(h_file):
-            raise Exception('File "{}" does not exist'.format(e_file))
+            raise Exception('File "{}" does not exist'.format(h_file))
         cdef string e_fn = e_file.encode('UTF-8')
         cdef string h_fn = h_file.encode('UTF-8')
         with nogil:

@@ -21,11 +21,13 @@
 import os
 import tempfile
 import unittest
+import uuid
 import numpy as np
 import h5py
 
+from CSXCAD import ContinuousStructure
 from openEMS import _nf2ff
-from openEMS.nf2ff import nf2ff_results
+from openEMS.nf2ff import nf2ff, nf2ff_results
 from openEMS.physical_constants import C0, Z0
 
 N_THETA, N_PHI, N_FREQ = 5, 3, 2   # all different, so a wrong axis order shows
@@ -179,10 +181,12 @@ class TestTransform(unittest.TestCase):
         f = -1j*k*Z0/(4*np.pi)*np.exp(-1j*k)
         return f*np.sum(N*t_hat, axis=0), f*np.sum(N*p_hat, axis=0)
 
-    def write_dump(self, name, lines, fields, cylinder, closed):
+    def write_dump(self, name, lines, fields, cylinder, closed, data_id=True):
         fn = os.path.join(self.tmp.name, name)
         with h5py.File(fn, 'w') as h5:
             h5.attrs['openEMS_HDF5_version'] = np.float64(0.3)
+            if data_id:
+                h5.attrs['data_id'] = np.bytes_(str(uuid.uuid4()))
             for axis, l in zip(('rho', 'alpha', 'z') if cylinder else 'xyz', lines):
                 h5['Mesh/' + axis] = l
             if cylinder:
@@ -237,6 +241,69 @@ class TestTransform(unittest.TestCase):
             P_rad = trapz(trapz(U.T, self.phi)*np.sin(self.theta), self.theta)
             np.testing.assert_allclose(res.Prad[n], P_rad, rtol=0.01)
             np.testing.assert_allclose(res.Dmax[n], 4*np.pi*np.max(U)/P_rad, rtol=0.02)
+
+    def record(self, names, faces, moment, data_id=True):
+        """ The dumps of the near field on the *faces* (axis, index of the line) of a box, as a simulation writes them """
+        lines = [np.linspace(-0.2, 0.8, 11)*self.lam]*3
+        for name, (axis, idx) in zip(names, faces):
+            face = [l if n!=axis else l[[idx]] for n, l in enumerate(lines)]
+            r = np.array(np.meshgrid(*face, indexing='ij'))
+            EH = [self.near_field(r, [(self.pos, moment)], 2*np.pi*f/C0) for f in self.freq]
+            for field, F in zip('EH', zip(*EH)):
+                self.write_dump('nf2ff_{}{}.h5'.format(field, name), face, F, False, False, data_id)
+
+    def calc(self, directions=(1,)*6, theta=(0, 90), phi=(0, 90), **kw):
+        box = nf2ff(ContinuousStructure(), 'nf2ff', [0]*3, [1]*3, directions=directions)
+        return box.CalcNF2FF(self.tmp.name, self.freq, theta, phi, **kw)
+
+    def test_stored_result(self):
+        """ A stored result is used again only if it is the requested one, of the same recorded fields """
+        names, faces = ['_{}'.format(n) for n in range(6)], [(n, i) for n in range(3) for i in (0, -1)]
+        self.record(names, faces, self.moment)
+        first = self.calc()
+        stored = os.stat(first.fn).st_mtime_ns
+        self.assertEqual(self.calc().Prad.tolist(), first.Prad.tolist())
+        self.assertEqual(os.stat(first.fn).st_mtime_ns, stored)
+
+        center = [0.1, 0, 0]
+        moved = self.calc(center=center)
+        np.testing.assert_array_equal(moved.E_theta, self.calc(center=center, read_cached=False).E_theta)
+        self.assertGreater(np.max(np.abs(np.angle(moved.E_theta[0]/first.E_theta[0]))), 0.1)
+        self.assertEqual(self.calc(theta=[30, 60, 90]).E_theta[0].shape, (3, 2))
+
+        # another simulation in the same folder
+        self.calc()
+        self.record(names, faces, 2*self.moment)
+        np.testing.assert_allclose(self.calc().Prad, 4*first.Prad, rtol=1e-5)
+
+        # the recorded fields are large, and not needed for the stored result: for any other one they are, all of them
+        for name in names:
+            for field in 'EH':
+                os.remove(os.path.join(self.tmp.name, 'nf2ff_{}{}.h5'.format(field, name)))
+                with self.subTest(deleted=field+name):
+                    np.testing.assert_allclose(self.calc().Prad, 4*first.Prad, rtol=1e-5)
+                    with self.assertRaisesRegex(FileNotFoundError, 'fields recorded for "nf2ff"'):
+                        self.calc(theta=[45, 60])
+
+        # fields without an ID, recorded by an older openEMS, can have changed at any time
+        for moment in (self.moment, 2*self.moment):
+            self.record(names, faces, moment, data_id=False)
+            Prad = self.calc().Prad
+        np.testing.assert_allclose(Prad, 4*first.Prad, rtol=1e-5)
+
+    def test_recorded_faces(self):
+        """ Only the faces of this box count, and without any there is no result """
+        with self.assertRaisesRegex(FileNotFoundError, 'no fields recorded for "nf2ff"'):
+            self.calc()
+        # a single box has no number in the file name; the numbered file is left over from another simulation
+        self.record(['', '_0'], [(2, -1), (2, 0)], self.moment)
+        upper = self.calc(directions=[0, 0, 0, 0, 0, 1])
+        nfc = _nf2ff._nf2ff(self.freq, np.deg2rad([0, 90]), np.deg2rad([0, 90]), [0, 0, 0])
+        self.assertTrue(nfc.AnalyseFile(*[os.path.join(self.tmp.name, n) for n in ('nf2ff_E.h5', 'nf2ff_H.h5')]))
+        nfc.Write2HDF5(os.path.join(self.tmp.name, 'ref.h5'))
+        ref = nf2ff_results(os.path.join(self.tmp.name, 'ref.h5'))
+        self.assertGreater(ref.Prad[0], 0)
+        np.testing.assert_array_equal(upper.E_theta, ref.E_theta)
 
     def test_box(self):
         lines = [np.linspace(-0.2, 0.8, 41)*self.lam]*3

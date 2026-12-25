@@ -167,6 +167,11 @@ to what a user notices, in a few lines; the details belong in the commit.
   curved sheets, instead of being modelled as a flat sheet. On a flat open
   polyhedron in a mesh plane, e.g. from an STL file, it gets the sheet model
   instead of PEC.
+- Python: `CalcNF2FF()` returned the stored far field also after another
+  simulation in the same folder or for another phase center. It is now
+  calculated again unless it is the requested one and the recorded fields are
+  unchanged. Without recorded fields it raises an error, before the directivity
+  was 0. A recording box with a single face works.
 
 ### Build
 
