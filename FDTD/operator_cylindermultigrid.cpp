@@ -104,16 +104,15 @@ double Operator_CylinderMultiGrid::GetNumberCells() const
 	return (double)(numLines[0]-m_Split_Pos)*numLines[1]*numLines[2] + m_InnerOp->GetNumberCells();
 }
 
-bool Operator_CylinderMultiGrid::SetupCSXGrid(CSRectGrid* grid)
+void Operator_CylinderMultiGrid::SetupCSXGrid(CSRectGrid* grid)
 {
-	if (Operator_Cylinder::SetupCSXGrid(grid)==false)
-		return false;
+	Operator_Cylinder::SetupCSXGrid(grid);
 
 	// make this multigrid use the larger timestep by method 3, since no r==0 singularity can be part of this engine
 	m_TimeStepVar = 3;
 
 	if ((numLines[1]-CC_closedAlpha)%2 != 1)
-		throw std::runtime_error("Operator_CylinderMultiGrid::SetupCSXGrid: Error, number of lines in alpha direction must be odd... found: " + std::to_string(numLines[1]));
+		throw std::runtime_error("the multi grid needs an odd number of mesh lines in alpha, it has " + std::to_string(numLines[1]-CC_closedAlpha));
 
 	m_Split_Pos = 0;
 	for (unsigned int n=0; n<numLines[0]; ++n)
@@ -128,17 +127,12 @@ bool Operator_CylinderMultiGrid::SetupCSXGrid(CSRectGrid* grid)
 		}
 	}
 	if ((m_Split_Pos<4) || (m_Split_Pos>numLines[0]-4))
-	{
-		cerr << "Operator_CylinderMultiGrid::SetupCSXGrid: Error, split invalid..." << endl;
-		return false;
-	}
-	return true;
+		throw std::runtime_error("the multi grid needs at least 4 mesh lines in r on both sides of its radius");
 }
 
-bool Operator_CylinderMultiGrid::SetGeometryCSX(ContinuousStructure* geo)
+void Operator_CylinderMultiGrid::SetGeometryCSX(ContinuousStructure* geo)
 {
-	if (Operator_Cylinder::SetGeometryCSX(geo)==false)
-		return false;
+	Operator_Cylinder::SetGeometryCSX(geo);
 
 	CSRectGrid* grid = geo->GetGrid();
 
@@ -149,8 +143,7 @@ bool Operator_CylinderMultiGrid::SetGeometryCSX(ContinuousStructure* geo)
 	for (unsigned int n=0; n<numLines[1]; n+=2)
 		grid->AddDiscLine(1,discLines[1][n]);
 
-	if (m_InnerOp->SetGeometryCSX(CSX)==false)
-		return false;
+	m_InnerOp->SetGeometryCSX(CSX);
 
 	//restore grid to original mesh
 	grid->ClearLines(0);
@@ -159,8 +152,6 @@ bool Operator_CylinderMultiGrid::SetGeometryCSX(ContinuousStructure* geo)
 		grid->AddDiscLine(0,discLines[0][n]);
 	for (unsigned int n=0; n<numLines[1]; ++n)
 		grid->AddDiscLine(1,discLines[1][n]);
-
-	return true;
 }
 
 void Operator_CylinderMultiGrid::Init()

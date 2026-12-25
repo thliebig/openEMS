@@ -82,7 +82,7 @@ reports its result instead of dying in `figure()`. Override any of it:
 
 | group | |
 |---|---|
-| `unittests/` | pure `matlab/` code, no simulation — runs in milliseconds |
+| `unittests/` | the `matlab/` code, no simulation — runs in milliseconds |
 | `probes/` | probes and dumps against each other |
 | `combinedtests/` | the full simulator against analytic results |
 | `enginetests/` | the engines against each other |

@@ -35,7 +35,7 @@ class Operator_Base
 public:
 	virtual ~Operator_Base();
 
-	virtual bool SetGeometryCSX(ContinuousStructure* geo);
+	virtual void SetGeometryCSX(ContinuousStructure* geo);
 	virtual ContinuousStructure* GetGeometryCSX() const {return CSX;}
 
 	//! Get the timestep used by this operator

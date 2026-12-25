@@ -234,7 +234,8 @@ static std::unique_ptr<Operator> Setup(Model& m, Excitation& exc, bool seamless)
 	op->SetEngineType(Engine_Types::BASIC);
 	op->SetSeamlessMetal(seamless);
 	op->AddExtension(new Operator_Ext_Excitation(op.get()));
-	if (!op->SetGeometryCSX(&m.csx) || (op->CalcECOperator()!=0))
+	op->SetGeometryCSX(&m.csx);
+	if (op->CalcECOperator()!=0)
 	{
 		check(false, "operator setup");
 		op.reset();

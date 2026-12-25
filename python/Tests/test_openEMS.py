@@ -421,7 +421,8 @@ class Test_Run(unittest.TestCase):
         # too little free memory for the fields of the mesh stops the setup before the build, unless told not to check
         os.environ['OPENEMS_AVAILABLE_MEMORY'] = '1000'   # bytes; the 605 nodes need at least 24 each
         try:
-            self.assertNotEqual(self.fdtd.Run(os.path.join(self.tmp.name, 'a'), setup_only=True, verbose=0), 0)
+            with self.assertRaisesRegex(RuntimeError, 'GiB of memory'):
+                self.fdtd.Run(os.path.join(self.tmp.name, 'a'), setup_only=True, verbose=0)
             fdtd = openEMS(NrTS=10)
             fdtd.SetGaussExcite(1e9, 1e9)
             fdtd.SetBoundaryCond(['PEC'] * 6)
@@ -429,6 +430,32 @@ class Test_Run(unittest.TestCase):
             self.assertEqual(fdtd.Run(os.path.join(self.tmp.name, 'b'), setup_only=True, verbose=0, no_memory_check=True), 0)
         finally:
             os.environ.pop('OPENEMS_AVAILABLE_MEMORY', None)
+
+    def test_failed_setup_raises(self):
+        # with the reason, and not as a return value a script does not look at
+        def run(excite=True, csx=None, NrTS=10, **kw):
+            fdtd = openEMS(NrTS=NrTS, **kw)
+            if excite:
+                fdtd.SetGaussExcite(1e9, 1e9)
+            if csx is not None:
+                fdtd.SetCSX(csx)
+            fdtd.Run('sim', verbose=0)
+        flat = _make_csx_with_grid()
+        flat.GetGrid().SetLines('y', [0, 1])
+        coarse = _make_csx_with_grid()
+        coarse.GetGrid().SetDeltaUnit(1)    # cells of meters at 1 GHz
+        negative = ContinuousStructure(CoordSystem=1)
+        for d in 'raz':
+            negative.GetGrid().SetLines(d, [-1, 0, 1, 2])
+        for reason, kw in (('geometry',               dict()),
+                           ('excitation',             dict(csx=_make_csx_with_grid(), excite=False)),
+                           ('timestep.*too large',    dict(csx=coarse)),
+                           ('number of timesteps',    dict(csx=_make_csx_with_grid(), NrTS=0)),
+                           ('3 mesh lines.*y',        dict(csx=flat)),
+                           ('radius.*negative',       dict(csx=negative, CoordSystem=1))):
+            with self.subTest(reason), self.assertRaisesRegex(RuntimeError, reason):
+                run(**kw)
+        self.assertEqual(self.fdtd.Run(self.tmp.name, no_simulation=True, verbose=0), 0)
 
     def test_closed_alpha_dump(self):
         # a dump of a closed cylindrical mesh says if it goes once around, the NF2FF needs it

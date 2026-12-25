@@ -75,7 +75,7 @@ public:
 	virtual Engine* CreateEngine();
 	virtual Engine* GetEngine() const {return m_Engine;}
 
-	virtual bool SetGeometryCSX(ContinuousStructure* geo);
+	virtual void SetGeometryCSX(ContinuousStructure* geo);
 
 	virtual int CalcECOperator( DebugFlags debugFlags = None );
 	//! The debug dumps CalcECOperator() was asked for: an engine may dump its view of the operator too
@@ -304,7 +304,7 @@ protected:
 	virtual void InitOperator();
 	virtual void InitDataStorage();
 
-	virtual bool SetupCSXGrid(CSRectGrid* grid);
+	virtual void SetupCSXGrid(CSRectGrid* grid);
 
 	virtual Grid_Path FindPath(double start[], double stop[]);
 

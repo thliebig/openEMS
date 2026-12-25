@@ -89,6 +89,11 @@ to what a user notices, in a few lines; the details belong in the commit.
 - The progress line shows timesteps per second (`TS/s`) instead of seconds
   per timestep.
 - The NF2FF far-field calculation is much faster.
+- Python: `Run()` raises a `RuntimeError` with the reason if the setup fails,
+  e.g. without an excitation or with too few mesh lines. Before, it printed
+  the reason and returned a number, and the script went on.
+- C++: `openEMS::SetupFDTD()` throws a `std::runtime_error` with the reason if
+  the setup fails, instead of returning a number.
 
 ### Fixed
 
@@ -119,6 +124,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - An error during the setup or the run, e.g. out of memory or an unknown
   `--engine`, no longer terminates the process: openEMS ends with an error
   message, Python raises a `RuntimeError`.
+- `--no-simulation` made `RunOpenEMS()` end in an error, although the setup had
+  worked: openEMS now exits with 0.
 - Simulations with more than about 1.4 billion mesh nodes corrupted memory,
   and several counts and dumps were wrong above 2 to 4 billion nodes.
 - A SAR dump needs 24 bytes per dumped cell and frequency less memory.

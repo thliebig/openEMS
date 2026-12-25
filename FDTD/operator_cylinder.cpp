@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 using std::cout;
 using std::cerr;
@@ -551,8 +552,11 @@ Grid_Path Operator_Cylinder::FindPath(double start[], double stop[])
 	return path;
 }
 
-bool Operator_Cylinder::SetupCSXGrid(CSRectGrid* grid)
+void Operator_Cylinder::SetupCSXGrid(CSRectGrid* grid)
 {
+	if ((grid->GetQtyLines(0)==0) || (grid->GetQtyLines(1)==0))
+		return Operator::SetupCSXGrid(grid);   // no lines to look at below; this throws, it needs 3 in every direction
+
 	unsigned int alphaNum;
 	double* alphaLines = NULL;
 	alphaLines = grid->GetLines(1,alphaLines,alphaNum,true);
@@ -568,9 +572,8 @@ bool Operator_Cylinder::SetupCSXGrid(CSRectGrid* grid)
 	}
 	else if (minmaxA>2*PI)
 	{
-		cerr << "Operator_Cylinder::SetupCSXGrid: Alpha Max-Min must not be larger than 2*PI!!!" << endl;
 		Reset();
-		return false;
+		throw std::runtime_error("the mesh must not cover more than 2*pi in alpha");
 	}
 	else
 	{
@@ -580,9 +583,8 @@ bool Operator_Cylinder::SetupCSXGrid(CSRectGrid* grid)
 	CC_R0_included = false;
 	if (grid->GetLine(0,0)<0)
 	{
-		cerr << "Operator_Cylinder::SetupCSXGrid: r<0 not allowed in Cylinder Coordinates!!!" << endl;
 		Reset();
-		return false;
+		throw std::runtime_error("the radius of a cylindrical mesh must not be negative");
 	}
 	else if (grid->GetLine(0,0)==0.0)
 	{
@@ -591,16 +593,13 @@ bool Operator_Cylinder::SetupCSXGrid(CSRectGrid* grid)
 		CC_R0_included = CC_closedAlpha;  //needed for correct ec-calculation, deactivate if closed cylinder is false... --> E_r = 0 anyways
 	}
 
-	if (Operator::SetupCSXGrid(grid)==false)
-		return false;
+	Operator::SetupCSXGrid(grid);
 
 	if (CC_closedAlpha || CC_R0_included)
 	{
 		m_Cyl_Ext = new Operator_Ext_Cylinder(this);
 		this->AddExtension(m_Cyl_Ext);
 	}
-
-	return true;
 }
 
 // PEC boundaries, but none on the first alpha line of a closed mesh: it has no end there

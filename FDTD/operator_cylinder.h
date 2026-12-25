@@ -103,7 +103,7 @@ protected:
 	Operator_Cylinder();
 	virtual void Init();
 
-	virtual bool SetupCSXGrid(CSRectGrid* grid);
+	virtual void SetupCSXGrid(CSRectGrid* grid);
 
 	//! The edges along a straight line, one path from node to node, also over the seam of a closed mesh and through r=0
 	/*!

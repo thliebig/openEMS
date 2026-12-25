@@ -51,8 +51,8 @@ int main(int argc, const char* argv[])
 			cerr << "openEMS - ParseFDTDSetup failed." << endl;
 			return 1;
 		}
-		EC = FDTD.SetupFDTD();
-		if (EC) return EC;
+		if (FDTD.SetupFDTD()!=0)
+			return 0;   // --no-simulation: done
 		FDTD.RunFDTD();
 	}
 	catch (const std::exception& e)

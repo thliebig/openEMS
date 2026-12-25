@@ -690,6 +690,8 @@ cdef class openEMS:
         :param cleanup: bool -- delete known openEMS output files from sim_path before running (only whitelisted file patterns are removed)
         :param setup_only: bool -- only perform FDTD setup, do not run simulation
 
+        Raises a RuntimeError with the reason if the setup fails, e.g. without an excitation.
+
         One can also pass almost all command-line options supported by the main
         openEMS executable via keyword parameters (replace dashes with
         underscores). Supported options may vary from versions to versions,
@@ -738,11 +740,9 @@ cdef class openEMS:
         _openEMS.WelcomeScreen()
         cdef int EC
         with nogil:
-            EC = self.thisptr.SetupFDTD()
-        if EC!=0:
-            print('Run: Setup failed, error code: {}'.format(EC))
-        if setup_only or EC!=0:
-            return EC
+            EC = self.thisptr.SetupFDTD()   # raises if the setup fails
+        if setup_only or EC!=0:             # 1: the option no_simulation
+            return 0
         with nogil:
             self.thisptr.RunFDTD()
 

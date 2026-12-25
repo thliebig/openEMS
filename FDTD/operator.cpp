@@ -867,25 +867,24 @@ void Operator::DumpMaterial2File(std::string filename)
 	delete vtk_Writer;
 }
 
-bool Operator::SetupCSXGrid(CSRectGrid* grid)
+void Operator::SetupCSXGrid(CSRectGrid* grid)
  {
 	 for (int n=0; n<3; ++n)
 	 {
 		 discLines[n] = grid->GetLines(n,discLines[n],numLines[n],true);
 		 if (numLines[n]<3)
 		 {
-			 cerr << "CartOperator::SetupCSXGrid: you need at least 3 disc-lines in every direction (3D!)!!!" << endl;
+			 const std::string found = std::to_string(numLines[n]) + " in " + GetDirName(n);
 			 Reset();
-			 return false;
+			 throw std::runtime_error("the mesh needs at least 3 mesh lines in every direction, it has " + found);
 		 }
 	 }
 	 MainOp = new AdrOp(numLines[0],numLines[1],numLines[2]);
 	 MainOp->SetGrid(discLines[0],discLines[1],discLines[2]);
 	 if (grid->GetDeltaUnit()<=0)
 	 {
-		 cerr << "CartOperator::SetupCSXGrid: grid delta unit must not be <=0 !!!" << endl;
 		 Reset();
-		 return false;
+		 throw std::runtime_error("the drawing unit of the mesh must be larger than 0");
 	 }
 	 else gridDelta=grid->GetDeltaUnit();
 	 MainOp->SetGridDelta(1);
@@ -893,13 +892,10 @@ bool Operator::SetupCSXGrid(CSRectGrid* grid)
 
 	 //delete the grid clone...
 	 delete grid;
-	 return true;
  }
 
-bool Operator::SetGeometryCSX(ContinuousStructure* geo)
+void Operator::SetGeometryCSX(ContinuousStructure* geo)
 {
-	if (geo==NULL) return false;
-
 	CSX = geo;
 
 	CSBackgroundMaterial* bg_mat=CSX->GetBackgroundMaterial();
@@ -910,8 +906,7 @@ bool Operator::SetGeometryCSX(ContinuousStructure* geo)
 	SetBackgroundDensity(0);
 
 	CSRectGrid* grid=CSX->GetGrid();
-	if (!SetupCSXGrid(CSRectGrid::Clone(grid)))
-		return false;
+	SetupCSXGrid(CSRectGrid::Clone(grid));
 
 	// a mesh line closer to a primitive's surface than this lies on it, e.g. for the single
 	// precision coordinates of an STL file or coordinates rounded in the XML; an operator of a
@@ -919,7 +914,6 @@ bool Operator::SetGeometryCSX(ContinuousStructure* geo)
 	double tol = 1e-3*GetMinMeshStep();
 	if (tol>0 && (CSX->GetDrawingTolerance()<=0 || tol<CSX->GetDrawingTolerance()))
 		CSX->SetDrawingTolerance(tol);
-	return true;
 }
 
 double Operator::GetMinMeshStep() const

@@ -47,7 +47,7 @@ public:
 	virtual void SetSeamlessMetal(bool val);
 	virtual Engine* CreateEngine();
 
-	virtual bool SetGeometryCSX(ContinuousStructure* geo);
+	virtual void SetGeometryCSX(ContinuousStructure* geo);
 
 	//! Get the coordinates for a given node index and component, according to the cylindrical yee-algorithm. Returns true if inside the FDTD domain.
 	virtual bool GetYeeCoords(int ny, unsigned int pos[3], double* coords, bool dualMesh) const;
@@ -79,7 +79,7 @@ protected:
 	void Delete();
 	virtual void Reset();
 
-	virtual bool SetupCSXGrid(CSRectGrid* grid);
+	virtual void SetupCSXGrid(CSRectGrid* grid);
 	virtual unsigned int GetCoarseLines() const {return m_Split_Pos;}
 
 	virtual int CalcECOperator( DebugFlags debugFlags = None );

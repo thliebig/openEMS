@@ -450,7 +450,7 @@ void openEMS::WelcomeScreen()
 	cout << openEMS::GetExtLibsInfo("\t") << endl;
 }
 
-bool openEMS::CheckMemory() const
+void openEMS::CheckMemory() const
 {
 	// what the engine cannot do without, per node: the E and H fields (24 bytes); the basic engine keeps
 	// its coefficients dense (48 bytes) for the run, the SSE engine builds into them next to the index of
@@ -464,7 +464,7 @@ bool openEMS::CheckMemory() const
 	const double need = perNode*nodes;
 	const size_t avail = AvailableMemory();
 	if (avail==0)
-		return true;   // the system does not say
+		return;   // the system does not say
 	const double GiB = 1024.0*1024.0*1024.0;
 	// formatted on their own stream: setprecision on cout or cerr would stay set for everything printed after
 	std::ostringstream msg;
@@ -476,12 +476,11 @@ bool openEMS::CheckMemory() const
 		msg.str("");
 	}
 	if (need<=avail)
-		return true;
-	msg << "openEMS::SetupFDTD: Error, the mesh of " << nodes/1e6 << " MCells needs at least " << need/GiB
+		return;
+	msg << "the mesh of " << nodes/1e6 << " MCells needs at least " << need/GiB
 	    << " GiB of memory with this engine, " << avail/GiB << " GiB are available. Check the mesh,"
 	    << " or set up anyway with --no-memory-check.";
-	cerr << msg.str() << endl;
-	return false;
+	throw std::runtime_error(msg.str());
 }
 
 bool openEMS::SetupBoundaryConditions()
@@ -593,7 +592,7 @@ void openEMS::SetVerboseLevel(int level)
     g_settings.SetVerboseLevel(level);
 }
 
-bool openEMS::SetupProcessing()
+void openEMS::SetupProcessing()
 {
 	//*************** setup processing ************//
 	if (g_settings.GetVerboseLevel()>0)
@@ -842,8 +841,6 @@ bool openEMS::SetupProcessing()
 			}
 		}
 	}
-
-	return true;
 }
 
 bool openEMS::SetupMaterialStorages()
@@ -875,7 +872,7 @@ void openEMS::SetupCylinderMultiGrid(std::string val)
 	m_CC_MultiGrid = SplitString2Double(val,',');
 }
 
-bool openEMS::SetupOperator()
+void openEMS::SetupOperator()
 {
 	// what defaults to AvailableThreads() (GPU operator build, field dumps, SAR, nf2ff) honours numThreads
 	SetThreadLimit(m_engine_numThreads);
@@ -904,20 +901,9 @@ bool openEMS::SetupOperator()
 	GPU_Backend* gpu_backend = NULL;
 	if (gpu)
 	{
-		try
-		{
-			gpu_backend = GPU_Backend::New(m_engine == EngineType_GPU_Reference ? "reference" : "auto");
-		}
-		catch (const std::exception& e)
-		{
-			cerr << "openEMS::SetupFDTD: Error: " << e.what() << endl;
-			return false;
-		}
+		gpu_backend = GPU_Backend::New(m_engine == EngineType_GPU_Reference ? "reference" : "auto");
 		if (gpu_backend==NULL)
-		{
-			cerr << "openEMS::SetupFDTD: Error: no GPU backend with a usable device is available for --engine=gpu" << endl;
-			return false;
-		}
+			throw std::runtime_error("no GPU backend with a usable device is available for --engine=gpu");
 	}
 
 	// one line for every mesh, ending in the engine type (bench.py looks for "(GPU)")
@@ -944,7 +930,6 @@ bool openEMS::SetupOperator()
 	FDTD_Op->SetEngineType(type);
 	if (gpu)
 		FDTD_Op->SetGPUBackend(gpu_backend);
-	return true;
 }
 
 void openEMS::Set_BC_Type(int idx, int type)
@@ -1346,15 +1331,7 @@ int openEMS::SetupFDTD()
 	RestoreSIGINT restoreSIGINT;
 
 	if (m_CSX==NULL)
-	{
-		cerr << "openEMS::SetupFDTD: Error: CSXCAD is not set!" << endl;
-		return 3;
-	}
-	if (m_CSX==NULL)
-	{
-		cerr << "openEMS::SetupFDTD: Error: CSXCAD is not set!" << endl;
-		return 3;
-	}
+		throw std::runtime_error("no geometry (CSXCAD structure) is set");
 	std::string ec = m_CSX->Update();
 	if (!ec.empty())
 		cerr << ec << endl;
@@ -1372,10 +1349,7 @@ int openEMS::SetupFDTD()
 		m_CSX->Write2XML("debugCSX.xml");
 
 	//*************** setup operator ************//
-	if (SetupOperator()==false)
-	{
-		return 2;
-	}
+	SetupOperator();
 
 	// default material averaging is quarter cell averaging
 	FDTD_Op->SetQuarterCellMaterialAvg();
@@ -1389,23 +1363,17 @@ int openEMS::SetupFDTD()
 	FDTD_Op->SetSeamlessMetal(m_SeamlessMetal);
 
 	if (m_Exc==NULL)
-	{
-		cerr << "openEMS::SetupFDTD: Error, excitation is not defined! Abort!" << endl;
-		return 3;
-	}
+		throw std::runtime_error("no excitation signal is set");
 
 	FDTD_Op->SetExcitationSignal(m_Exc);
 	FDTD_Op->AddExtension(new Operator_Ext_Excitation(FDTD_Op));
 	if (!CylinderCoords)
 		FDTD_Op->AddExtension(new Operator_Ext_TFSF(FDTD_Op));
 
-	if (FDTD_Op->SetGeometryCSX(m_CSX)==false)
-	{
-		return(2);
-	}
+	FDTD_Op->SetGeometryCSX(m_CSX);
 	// before the build, which can take long on a mesh too large by mistake
-	if (g_settings.GetMemoryCheck() && !CheckMemory())
-		return 2;
+	if (g_settings.GetMemoryCheck())
+		CheckMemory();
 
 	SetupBoundaryConditions();
 
@@ -1485,8 +1453,7 @@ int openEMS::SetupFDTD()
 	if ((m_maxTime>0) && (maxTime_TS<NrTS))
 		NrTS = maxTime_TS;
 
-	if (!m_Exc->buildExcitationSignal(NrTS))
-		return 2;
+	m_Exc->buildExcitationSignal(NrTS);
 	m_Exc->DumpVoltageExcite("et");
 	m_Exc->DumpCurrentExcite("ht");
 
@@ -1536,8 +1503,7 @@ int openEMS::SetupFDTD()
 	catch (const std::exception& e)
 	{
 		// e.g. the GPU engine without a device: do not run something else instead
-		cerr << "openEMS::SetupFDTD: Error: creating the FDTD engine failed: " << e.what() << endl;
-		return 4;
+		throw std::runtime_error(string("creating the FDTD engine failed: ") + e.what());
 	}
 
 	if (Op_Ext_SSD)
@@ -1547,10 +1513,7 @@ int openEMS::SetupFDTD()
 	}
 
 	//setup all processing classes
-	if (SetupProcessing()==false)
-	{
-		return 2;
-	}
+	SetupProcessing();
 
 	// Cleanup all unused material storages...
 	FDTD_Op->CleanupMaterialStorage();

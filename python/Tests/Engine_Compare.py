@@ -607,6 +607,9 @@ def run_captured(case, Sim_Path, engine):
             # same timestep: the end criteria is otherwise evaluated on a wall-clock
             # schedule and the faster backend runs a few timesteps further
             FDTD.Run(Sim_Path, cleanup=True, engine=engine, exact_endcriteria=True, verbose=2)   # verbose 2: the paths the GPU engine takes
+        except RuntimeError as e:
+            if engine!='gpu' or 'no GPU backend with a usable device' not in str(e):
+                raise   # without a GPU the device backend is skipped, any other failure is one
         finally:
             try:   # flush the C stdio buffer of the openEMS library
                 ctypes.CDLL(ctypes.util.find_library('c')).fflush(None)

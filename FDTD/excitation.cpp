@@ -18,6 +18,7 @@
 #include "tools/useful.h"
 #include <iostream>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include "fparser.hh"
 #include "excitation.h"
@@ -98,13 +99,12 @@ void Excitation::SetupCustomExcite(string str, double f0, double fmax)
 	m_f_max = fmax;
 }
 
-bool Excitation::buildExcitationSignal(unsigned int maxTS)
+void Excitation::buildExcitationSignal(unsigned int maxTS)
 {
 	if (m_dT<=0)
-	{
-		cerr << "Excitation::setupExcitation: Error, invalid timestep... " << endl;
-		return false;
-	}
+		throw std::runtime_error("Excitation: the timestep must be larger than 0");
+	if (maxTS==0)
+		throw std::runtime_error("Excitation: the number of timesteps must be larger than 0");
 
 	switch (m_Excit_Type)
 	{
@@ -124,18 +124,16 @@ bool Excitation::buildExcitationSignal(unsigned int maxTS)
 		CalcCustomExcitation(m_f0,maxTS,m_CustomExc_Str);
 		break;
 	default:
-		cerr << "Excitation::buildExcitationSignal: Unknown excitation type: \"" << m_Excit_Type<< "\" !!" << endl;
-		m_Excit_Type = Excitation::UNDEFINED;
-		return false;
+		throw std::runtime_error("Excitation: unknown excitation type " + std::to_string(m_Excit_Type));
 	}
 
 	if (GetNyquistNum() == 0)
 	{
-		cerr << "Excitation::buildExcitationSignal: Unknown error... excitation setup failed!!" << endl;
-		return false;
+		std::ostringstream msg;
+		msg << "Excitation: the timestep of " << m_dT << " s is too large for the highest frequency of " << m_f_max
+			<< " Hz: the mesh is too coarse, or its drawing unit is wrong";
+		throw std::runtime_error(msg.str());
 	}
-
-	return true;
 }
 
 unsigned int Excitation::GetMaxExcitationTimestep() const

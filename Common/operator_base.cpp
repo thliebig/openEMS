@@ -34,12 +34,9 @@ Operator_Base::~Operator_Base()
 	Delete();
 }
 
-bool Operator_Base::SetGeometryCSX(ContinuousStructure* geo)
+void Operator_Base::SetGeometryCSX(ContinuousStructure* geo)
 {
-	if (geo==NULL) return false;
 	CSX = geo;
-
-	return true;
 }
 
 std::string Operator_Base::GetDirName(int ny) const

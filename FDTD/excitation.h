@@ -51,7 +51,8 @@ public:
 	bool GetGaussDCFree() const {return m_GaussDCFree;}
 	double GetMaxFreq() {return m_f_max;}
 
-	bool buildExcitationSignal(unsigned int maxTS);
+	//! Throws if the signal is not defined or the timestep is not valid
+	void buildExcitationSignal(unsigned int maxTS);
 
 	//! Get the excitation timestep with the (first) max amplitude
 	virtual unsigned int GetMaxExcitationTimestep() const;
