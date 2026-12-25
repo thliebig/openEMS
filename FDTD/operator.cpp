@@ -2821,7 +2821,7 @@ double Operator::CalcNumericPhaseVelocity(unsigned int start[3], unsigned int st
 		int nPP = (n+2)%3;
 		if ((fabs(propDir[n])==1) && (propDir[nP]==0) && (propDir[nPP]==0))
 		{
-			double kx = asin(average_mesh_disc[0]/c0/dT*sin(2*PI*freq*dT/2))*2/average_mesh_disc[0];
+			double kx = asin(average_mesh_disc[n]/c0/dT*sin(2*PI*freq*dT/2))*2/average_mesh_disc[n];
 			return 2*PI*freq/kx;
 		}
 	}

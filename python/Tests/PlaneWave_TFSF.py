@@ -7,8 +7,9 @@
  polarisation and propagation direction; outside the box (scattered-field
  region) the field must vanish, since there is no scatterer.
 
- The test is repeated for normal incidence and for an oblique direction
- of incidence (all three wave-vector components non-zero).
+ The test is repeated for normal incidence, for normal incidence along y with
+ another cell size in each direction, and for an oblique direction of incidence
+ (all three wave-vector components non-zero).
 
  Pass criteria (per direction)
    inside:  peak |E| within 5 % of the excitation amplitude (1 V/m)
@@ -56,7 +57,8 @@ def load_probe(Sim_Path, name):
     return data[:, 0], data[:, 1:4].T
 
 
-def run_direction(label, k_dir, E_dir):
+def run_direction(label, k_dir, E_dir, res):
+    """ res: mesh resolution in x, y and z (mm) """
     k_dir = np.array(k_dir, dtype=float) / np.linalg.norm(k_dir)
     E_dir = np.array(E_dir, dtype=float) / np.linalg.norm(E_dir)
     assert abs(np.dot(k_dir, E_dir)) < 1e-12, 'E_dir must be perpendicular to k_dir'
@@ -71,8 +73,8 @@ def run_direction(label, k_dir, E_dir):
     FDTD.SetCSX(CSX)
     mesh = CSX.GetGrid()
     mesh.SetDeltaUnit(unit)
-    for ax in 'xyz':
-        mesh.AddLine(ax, np.arange(-sim_box - 8*res, sim_box + 8*res + res/2, res))
+    for ax, d in zip('xyz', res):
+        mesh.AddLine(ax, np.arange(-sim_box - 8*d, sim_box + 8*d + d/2, d))
 
     pw = CSX.AddExcitation('plane_wave', exc_type=10, exc_val=E_dir)
     pw.SetPropagationDir(k_dir)
@@ -129,10 +131,11 @@ def run_direction(label, k_dir, E_dir):
 
 
 results = {}
-for label, k_dir, E_dir in (('normal',  [1, 0, 0], [0, 0, 1]),
-                            ('oblique', [1, 2, 3], [2, -1, 0])):
+for label, k_dir, E_dir, cells in (('normal',       [1, 0, 0], [0, 0, 1],  [res]*3),
+                                   ('uneven_cells', [0, 1, 0], [0, 0, 1],  [3*res, 1.5*res, res]),
+                                   ('oblique',      [1, 2, 3], [2, -1, 0], [res]*3)):
     print('Testing {} incidence, k = {}'.format(label, k_dir))
-    results[label] = run_direction(label, k_dir, E_dir)
+    results[label] = run_direction(label, k_dir, E_dir, cells)
     print('PASS [{}]'.format(label))
 
 print('PASS')

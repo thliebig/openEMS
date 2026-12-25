@@ -181,6 +181,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   steady state.
 - Python: a second `Run()` in the same script printed the timestep and other
   numbers of its setup with two decimals, e.g. `Timestep (s): 0.00` (#256).
+- A plane wave with `SetFrequency` along y or z leaked out of its box if the
+  cells were not cubic.
 - `--disable-dumps` (`disable_dumps=True`) made a run with a frequency domain
   field dump fail at its end.
 - A lumped RLC element (series, or parallel with an L) that touches the PML
