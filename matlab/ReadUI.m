@@ -62,7 +62,13 @@ end
 UI.TD = {};
 UI.FD = {};
 for n=1:numel(filenames)
-    tmp = load( fullfile(path,filenames{n}) );
+    % probe files have no extension: MATLAB's load() then expects a MAT-file,
+    % so read them as text explicitly (Octave detects the format by itself)
+    if exist('OCTAVE_VERSION', 'builtin')
+        tmp = load( fullfile(path,filenames{n}) );
+    else
+        tmp = load( fullfile(path,filenames{n}), '-ascii' );
+    end
     t = tmp(:,1)';
     val = tmp(:,2)';
     
