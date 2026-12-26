@@ -79,9 +79,10 @@ public:
 	struct Surface
 	{
 		CSPrimitives* prim;
-		double thickness;   //!< of the metal behind it, up to where it ends; 0 for a sheet
+		double thickness;   //!< of the metal behind it; 0 for a sheet
 		bool thin;          //!< the metal does not fill a cell: its other side is open too, on the same mesh face
 		double width;       //!< of the piece, across the edge
+		double steps;       //!< the area of the mesh faces over that of the real surface: more than 1 where it is tilted
 	};
 	//! The surfaces that an E edge carries the current of; none for an edge inside of the metal (IsConductorEdge())
 	/*!
@@ -130,11 +131,22 @@ protected:
 	};
 	struct Crossing;
 	struct Winding;
+	//! The tilt of a surface where a line crosses it
+	struct Tilt
+	{
+		float cosine;       //!< between its normal and the line
+		float steps;        //!< the area of its mesh faces over its own: the sum of the cosines with all three axes
+	};
+	//! \a N: the normal, \a round: of a surface round the z axis, \a alpha: of the crossing (cylindrical)
+	Tilt GetTilt(int axis, const double N[3], bool round, double alpha) const;
+	//! the triangle has an edge around the z axis, it stands for a piece of a round surface (cylindrical)
+	bool IsRound(const double P[3][3]) const;
 	//! A line through cell centres is in a conductor \a from here \a to there; without a length it is a sheet
 	struct Piece
 	{
 		double from, to;
 		unsigned int prim;
+		Tilt tilt[2];       //!< of its surface at both ends
 	};
 	//! the pieces of metal on the line along \a axis through the cell \a i, in order; called from several threads
 	typedef std::function<void(int axis, const size_t i[3], const std::vector<Piece>& pieces)> LineFunc;
@@ -159,11 +171,13 @@ protected:
 	//! where the circles of a cylindrical mesh begin; they go once round from there
 	double AlphaBegin() const;
 
-	//! A metal face that is open on one side or both: the primitive there (or NO_PRIM), the thickness of the metal
+	//! A metal face that is open on one side or both: the primitive there (or NO_PRIM), the thickness of the metal along
+	//! the line and the tilt of the surface
 	struct OpenFace
 	{
 		size_t face;
 		unsigned int prim[2];
+		Tilt tilt[2];
 		double thickness;
 	};
 	//! append the open faces on a line along \a axis through the cell \a i

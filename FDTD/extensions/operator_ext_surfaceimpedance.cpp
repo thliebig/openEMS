@@ -130,7 +130,8 @@ bool Operator_Ext_SurfaceImpedance::GetContributions(const SurfaceSnap& snap, co
 			contrib.clear();
 			return true;
 		}
-		contrib.push_back(Contribution{GetFitKey(prop, thickness), s.width/length});
+		// the steps of a tilted surface make the way of the current longer or its width smaller: the same loss as without them
+		contrib.push_back(Contribution{GetFitKey(prop, thickness), s.width*s.steps/length});
 	}
 	return true;
 }

@@ -54,6 +54,7 @@ struct SurfaceSnap::Crossing
 	double w;                // the position along the line
 	unsigned int prim : 31;
 	unsigned int in : 1;     // into the body
+	Tilt tilt;
 };
 
 // The solids around a point
@@ -315,6 +316,10 @@ void SurfaceSnap::FindCrossings(int axis, size_t plane0, size_t plane1, std::vec
 			i0 = std::lower_bound(C.begin()+plane0, C.begin()+plane1, x.first)-C.begin();
 			i1 = std::lower_bound(C.begin()+i0, C.begin()+plane1, x.second)-C.begin();
 		}
+		double N[3] = {0, 0, 0};
+		for (int n=0; m_WantSurfaces && (n<3); ++n)
+			N[n] = (P[1][(n+1)%3]-P[0][(n+1)%3])*(P[2][(n+2)%3]-P[0][(n+2)%3]) - (P[1][(n+2)%3]-P[0][(n+2)%3])*(P[2][(n+1)%3]-P[0][(n+1)%3]);
+		const bool round = m_WantSurfaces && m_Cyl && IsRound(P);
 		for (size_t i=i0; i<i1; ++i)
 		{
 			double e[2][3];
@@ -335,7 +340,8 @@ void SurfaceSnap::FindCrossings(int axis, size_t plane0, size_t plane1, std::vec
 				continue;
 			auto add = [&](size_t j, double w, bool in) {
 				if (!half || (axis==2) || (w>0))
-					cross.push_back(Crossing{i*Q.size()+j, w, m_TriPrim[t], in});
+					cross.push_back(Crossing{i*Q.size()+j, w, m_TriPrim[t], in,
+											 m_WantSurfaces ? GetTilt(axis, N, round, half ? C[i] : w) : Tilt{1, 1}});
 			};
 			if (m_Cyl && (axis==1))
 				CrossCircles(e, Q, [&](size_t j, double w, bool in) {add(j, w+2*PI*std::ceil((begin-w)/(2*PI)), in);});
@@ -343,6 +349,36 @@ void SurfaceSnap::FindCrossings(int axis, size_t plane0, size_t plane1, std::vec
 				CrossLines(e, axis, q, Q, add);
 		}
 	}
+}
+
+bool SurfaceSnap::IsRound(const double P[3][3]) const
+{
+	for (int k=0; k<3; ++k)
+	{
+		const double *A = P[k], *B = P[(k+1)%3];
+		const double r = std::hypot(A[0], A[1]), mid = std::hypot(A[0]+B[0], A[1]+B[1])/2;
+		// as close to a circle as the triangles of a round body are
+		if ((std::fabs(A[2]-B[2])<=m_Tol[2]) && (std::fabs(r-std::hypot(B[0], B[1]))<=m_Tol[0]) && (mid<r) && (r-mid<=1.01*m_Cell/10))
+			return true;
+	}
+	return false;
+}
+
+SurfaceSnap::Tilt SurfaceSnap::GetTilt(int axis, const double N[3], bool round, double alpha) const
+{
+	double c[3] = {std::fabs(N[0]), std::fabs(N[1]), std::fabs(N[2])};
+	if (round)
+	{
+		c[0] = std::hypot(N[0], N[1]);
+		c[1] = 0;
+	}
+	else if (m_Cyl)
+	{
+		c[0] = std::fabs(N[0]*std::cos(alpha)+N[1]*std::sin(alpha));
+		c[1] = std::fabs(N[1]*std::cos(alpha)-N[0]*std::sin(alpha));
+	}
+	const double len = std::sqrt(c[0]*c[0]+c[1]*c[1]+c[2]*c[2]);
+	return Tilt{(float)(c[axis]/len), (float)((c[0]+c[1]+c[2])/len)};
 }
 
 // --- Along the lines ---
@@ -402,9 +438,9 @@ void SurfaceSnap::ScanLine(int axis, const Crossing* c, const Crossing* end, Win
 	const std::vector<double> &C = m_Centres[axis], &L = m_Lines[axis];
 	const bool circle = m_Cyl && (axis==1);
 	const double tol = m_Tol[axis], stop = circle ? AlphaBegin()+2*PI : INF;
-	auto metal = [&](double from, double to, unsigned int prim) {
+	auto metal = [&](double from, double to, unsigned int prim, const Tilt& tilt0, const Tilt& tilt1) {
 		if ((m_Prims[prim].snapped || (m_WantSurfaces && m_Prims[prim].metal)) && ((circle && m_Closed) || ((to>=L.front()-tol) && (from<=L.back()+tol))))
-			pieces.push_back(Piece{from, to, prim});
+			pieces.push_back(Piece{from, to, prim, {tilt0, tilt1}});
 	};
 	// What is around the begin: the winding of a circle is known at its first centre. The other lines end outside of
 	// everything; they begin there as well, but those along r at the axis.
@@ -412,13 +448,16 @@ void SurfaceSnap::ScanLine(int axis, const Crossing* c, const Crossing* end, Win
 		if (m_Prims[b->prim].solid)
 			wind.Add(b->prim, b->in ? -1 : 1);
 	double from = circle ? AlphaBegin() : -INF;
+	Tilt tilt = {1, 1};
 	unsigned int before = wind.First();
 	size_t k = 0;
 	while (true)
 	{
 		const double here = (c<end) ? c->w : stop;
 		if (before!=NO_PRIM)
-			metal(from, here, before);
+			metal(from, here, before, tilt, (c<end) ? c->tilt : tilt);
+		if (c<end)
+			tilt = c->tilt;
 		for (; around && (k<C.size()) && (C[k]<here); ++k)
 			around[k*m_Centres[0].size()] = wind;
 		if (c==end)
@@ -433,7 +472,7 @@ void SurfaceSnap::ScanLine(int axis, const Crossing* c, const Crossing* end, Win
 		// one that is only here has no thickness, as a sheet: it is there if it wins on one side
 		for (; c0<c; ++c0)
 			if ((c0->prim<std::max(before, after)) && !old.Has(c0->prim) && !wind.Has(c0->prim))
-				metal(c0->w, c0->w, c0->prim);
+				metal(c0->w, c0->w, c0->prim, c0->tilt, c0->tilt);
 		from = here;
 		before = after;
 	}
@@ -505,12 +544,14 @@ void SurfaceSnap::AddOpenFaces(int axis, const size_t i[3], const std::vector<Pi
 			if (P.layer && !IsMetalFace(axis, face))
 				continue;
 			if (open.empty() || (open.back().face!=face))
-				open.push_back(OpenFace{face, {NO_PRIM, NO_PRIM}, 0});
+				open.push_back(OpenFace{face, {NO_PRIM, NO_PRIM}, {{1, 1}, {1, 1}}, 0});
 			OpenFace& o = open.back();
-			if (below && (o.prim[0]==NO_PRIM))
-				o.prim[0] = pieces[p].prim;
-			if (above)
-				o.prim[1] = pieces[p].prim;
+			for (int side=0; side<2; ++side)
+				if (side ? above : (below && (o.prim[0]==NO_PRIM)))
+				{
+					o.prim[side] = pieces[p].prim;
+					o.tilt[side] = pieces[p].tilt[side];
+				}
 			o.thickness = std::max(o.thickness, thickness[num[p]]);
 		}
 	}
@@ -577,9 +618,10 @@ std::vector<SurfaceSnap::Surface> SurfaceSnap::GetSurfaces(int n, const unsigned
 		double width = (m_Lines[along][cell+1]-m_Lines[along][cell])/2;
 		if (m_Cyl && (along==1))
 			width *= (n==0) ? (m_Lines[0][pos[0]]+m_Lines[0][pos[0]+1])/2 : m_Lines[0][pos[0]];
-		for (unsigned int prim : open->prim)
-			if (prim!=NO_PRIM)
-				surfaces.push_back(Surface{m_Prims[prim].prim, open->thickness, (open->prim[0]!=NO_PRIM) && (open->prim[1]!=NO_PRIM), width});
+		const bool thin = (open->prim[0]!=NO_PRIM) && (open->prim[1]!=NO_PRIM);
+		for (int side=0; side<2; ++side)
+			if (open->prim[side]!=NO_PRIM)
+				surfaces.push_back(Surface{m_Prims[open->prim[side]].prim, open->thickness*open->tilt[side].cosine, thin, width, open->tilt[side].steps});
 		return false;
 	});
 	return surfaces;
@@ -829,7 +871,10 @@ SurfaceSnap::Surface SurfaceSnap::GetSurface(const Segment& seg) const
 	// the thickness of a slab with this area and circumference: a strip has its own, a wire its radius
 	const bool box = GetPrimitive(seg)->ToBox()!=NULL;
 	const double area = box ? 4*a*b : PI*a*b, around = box ? 4*(a+b) : 2*PI*std::sqrt((a*a+b*b)/2);
-	return Surface{GetPrimitive(seg), 2*area/around, true, around};
+	// the way along the edges is longer
+	const double d[3] = {seg.p[1][0]-seg.p[0][0], seg.p[1][1]-seg.p[0][1], seg.p[1][2]-seg.p[0][2]};
+	const double alpha = m_Cyl ? std::atan2(seg.p[0][1]+seg.p[1][1], seg.p[0][0]+seg.p[1][0]) : 0;
+	return Surface{GetPrimitive(seg), 2*area/around, true, around, GetTilt(2, d, false, alpha).steps};
 }
 
 bool SurfaceSnap::SegmentWins(const Segment& seg, const double pos[3]) const

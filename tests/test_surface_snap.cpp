@@ -133,10 +133,18 @@ struct Model
 		snap->Run(metal->GetAllPrimitives(), true);
 	}
 	// the area of the open surfaces that carry a current along n, from those at the edges along n; the thickness of the
-	// metal behind them, from the least to the most, and how much of it is thin
+	// metal behind them, from the least to the most, how much of it is thin, and all without its steps
 	struct Area
 	{
-		double all = 0, thin = 0, least = 1e9, most = 0;
+		double all = 0, thin = 0, real = 0, least = 1e9, most = 0;
+		std::vector<std::pair<double,double> > parts;      // thickness, area
+		double Of(double thickness) const
+		{
+			double sum = 0;
+			for (const auto& p : parts)
+				sum += (std::fabs(p.first/thickness-1)<0.01) ? p.second : 0;
+			return sum;
+		}
 	};
 	Area GetArea(int n, CSPrimitives* prim=NULL) const
 	{
@@ -154,6 +162,8 @@ struct Model
 							len *= lines[0][p[0]];
 						area.all += s.width*len;
 						area.thin += s.thin ? s.width*len : 0;
+						area.real += s.width*len/s.steps;
+						area.parts.push_back(std::make_pair(s.thickness, s.width*len));
 						area.least = std::min(area.least, s.thickness);
 						area.most = std::max(area.most, s.thickness);
 					}
@@ -507,13 +517,21 @@ static void TestSurfaces()
 		m.Box(m.diel, 10, -5+t, 5-t, -5+t, 5-t, -5+t, 5-t);
 		const double angle[3] = {uni(rng), uni(rng), uni(rng)};
 		m.Snap(angle);
+		double real = 0, wall = 0, all = 0;
 		for (int n=0; n<3; ++n)
 		{
+			real += m.GetArea(n).real/2;     // a face counts for both of its axes
 			const double area = m.GetArea(n).all;
+			wall += m.GetArea(n).Of(t);
+			all += area;
 			// two thirds of the surface of both cubes, more for the steps
 			const double cubes = 4*(100+std::pow(10-2*t, 2));
 			check((area>cubes) && (area<1.8*cubes), "surface of a tilted housing " + std::to_string(area/cubes));
 		}
+		// without its steps, and the thickness across the wall
+		const double cubes = 6*(100+std::pow(10-2*t, 2));
+		check(std::fabs(real/cubes-1)<0.05, "real surface of a tilted housing " + std::to_string(real/cubes));
+		check((t>1) || (wall>0.85*all), "thickness of a tilted wall " + std::to_string(wall/all));      // but for its edges
 	}
 	// a pipe on a closed cylindrical mesh, a quarter of it across the first alpha line
 	for (bool quarter : {false, true})
@@ -528,6 +546,7 @@ static void TestSurfaces()
 		const double angle = quarter ? PI/2 : 2*PI;
 		const Model::Area a = m.GetArea(2);
 		check(Near(a.all, 8*angle*(5+7) + (quarter ? 2*8*2 : 0)), "surface of a pipe " + std::to_string(a.all));
+		check(Near(a.real, a.all), "a round surface has no steps on a round mesh");
 		check(std::fabs(a.least-2)<0.1, "thickness of a pipe");      // its surface is a polygon
 		if (quarter)
 			check(std::fabs(a.most-6.5*angle)<1e-4, "thickness across the first alpha line " + std::to_string(a.most));

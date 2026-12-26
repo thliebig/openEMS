@@ -36,7 +36,7 @@
 
     smooth and rough.
 
- 5. A wire thinner than a cell in a PEC box with
+ 5. A wire thinner than a cell, straight and across the mesh, in a PEC box with
     a lumped port at its end: the resistance, against the same PEC wire. At
     these frequencies it is that of the full cross-section, l / (sigma pi r^2).
 
@@ -44,6 +44,16 @@
     ConductingSheet body. Its face is on a mesh line, or drawn a bit further and
     moved to the same line: there the edges of the surface are in the material
     as well. Both must be the same.
+
+ 7. Tilted and curved walls on a Cartesian mesh: the TE101 mode of a box cut
+    out of a ConductingSheet block and turned about all three axes, and the
+    TM101 mode of a sphere,
+
+        Qc = eta / (2 Rs) (u - 2 / u),   u = k r = 2.7437
+
+    The surface of the staircase is up to 1.7 times that of the walls, and
+    without a correction the Q is too low by as much (about 0.6 of the closed
+    form for both). With it they are 2 % too low with these cells.
 
  Pass criteria
    1: |dB(T_fdtd) - dB(T_analytic)| < 0.4 dB, |arg(T_fdtd / T_analytic)| < 3 deg
@@ -54,6 +64,7 @@
    4: Q within 2 % of the closed form, smooth and rough
    5: resistance within 2 %
    6: max. deviation from the body on the mesh line below 1e-6 of the peak
+   7: Q within 4 % of the closed form
 
  Tested with
   - python 3.14
@@ -301,7 +312,7 @@ def run_wire(sigma_wire, r_wire, x_end):
 
 
 sigma_wire, r_wire = 2e4, 0.12
-for name, x_end in (('wire_straight', 0),):
+for name, x_end in (('wire_straight', 0), ('wire_diagonal', 6)):
     R = np.real(run_wire(sigma_wire, r_wire, x_end) - run_wire(None, r_wire, x_end))
     R_ref = np.hypot(9, x_end)*unit/(sigma_wire*np.pi*(r_wire*unit)**2)
     print(f'  {name}: R = {R[0]:.2f}, {R[1]:.2f} Ohm, expected {R_ref:.2f} Ohm')
@@ -339,6 +350,62 @@ for name, prop_type, pole in (('filled_debye', CSPropDebyeMaterial, dict(eps_del
     err = deviation(run_filled(name, prop_type, pole, 20.2), run_filled(name, prop_type, pole, 20))
     print(f'  {name}: max. deviation from the body on the mesh line {err:.1e} of the peak')
     assert err < 1e-6, f'FAIL [{name}]: the body off the mesh line deviates {err:.1e} from that on the line'
+    print(f'PASS [{name}]')
+
+
+### 7. tilted and curved walls on a Cartesian mesh
+A, B, D, R_sph = 13.0, 7.0, 11.0, 10.0   # mm
+sigma_tilt = 1e6                         # Q ~ 850 of the box, 1660 of the sphere
+u01 = 2.7437
+
+
+def run_tilted(name, f0, half, cut, E_dir, res=0.5):
+    """ the cavity that cut() takes out of a block of 2 half, with E along E_dir in its middle """
+    dt = 0.99*res*unit/C0/np.sqrt(3)
+    FDTD = openEMS(NrTS=int(25e-9/dt), EndCriteria=0)
+    FDTD.SetGaussExcite(f0, f0/4)
+    FDTD.SetBoundaryCond(['PEC']*6)
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(unit)
+    n = int(np.ceil(half/res))
+    for ax in 'xyz':
+        mesh.AddLine(ax, np.arange(-n, n + 1)*res)
+    CSX.AddConductingSheet('block', conductivity=sigma_tilt).AddBox([-half - res]*3, [half + res]*3, priority=0)
+    cut(CSX.AddMaterial('air'))
+    CSX.AddExcitation('src', exc_type=0, exc_val=E_dir).AddBox([-1.4*res]*3, [1.4*res]*3)
+    CSX.AddProbe('et', p_type=2).AddPoint([0, 0, 0])
+    Sim_Path = os.path.join(tempfile.gettempdir(), 'SurfaceImpedance_' + name)
+    FDTD.Run(Sim_Path, cleanup=True)
+    data = np.loadtxt(os.path.join(Sim_Path, 'et'), comments='%')
+    return ringdown(data[:, 0], data[:, 1:4] @ np.array(E_dir), f0)
+
+
+def cut_box(air):
+    box = air.AddBox([-A/2, -B/2, -D/2], [A/2, B/2, D/2], priority=10)
+    for ax, angle in zip('zyx', (30, 20, 10)):
+        box.AddTransform('RotateAxis', ax, angle)
+
+
+def cut_sphere(air):
+    air.AddSphere([0, 0, 0], R_sph, priority=10)
+
+
+# the y-axis of the box, turned in the same way
+cz, sz, cy, sy, cx, sx = [fn(np.radians(angle)) for angle in (30, 20, 10) for fn in (np.cos, np.sin)]
+E_box = np.array([[1, 0, 0], [0, cx, -sx], [0, sx, cx]]) @ np.array([[cy, 0, sy], [0, 1, 0], [-sy, 0, cy]]) @ np.array([-sz, cz, 0])
+
+k = np.pi*np.hypot(1/A, 1/D)/unit
+f_res, Q = run_tilted('cavity_tilted', k*C0/(2*np.pi), 9.5, cut_box, list(E_box))
+am, bm, dm = A*unit, B*unit, D*unit
+Qc = (k*am*dm)**3*bm*Z0/(2*np.pi**2*np.real(zs_gradient(f_res, sigma_tilt, 0)))/(2*am**3*bm + 2*bm*dm**3 + am**3*dm + am*dm**3)
+results = [('cavity_tilted', f_res, Q, Qc)]
+f_res, Q = run_tilted('cavity_sphere', u01*C0/(2*np.pi*R_sph*unit), 11, cut_sphere, [0, 0, 1])
+results.append(('cavity_sphere', f_res, Q, Z0/(2*np.real(zs_gradient(f_res, sigma_tilt, 0)))*(u01 - 2/u01)))
+for name, f_res, Q, Qc in results:
+    print(f'  {name}: f = {f_res/1e9:.4f} GHz, Q = {Q:.0f}, closed form {Qc:.0f}, error {(Q/Qc - 1)*100:+.1f} %')
+    assert abs(Q/Qc - 1) < 0.04, f'FAIL [{name}]: Q = {Q:.0f}, expected {Qc:.0f} +/- 4 %'
     print(f'PASS [{name}]')
 
 print('PASS')
