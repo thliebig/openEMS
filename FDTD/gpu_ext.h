@@ -43,6 +43,9 @@ class Engine_GPU;
   */
 GPU_Extension* GPU_CreateExtension(Engine_Extension* eng_ext, GPU_Backend* backend, const unsigned int numLines[3]);
 
+//! Whether \a prev, the device extension of the engine extension before \a eng_ext, takes \a eng_ext as well (consecutive Mur sheets: one launch per hook; OPENEMS_GPU_MUR_SEPARATE keeps them apart)
+bool GPU_MergeExtension(GPU_Extension* prev, Engine_Extension* eng_ext);
+
 //! The coupling of two GPU engines, a cylindrical multi-grid level and its sub-grid (Engine_SubGridCoupling), on the device: as SubGrid_Coupling_Basic
 /*!
   The sub-grid's backend shares the work stream of the base grid's
