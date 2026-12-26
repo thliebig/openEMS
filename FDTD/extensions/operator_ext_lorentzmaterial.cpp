@@ -163,8 +163,7 @@ bool Operator_Ext_LorentzMaterial::BuildExtension()
 		m_volt_Lor_ADE_On[order]=false;
 		m_curr_Lor_ADE_On[order]=false;
 
-		// the columns (x, y) on the build threads, their cells joined in the order of the columns;
-		// a column without a primitive of a Lorentz material in its bounding box has none
+		// the columns (x, y) on the build threads, their cells joined in the order of the columns
 		std::vector<Cells> found(m_Op->GetBuildThreads());
 		m_Op->ParallelFor((size_t)numLines[0]*numLines[1], [&](unsigned int thread, size_t begin, size_t end) {
 			Cells& c = found[thread];
@@ -174,22 +173,17 @@ bool Operator_Ext_LorentzMaterial::BuildExtension()
 			CSPropLorentzMaterial* mat = NULL;
 			double w_plasma, t_relax, w_Lor_Pol;
 			double L_D[3], C_D[3], R_D[3], G_D[3], C_L[3], L_L[3];
+			PrimitiveLookup lorentz(m_Op, CSProperties::LORENTZMATERIAL);
+			PrimitiveLookup lookup(m_Op, CSProperties::MATERIAL | CSProperties::METAL);
 			for (size_t col=begin; col<end; ++col)
 			{
 				pos[0] = col/numLines[1];
 				pos[1] = col%numLines[1];
-				std::vector<CSPrimitives*> vPrims = m_Op->GetPrimitivesBoundBox(
-					pos[0], pos[1], -1,
-					(CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL)
-				);
-				bool any = false;
-				for (size_t p=0; p<vPrims.size() && !any; ++p)
-					any = vPrims[p]->GetProperty() && vPrims[p]->GetProperty()->ToLorentzMaterial();
-				if (!any)
-					continue;
-
 				for (pos[2]=0; pos[2]<numLines[2]; ++pos[2])
 				{
+					if (lorentz.Near(pos).empty())
+						continue;
+					const std::vector<CSPrimitives*>& vPrims = lookup.Near(pos);
 					//calc epsilon lorentz material
 					b_pos_on = false;
 					for (int n=0; n<3; ++n)

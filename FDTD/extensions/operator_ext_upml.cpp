@@ -406,16 +406,17 @@ bool Operator_Ext_UPML::BuildExtension()
 		double kappa_v[3]={0,0,0};
 		double kappa_i[3]={0,0,0};
 		double eff_Mat[4];
+		PrimitiveLookup lookup(m_Op, CSProperties::MATERIAL);
 		for (size_t col=begin; col<end; ++col)
 		{
 			loc_pos[0] = col/m_numLines[1];
 			loc_pos[1] = col%m_numLines[1];
 			pos[0] = loc_pos[0] + m_StartPos[0];
 			pos[1] = loc_pos[1] + m_StartPos[1];
-			vector<CSPrimitives*> vPrims = m_Op->GetPrimitivesBoundBox(pos[0], pos[1], -1, CSProperties::MATERIAL);
 			for (loc_pos[2]=0; loc_pos[2]<m_numLines[2]; ++loc_pos[2])
 			{
 				pos[2] = loc_pos[2] + m_StartPos[2];
+				const vector<CSPrimitives*>& vPrims = lookup.Near(pos);
 				for (int n=0; n<3; ++n)
 				{
 					m_Op->Calc_EffMatPos(n,pos,eff_Mat,vPrims);

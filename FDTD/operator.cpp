@@ -2251,9 +2251,9 @@ void Operator::CalcStartStopLines(unsigned int &numThreads, std::vector<unsigned
 	}
 }
 
-std::vector<CSPrimitives*> Operator::GetPrimitivesBoundBox(int posX, int posY, int posZ, CSProperties::PropertyType type) const
+// the box reaches to the neighboring mesh lines, or over the whole axis for a negative position
+void Operator::GetNodeBox(int posX, int posY, int posZ, double boundBox[6]) const
 {
-	double boundBox[6];
 	int BBpos[3] = {posX, posY, posZ};
 	for (int n=0;n<3;++n)
 	{
@@ -2274,9 +2274,37 @@ std::vector<CSPrimitives*> Operator::GetPrimitivesBoundBox(int posX, int posY, i
 		if ((BBpos[n]<0) || (BBpos[n]==last))     // the last line or the whole axis
 			boundBox[2*n+1] += this->GetDiscLine(n,last) - this->GetDiscLine(n,last-1);
 	}
+}
 
-	std::vector<CSPrimitives*> vPrim = this->CSX->GetPrimitivesByBoundBox(boundBox, true, type);
-	return vPrim;
+std::vector<CSPrimitives*> Operator::GetPrimitivesBoundBox(int posX, int posY, int posZ, CSProperties::PropertyType type) const
+{
+	double boundBox[6];
+	GetNodeBox(posX, posY, posZ, boundBox);
+	return CSX->GetPrimitivesByBoundBox(boundBox, true, type);
+}
+
+// a search in fewer primitives, which are not sorted again
+std::vector<CSPrimitives*> Operator::GetPrimitivesBoundBox(int posX, int posY, int posZ, const std::vector<CSPrimitives*>& prims) const
+{
+	double boundBox[6];
+	GetNodeBox(posX, posY, posZ, boundBox);
+	return CSX->GetPrimitivesByBoundBox(boundBox, prims);
+}
+
+// the primitives of the node among those of its column, these among those of its x line
+const std::vector<CSPrimitives*>& PrimitiveLookup::Near(const unsigned int pos[3])
+{
+	const int x = pos[0], y = pos[1];
+	if (x!=m_X)
+		m_Line = m_Op->GetPrimitivesBoundBox(x, -1, -1, m_Type);
+	if ((x!=m_X) || (y!=m_Y))
+		m_Column = m_Op->GetPrimitivesBoundBox(x, y, -1, m_Line);
+	m_X = x;
+	m_Y = y;
+	if (m_Column.empty())
+		return m_Column;
+	m_Node = m_Op->GetPrimitivesBoundBox(x, y, pos[2], m_Column);
+	return m_Node;
 }
 
 void Operator::Calc_EC_Range(unsigned int xStart, unsigned int xStop, EC_Table* table)
@@ -2286,17 +2314,14 @@ void Operator::Calc_EC_Range(unsigned int xStart, unsigned int xStop, EC_Table* 
 	double inEC[4];
 	EC_Table::Entry entry;
 	std::memset(&entry, 0, sizeof(entry));
+	PrimitiveLookup lookup(this, CSProperties::MATERIAL);
 	for (pos[0]=xStart; pos[0]<=xStop; ++pos[0])
 	{
 		for (pos[1]=0; pos[1]<numLines[1]; ++pos[1])
 		{
-			std::vector<CSPrimitives*> vPrims = this->GetPrimitivesBoundBox(
-				pos[0], pos[1], -1,
-				CSProperties::MATERIAL
-			);
-
 			for (pos[2]=0; pos[2]<numLines[2]; ++pos[2])
 			{
+				const std::vector<CSPrimitives*>& vPrims = lookup.Near(pos);
 				ipos = GetECIndex(pos);
 				if (table)
 				{
@@ -2582,17 +2607,14 @@ void Operator::CalcPEC_Range(unsigned int startX, unsigned int stopX, unsigned i
 {
 	double coord[3];
 	unsigned int pos[3];
+	PrimitiveLookup lookup(this, CSProperties::MATERIAL | CSProperties::METAL);
 	for (pos[0]=startX; pos[0]<=stopX; ++pos[0])
 	{
 		for (pos[1]=0; pos[1]<numLines[1]; ++pos[1])
 		{
-			std::vector<CSPrimitives*> vPrims = this->GetPrimitivesBoundBox(
-				pos[0], pos[1], -1,
-				(CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL)
-			);
-
 			for (pos[2]=0; pos[2]<numLines[2]; ++pos[2])
 			{
+				const std::vector<CSPrimitives*>& vPrims = lookup.Near(pos);
 				for (int n=0; n<3; ++n)
 				{
 					// on or inside seamless metal, or in metal that is meshed by its edges
