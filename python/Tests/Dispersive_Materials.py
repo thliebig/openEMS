@@ -21,8 +21,13 @@
                                             negative refractive index below fp/sqrt(2),
                                             nearly lossless
 
+ 5. Debye in the PML: the channel filled with a material of two poles, into both
+    PMLs, against the same channel 200 mm longer at each end, whose echoes arrive
+    after the record.  The difference at the probe is what the PMLs reflect.
+
  Pass criteria (per case, 2 .. 9 GHz)
    max |T_fdtd - T_analytic| < 0.05
+   Debye in the PML: difference < -45 dB of the largest value
    Double Drude: max(dB(|T|)) deviation < 0.5 dB (no reflection at any frequency)
 
  Tested with
@@ -51,6 +56,8 @@ z_src    = 20      # excitation plane
 slab_z0  = 60      # slab start
 slab_d   = 10      # slab thickness (mm)
 z_probe  = 110     # transmitted-field probe
+t_fill   = 3.3e-9  # record of the filled channel (s): an echo of the long one
+                   # travels 530 mm, at eps_inf = 4 in 3.5 ns
 
 ### Frequency
 f_start = 1e9
@@ -59,9 +66,15 @@ freq    = np.linspace(2e9, 9e9, 141)   # evaluation band
 w       = 2*np.pi*freq
 
 
-def run(Sim_Path, material_fn=None):
-    """ Run the channel with an optional slab and return the probe spectrum Ex(freq). """
-    FDTD = openEMS(NrTS=20000, EndCriteria=1e-6)
+def run(Sim_Path, material_fn=None, fill=None):
+    """ Run the channel with an optional slab and return the probe spectrum Ex(freq).
+
+    With fill (mm) the material fills the channel, made that much longer at each end,
+    and the record ends after t_fill. """
+    if fill is None:
+        FDTD = openEMS(NrTS=20000, EndCriteria=1e-6)
+    else:
+        FDTD = openEMS(NrTS=20000, EndCriteria=0, MaxTime=t_fill)
     FDTD.SetGaussExcite(0.5*(f_start + f_stop), 0.5*(f_stop - f_start))
     FDTD.SetBoundaryCond(['PEC', 'PEC', 'PMC', 'PMC', 'PML_8', 'PML_8'])
 
@@ -71,7 +84,8 @@ def run(Sim_Path, material_fn=None):
     mesh.SetDeltaUnit(unit)
     mesh.AddLine('x', [0, width/2, width])
     mesh.AddLine('y', [0, width/2, width])
-    mesh.AddLine('z', np.arange(0, length + dz, dz))
+    z = np.arange(-(fill or 0), length + (fill or 0) + dz, dz)
+    mesh.AddLine('z', z)
 
     exc = CSX.AddExcitation('plane', exc_type=0, exc_val=[1, 0, 0])
     exc.AddBox([0, 0, z_src], [width, width, z_src])
@@ -81,13 +95,19 @@ def run(Sim_Path, material_fn=None):
 
     if material_fn is not None:
         mat = material_fn(CSX)
-        mat.AddBox([0, 0, slab_z0], [width, width, slab_z0 + slab_d], priority=10)
+        z0, z1 = (slab_z0, slab_z0 + slab_d) if fill is None else (z[0], z[-1])
+        mat.AddBox([0, 0, z0], [width, width, z1], priority=10)
 
     FDTD.Run(Sim_Path, cleanup=True, exact_endcriteria=True)
 
     # field probe file columns: t/s, Ex, Ey, Ez
     data = np.loadtxt(os.path.join(Sim_Path, 'et_trans'), comments='%')
     return DFT_time2freq(data[:, 0], data[:, 1], freq)
+
+
+def difference_dB(E, E_long):
+    """ Largest difference to the long channel, relative to the largest value there. """
+    return 20*np.log10(np.max(np.abs(E - E_long)) / np.max(np.abs(E_long)))
 
 
 def slab_transmission(eps_r, mue_r):
@@ -143,6 +163,15 @@ def debye(CSX):
     CSX.AddProperty(m)
     return m
 
+def debye_2poles(CSX):   # fills the channel of case 5; with weaker poles the echo
+                         # of a PML that is wrong for one of them stays below its own
+    m = CSPropDebyeMaterial(CSX.GetParameterSet(), order=2, epsilon=eps_inf)
+    m.SetName('debye_2poles')
+    for n, f_relax in enumerate((2e9, 8e9)):
+        m.SetDispersiveMaterialProperty(n, eps_delta=2, eps_relax=1/(2*np.pi*f_relax))
+    CSX.AddProperty(m)
+    return m
+
 def eps_debye(f):
     return eps_inf + d_eps / (1 + 1j*2*np.pi*f*tau_debye)
 
@@ -183,6 +212,19 @@ for name, material_fn, eps_r, mue_r in cases:
             f'FAIL [{name}]: |T| deviates {np.max(np.abs(T_dB)):.2f} dB from 0 dB, expected < 0.5 dB (eta=1 slab must not reflect)'
 
     print('PASS [{}]'.format(name))
+
+
+### The Debye material into the PMLs
+print('Running Debye in the PML...')
+E_pml, E_long = [run(os.path.join(tempfile.gettempdir(), 'Dispersive_PML_%d' % fill),
+                     debye_2poles, fill) for fill in (0, 200)]
+R_dB = difference_dB(E_pml, E_long)
+print(f'  max reflection = {R_dB:.1f} dB')
+# -45 dB: about what this PML_8 leaves of a wave in a material without poles
+# (eps_r 4: -48 dB)
+assert R_dB < -45, \
+    f'FAIL [Debye in the PML]: the PMLs reflect {R_dB:.1f} dB, expected < -45 dB'
+print('PASS [Debye in the PML]')
 
 print('PASS')
 

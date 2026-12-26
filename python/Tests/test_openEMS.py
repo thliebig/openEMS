@@ -154,6 +154,32 @@ class Test_MultiGrid(unittest.TestCase):
         with self.assertRaises(Exception):
             self.fdtd.SetMultiGrid([])
 
+    def test_debye_in_pml(self):
+        # the outer grid is built twice, as the inner one allows a longer timestep: the pole of 4 ps
+        # is long enough only for the second one. The run ends with an error if the fields overflow
+        fdtd = openEMS(NrTS=300, EndCriteria=0, CoordSystem=1, MultiGrid=[7.5])
+        fdtd.SetGaussExcite(5e9, 5e9)
+        fdtd.SetBoundaryCond(['PEC']*4 + ['PML_8']*2)
+        csx = ContinuousStructure(CoordSystem=1)
+        fdtd.SetCSX(csx)
+        grid, alpha = csx.GetGrid(), np.linspace(0, 2*np.pi, 33)
+        grid.SetDeltaUnit(1e-3)
+        grid.SetLines('x', [4, 5, 6, 7, 8, 8.4, 8.8, 9.2, 9.6, 10, 10.4, 10.8])
+        grid.SetLines('y', alpha)
+        grid.SetLines('z', np.arange(21))
+        for name, poles, a in (('one', [4e-12], [3, 9]), ('two', [4e-12, 50e-12], [12, 16])):
+            mat = CSPropDebyeMaterial(csx.GetParameterSet(), order=len(poles), epsilon=4)
+            mat.SetName(name)
+            csx.AddProperty(mat)
+            for o, tau in enumerate(poles):
+                mat.SetDispersiveMaterialProperty(o, eps_delta=400, eps_relax=tau)
+            mat.AddBox([8.4, alpha[a[0]], 3], [10, alpha[a[1]], 9])
+        csx.AddExcitation('ex', 0, [0, 0, 1]).AddBox([9.2, alpha[6], 9], [9.2, alpha[6], 11])
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            fdtd.Run(os.path.join(tmp, 'sim'), verbose=0)
+            os.chdir(cwd)     # Run() changed into the folder that is deleted here
+
 
 class Test_BoundaryConditions(unittest.TestCase):
     def setUp(self):
@@ -1180,6 +1206,67 @@ class Test_GPUPlugins(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = _run_gpu_engine(tmp, {'gpu_device': 99}, os.environ)
         self.assertIn('--gpu-device=99, but there', out.stderr)
+
+
+class Test_DebyePML(unittest.TestCase):
+    P8 = ['PML_8']*2
+
+    # a model in mm, filled by the bodies (poles as (eps_delta, eps_relax), conductivity, box) and
+    # driven along the edges from start to stop; returns the field of each probe
+    def run_model(self, bc, lines, steps, bodies, start, stop, probes):
+        fdtd = openEMS(NrTS=steps, EndCriteria=0)
+        fdtd.SetGaussExcite(5e9, 5e9)
+        fdtd.SetBoundaryCond(bc)
+        csx = ContinuousStructure()
+        fdtd.SetCSX(csx)
+        grid = csx.GetGrid()
+        grid.SetDeltaUnit(1e-3)
+        for d, l in zip('xyz', lines):
+            grid.SetLines(d, l)
+        for k, (eps, poles, kappa, box) in enumerate(bodies):
+            if poles:
+                mat = CSPropDebyeMaterial(csx.GetParameterSet(), order=len(poles))
+                csx.AddProperty(mat)
+            else:
+                mat = csx.AddMaterial('plain')
+            mat.SetName('body%d' % k)
+            mat.SetMaterialProperty(epsilon=eps, kappa=kappa)
+            for o, (delta, tau) in enumerate(poles):
+                mat.SetDispersiveMaterialProperty(o, eps_delta=delta, eps_relax=tau)
+            mat.AddBox(*box)
+        csx.AddExcitation('ex', 0, [float(a != b) for a, b in zip(start, stop)]).AddBox(start, stop)
+        for k, point in enumerate(probes):
+            csx.AddProbe('et%d' % k, p_type=2).AddPoint(point)
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as tmp:
+            fdtd.Run(os.path.join(tmp, 'sim'), verbose=0)
+            fields = [np.loadtxt('et%d' % k, comments='%') for k in range(len(probes))]
+            os.chdir(cwd)
+        return fields
+
+    def test_metal_in_a_pml(self):
+        # a pole changes the field at a good conductor by 0.4 %, also in a PML, which leaves these
+        # voltages out
+        for n in range(3):
+            turn = lambda v: v[n:] + v[:n]
+            field, other = [self.run_model(
+                sum(turn([['PEC']*2]*2 + [self.P8]), []), turn([list(range(9))]*2 + [list(range(21))]),
+                400, [(4, poles, 2500, (turn([0, 3, 0]), turn([8, 4, 20])))],
+                turn([4, 6, 10]), turn([4, 6, 11]), [turn([4, 4, 14])])[0][:, 1:]
+                for poles in ([(40, 50e-12)], [])]
+            largest = np.abs(other).max(axis=0)
+            np.testing.assert_allclose(field/largest, other/largest, atol=0.01)
+
+    def test_overlapping_pmls(self):
+        # a material that fills PMLs along x and y, driven in the middle: the field is the same at
+        # mirrored points, also where the PMLs overlap
+        xy = list(range(23))
+        fields = self.run_model(self.P8*2 + ['PEC']*2, [xy, xy, list(range(4))], 300,
+                                [(1.2, [(15, 50e-12)], 0, ([0, 0, 0], [22, 22, 3]))],
+                                [11, 11, 1], [11, 11, 2], [[4, 4, 1.5], [18, 4, 1.5], [4, 18, 1.5]])
+        for field in fields[1:]:
+            np.testing.assert_allclose(field[:, 3], fields[0][:, 3],
+                                       atol=1e-5*np.abs(fields[0][:, 3]).max())
 
 
 if __name__ == '__main__':

@@ -149,6 +149,9 @@ to what a user notices, in a few lines; the details belong in the commit.
 - Python: `automesh.mesh_combine()`, also behind the `mesh` argument of the
   mesh hints, added mesh lines given as numpy arrays element by element, and
   sorted with `sort=False`.
+- The PML absorbed a Debye material as if it had no poles: a circuit board
+  laminate running into it reflected about -35 dB, a stronger pole up to
+  -20 dB. It now reflects as little as a material without dispersion.
 - Conducting sheets inside the sub-grid of a cylindrical multi-grid could be
   without loss, by chance.
 - A conducting sheet across the first alpha line of a closed cylindrical mesh

@@ -77,6 +77,13 @@ public:
 
 	virtual void ShowStat(std::ostream &ostr) const;
 
+	//! The coefficient vv of eq. (7.88) of the voltage \a n at \a pos, NULL if the PML does not update it
+	/*!
+	  If it does, the main coefficients of the edge are those of its flux, eq. (7.85).
+	  Valid after BuildExtension(); a material changes it for its polarization.
+	  */
+	FDTD_FLOAT* FindVoltCoeff(int n, const unsigned int pos[3]) const;
+
 	//! Create the UPML
 	static bool Create_UPML(
 		Operator* op,

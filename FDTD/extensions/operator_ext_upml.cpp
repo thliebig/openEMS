@@ -491,6 +491,21 @@ bool Operator_Ext_UPML::BuildExtension()
 	return true;
 }
 
+// the PML's own voltage coefficient of an edge, NULL outside the PML and where it is disabled
+FDTD_FLOAT* Operator_Ext_UPML::FindVoltCoeff(int n, const unsigned int pos[3]) const
+{
+	unsigned int l[3];
+	for (int a=0; a<3; ++a)
+	{
+		if ((pos[a]<m_StartPos[a]) || (pos[a]>=m_StartPos[a]+m_numLines[a]))
+			return NULL;
+		l[a] = pos[a] - m_StartPos[a];
+	}
+	if (vvfn(n, l[0], l[1], l[2])==1)
+		return NULL;   // disabled, see BuildExtension()
+	return &vv(n, l[0], l[1], l[2]);
+}
+
 Engine_Extension* Operator_Ext_UPML::CreateEngineExtention()
 {
 	Engine_Ext_UPML* eng_ext = new Engine_Ext_UPML(this);

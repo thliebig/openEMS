@@ -21,6 +21,7 @@
 #include "operator_ext_debyematerial.h"
 #include "engine_ext_debyematerial.h"
 #include "operator_ext_cylinder.h"
+#include "operator_ext_upml.h"
 #include "../operator_cylinder.h"
 
 #include "tools/constants.h"
@@ -117,6 +118,12 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 	};
 	std::atomic<bool> warn_once(true);
 
+	// built before the materials
+	std::vector<const Operator_Ext_UPML*> upmls;
+	for (size_t n=0; n<m_Op->GetNumberOfExtentions(); ++n)
+		if (const Operator_Ext_UPML* upml = dynamic_cast<const Operator_Ext_UPML*>(m_Op->GetExtension(n)))
+			upmls.push_back(upml);
+
 	// the columns (x, y) on the build threads, their cells joined in the order of the columns
 	// every thread's lists sized, also of those without columns (fewer columns than threads)
 	std::vector<Cells> found(m_Op->GetBuildThreads());
@@ -169,12 +176,20 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 					// the cell's own voltage update coefficient: it carries the cell
 					// losses and, at r==0 in cylindrical coords, the special case
 					double vi;
+					// the UPML's vv, if the UPML updates this voltage: not the one at r==0
+					FDTD_FLOAT* pmlCoeff = NULL;
 					if (m_CC_R0_included && (n==2) && (pos[0]==0))
 						vi = m_Op_Cyl->m_Cyl_Ext->vi_R0[pos[2]];
 					else
+					{
 						vi = m_Op->GetVI(n,pos[0],pos[1],pos[2]);
+						for (size_t u=0; (u<upmls.size()) && (pmlCoeff==NULL); ++u)
+							pmlCoeff = upmls[u]->FindVoltCoeff(n,pos);
+					}
 					if ((vi==0) || m_Op->IsLumpedEdge(n,pos))
 						continue;
+					if (pmlCoeff)
+						vi = dT/m_Op->GetEC(Operator::EC_CAP,n,pos);   // GetVI() returns the flux's
 
 					CSProperties* prop = m_Op->GetGeometryCSX()->GetPropertyByCoordPriority(coord, vPrims, true);
 					if (prop==NULL)
@@ -187,6 +202,7 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 					int order = mat->GetDispersionOrder();
 					if (order>m_PoleCount)
 						order = m_PoleCount;
+					const double pmlLoss = pmlCoeff ? 1.0 - *pmlCoeff : 0.0;
 
 					for (int o=0; o<order; ++o)
 					{
@@ -212,6 +228,13 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 						// capacitance ratio and c2 = dT/(2 tau + dT)
 						drive[n][o] = C_L*vi/(2.0*t_relax + dT);
 						S[n] += drive[n][o];
+						if (pmlCoeff)
+						{
+							// h_k: this part of the drive by V^n is in the UPML's update
+							const double pmlDrive = pmlLoss*C_L*vi/(2.0*dT);
+							drive[n][o] -= pmlDrive;
+							*pmlCoeff -= pmlDrive;
+						}
 						b_pos_on = true;
 					}
 				}
@@ -242,6 +265,7 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 	// poles into a single joint correction, so there is exactly one slot and the
 	// cell list is shared, not replicated per pole.
 	m_Order = 1;
+	m_LM_Count.clear();   // a cylindrical multi-grid can build it twice
 	m_LM_Count.push_back(count);
 	m_volt_ADE_On = new bool[1];
 	m_curr_ADE_On = new bool[1];
