@@ -215,6 +215,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - A lumped element or port that begins exactly in the middle between two mesh
   lines took one line too many: a port of one cell width and 50 Ohm acted like
   99 Ohm. The current probe of a port narrower than a cell could be zero.
+- Inside the sub-grid of a closed cylindrical multi-grid mesh, probes and field
+  dumps got a wrong alpha component of the E-field in the first alpha cell.
 - A local absorbing sheet at the edge of the mesh that faces outwards read
   outside the fields, often with a crash. It is skipped with a warning.
 - A dispersive material (Drude, Lorentz, Debye) across the first alpha line of

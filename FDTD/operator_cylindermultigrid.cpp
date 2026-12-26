@@ -480,6 +480,8 @@ void Operator_CylinderMultiGrid::SetupInterpolation()
 
 		dl_p=m_InnerOp->GetDiscLine(1,m_Interpol.pos_v_2p[1][a_n],true);
 		dl_pp=m_InnerOp->GetDiscLine(1,m_Interpol.pos_v_2pp[1][a_n],true);
+		if ((a_n==0) && CC_closedAlpha)
+			dl_pp -= 2*PI;
 
 		if (m_Interpol.pos_v_2p[1][a_n]==m_Interpol.pos_v_2pp[1][a_n])
 			m_Interpol.w_v_2p[1][a_n] = m_Interpol.w_v_2pp[1][a_n] = 0;

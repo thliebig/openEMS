@@ -144,6 +144,32 @@ for name, beside, on in zip(('port, voltage', 'port, current', 'port, contour', 
     print(f'  lumped {name}: seam on it against beside it: {err:.1e}')
     assert err < 1e-5, f'FAIL: a lumped element depends on where the alpha mesh starts: {err:.1e}, expected < 1e-5'
 
+
+def subgrid_voltage(first_line):
+    """ Inside the sub-grid of a multi-grid, the alpha voltage of the cell above alpha = pi and that of a lumped R across it, on an alpha mesh from first_line on """
+    FDTD = openEMS(CoordSystem=1, NrTS=3000, EndCriteria=0, MultiGrid=[10])
+    FDTD.SetGaussExcite(10e9, 8e9)
+    FDTD.SetBoundaryCond(['PEC'] * 6)
+    CSX = ContinuousStructure(CoordSystem=1)
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(1e-3)
+    mesh.SetLines('r', np.arange(5, 16))
+    mesh.SetLines('a', first_line + np.linspace(0, 2*np.pi, 17))
+    mesh.SetLines('z', np.arange(11))
+    CSX.AddExcitation('src', exc_type=0, exc_val=[1, 0, 1]).AddBox([12, np.pi/2, 4], [13, np.pi/2, 5])
+    CSX.AddLumpedElement('R', ny='a', caps=False, R=50).AddBox([8, 3*np.pi/4, 3], [8, 5*np.pi/4, 3])
+    CSX.AddProbe('ut', p_type=0).AddBox([7, np.pi, 5], [7, 9*np.pi/8, 5])
+    CSX.AddProbe('ur', p_type=0).AddBox([8, 3*np.pi/4, 3], [8, 5*np.pi/4, 3])
+    FDTD.Run(Sim_Path, cleanup=True)
+    return [np.loadtxt(os.path.join(Sim_Path, p), comments='%')[:, 1] for p in ('ut', 'ur')]
+
+
+for name, beside, on in zip(('one cell', 'lumped R'), subgrid_voltage(0), subgrid_voltage(-np.pi)):
+    err = np.max(np.abs(on - beside)) / np.max(np.abs(beside))
+    print(f'  alpha voltage in a sub-grid, {name}: seam on it against beside it: {err:.1e}')
+    assert err < 1e-5, f'FAIL: a voltage in a sub-grid depends on where the alpha mesh starts: {err:.1e}, expected < 1e-5'
+
 # the source is on the first alpha line of this wedge, its field must not spread along that wall
 on_wall = seam_voltage(prop, pole, np.pi/2, span=np.pi, a_probe=np.pi/2)
 assert not on_wall.any(), 'FAIL: the first alpha line of a wedge must be metal'
