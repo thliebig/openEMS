@@ -104,6 +104,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 
 - Conducting sheets inside the sub-grid of a cylindrical multi-grid could be
   without loss, by chance.
+- A conducting sheet across the first alpha line of a closed cylindrical mesh
+  had no loss there.
 - Lumped elements inside a lossy or dispersive material or on a conducting
   sheet replace the material of their mesh edges, as they do on metal. Before,
   the fields could grow without bound, or the sheet shorted the element (#266).

@@ -8,8 +8,9 @@
  alpha lines past the seam repeat the first two and must not count again.
 
  Seam: the first alpha line is the last one too, so the fields must not depend
- on where the alpha mesh starts, beside a dispersive body or inside it. On a wedge,
- the first alpha line is a metal wall like any other end of the mesh.
+ on where the alpha mesh starts, beside a dispersive body or a conducting sheet, or
+ inside it. On a wedge, the first alpha line is a metal wall like any other end of
+ the mesh.
 """
 
 import os, tempfile
@@ -43,7 +44,7 @@ assert v_axis < 1e-5*v_src, 'FAIL: E_z on the axis must stay zero'
 
 
 def seam_voltage(prop, pole, first_line, span=2*np.pi, a_probe=5*np.pi/8):
-    """ The voltage beside a body of this material around alpha = pi, on an alpha mesh from first_line on """
+    """ The voltage beside a body of this material (None: a conducting sheet) around alpha = pi, on an alpha mesh from first_line on """
     FDTD = openEMS(CoordSystem=1, NrTS=3000, EndCriteria=0)
     FDTD.SetGaussExcite(10e9, 8e9)
     FDTD.SetBoundaryCond(['PEC'] * 6)
@@ -55,24 +56,29 @@ def seam_voltage(prop, pole, first_line, span=2*np.pi, a_probe=5*np.pi/8):
     mesh.SetLines('a', first_line + np.linspace(0, span, 17))
     mesh.SetLines('z', np.arange(11))
 
-    mat = prop(CSX.GetParameterSet(), order=1, epsilon=2)
-    mat.SetName('mat')
-    mat.SetDispersiveMaterialProperty(0, **pole)
-    CSX.AddProperty(mat)
+    z = (0, 8)
+    if prop is None:
+        mat, z = CSX.AddConductingSheet('mat', conductivity=1e4, thickness=20e-6), (5, 5)
+    else:
+        mat = prop(CSX.GetParameterSet(), order=1, epsilon=2)
+        mat.SetName('mat')
+        mat.SetDispersiveMaterialProperty(0, **pole)
+        CSX.AddProperty(mat)
     for a in (3*np.pi/4, np.pi if first_line == 0 else -np.pi):   # its halves on both sides of alpha = pi
-        mat.AddBox([5, a, 0], [12, a + np.pi/4, 8])
+        mat.AddBox([5, a, z[0]], [12, a + np.pi/4, z[1]])
     CSX.AddExcitation('src', exc_type=0, exc_val=[1, 0, 1]).AddBox([9, np.pi/2, 4], [10, np.pi/2, 5])
     CSX.AddProbe('ut', p_type=0).AddBox([9, a_probe, 6], [9, a_probe, 7])
     FDTD.Run(Sim_Path, cleanup=True)
     return np.loadtxt(os.path.join(Sim_Path, 'ut'), comments='%')[:, 1]
 
 
-for prop, pole in ((CSPropLorentzMaterial, dict(eps_plasma=6e9, eps_pole_freq=5e9, eps_relax=1e-9,
+for prop, pole in ((None, None),
+                   (CSPropLorentzMaterial, dict(eps_plasma=6e9, eps_pole_freq=5e9, eps_relax=1e-9,
                                                 mue_plasma=4e9, mue_pole_freq=5e9, mue_relax=1e-9)),
                    (CSPropDebyeMaterial, dict(eps_delta=2, eps_relax=2e-11))):
     beside, inside = [seam_voltage(prop, pole, first_line) for first_line in (0, -np.pi)]
     err = np.max(np.abs(inside - beside)) / np.max(np.abs(beside))
-    print(f'  {prop.__name__}: seam inside against beside the body: {err:.1e}')
+    print(f'  {prop.__name__ if prop else "conducting sheet"}: seam inside against beside the body: {err:.1e}')
     assert err < 1e-5, f'FAIL: the fields depend on where the alpha mesh starts: {err:.1e}, expected < 1e-5'
 
 # the source is on the first alpha line of this wedge, its field must not spread along that wall

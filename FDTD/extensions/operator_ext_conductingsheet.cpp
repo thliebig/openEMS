@@ -60,6 +60,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 	int nP, nPP;
 	bool b_pos_on;
 	bool disable_pos;
+	unsigned int first, last;   // of a closed mesh
 	// fallbacks to PEC, reported once each after the scan instead of once per edge
 	std::set<unsigned int> notPlanar;  // primitive IDs
 	std::set<unsigned int> zeroValue;  // property IDs
@@ -78,7 +79,8 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 				disable_pos = false;
 				// disable conducting sheet model inside the boundary conditions, especially inside a pml
 				for (int m=0;m<3;++m)
-					if ((pos[m]<=(unsigned int)m_Op->GetBCSize(2*m)) || (pos[m]>=(numLines[m]-m_Op->GetBCSize(2*m+1)-1)))
+					// the first line of a closed mesh is not a border
+					if (((pos[m]<=(unsigned int)m_Op->GetBCSize(2*m)) && !m_Op->GetClosedMeshLines(m, first, last)) || (pos[m]>=(numLines[m]-m_Op->GetBCSize(2*m+1)-1)))
 						disable_pos = true;
 
 				for (int n=0; n<3; ++n)
@@ -245,6 +247,8 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 				factor = 1;
 				if (tanDir(t_dir, tpos[0], tpos[1], tpos[2])<0)
 					factor = 2;
+				if ((tpos[t_dir]==0) && m_Op->GetClosedMeshLines(t_dir, first, last))
+					tpos[t_dir] = last;   // the same line
 				--tpos[t_dir];
 				if (tanDir(t_dir, tpos[0], tpos[1], tpos[2])<0)
 					factor = 2;
