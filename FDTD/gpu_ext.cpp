@@ -623,7 +623,7 @@ protected:
 /***************************************************************************************************/
 
 //! Engine_Ext_LorentzMaterial (also the conducting sheets) and Engine_Ext_DebyeMaterial on the device, for the dispersive
-//! materials the cell model does not fuse (CellModel::Analyse(): a cylindrical mesh, more than four poles of a kind, ...)
+//! materials the cell model does not fuse (CellModel::Analyse(): a cylindrical mesh, more than eight poles in total, ...)
 class GPU_Ext_Dispersive : public GPU_Extension
 {
 public:
