@@ -675,6 +675,24 @@ def case_coax_resonator():
     return FDTD, CSX
 
 
+def case_many_poles():
+    """ a Drude material of four poles and a conducting sheet of two in a PML channel: more poles than the cell model
+        keeps per cell, but no cell has more than four """
+    FDTD = openEMS(NrTS=1500, EndCriteria=0)
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    CSX.GetGrid().SetDeltaUnit(unit)
+    channel_1d(FDTD, CSX)
+    drude = CSPropLorentzMaterial(CSX.GetParameterSet(), order=4)
+    drude.SetName('drude')
+    for o in range(4):
+        drude.SetDispersiveMaterialProperty(o, eps_plasma=(o + 1)*1e9, eps_relax=1e-9/(o + 1))
+    CSX.AddProperty(drude)
+    drude.AddBox([0, 0, 40], [1, 1, 50], priority=5)
+    CSX.AddConductingSheet('sheet', conductivity=1e5, thickness=10e-6).AddBox([0, 0, 55], [1, 1, 55], priority=10)
+    return FDTD, CSX
+
+
 # (name, case)
 cases = [('excitation',             case_excitation),
          ('pml',                    case_pml),
@@ -693,6 +711,7 @@ cases = [('excitation',             case_excitation),
          ('multigrid_wedge',        case_multigrid_wedge),
          ('multigrid_snapshot',     case_multigrid_snapshot),
          ('dispersive_pml',         case_dispersive_pml),
+         ('many_poles',             case_many_poles),
          ('3d_mixed',               case_3d_mixed),
          ('steady_state',           case_steady_state),
          ('dumps',                  case_dumps),
@@ -800,6 +819,9 @@ for name, case in cases:
         if name=='cylinder_dispersive':
             assert len(re.findall(r'CellModel: the .* stays an extension: the cylinder extension', logs['gpu-reference']))==2, \
                 f'FAIL [{name}]: the cell model fused a dispersive material on the cylindrical mesh'
+        if name=='many_poles':
+            assert 'stays an extension' not in logs['gpu-reference'], \
+                f'FAIL [{name}]: the cell model did not fuse extensions of at most four poles per cell'
         diff, n_probes, n_dumps, worst = compare_outputs(paths['cpu-ref'], paths['gpu-reference'])
         print(f'  reference backend: compared {n_probes} probe files and {n_dumps} field dumps with the CPU engine, '
               f'max. deviation {worst:.1e} of the peak value')

@@ -37,8 +37,8 @@ static_assert(!CM_HOST64 || (sizeof(CM_Comp)==24 && offsetof(CM_Comp, p0)==16 &&
                              && offsetof(CM_Comp, nd)==23), "CM_Comp: a layout the MSL side does not share");
 static_assert(!CM_HOST64 || (sizeof(CM_Combo)==100 && offsetof(CM_Combo, vv)==4 && offsetof(CM_Combo, m)==16
                              && offsetof(CM_Combo, c)==28), "CM_Combo: a layout the MSL side does not share");
-static_assert(!CM_HOST64 || (sizeof(CM_Field)==128 && offsetof(CM_Field, numSlots)==24 && offsetof(CM_Field, gxy)==80
-                             && offsetof(CM_Field, gz)==104),
+static_assert(!CM_HOST64 || (sizeof(CM_Field)==120 && offsetof(CM_Field, poles)==24 && offsetof(CM_Field, gxy)==72
+                             && offsetof(CM_Field, gz)==96),
               "CM_Field: a layout the MSL side does not share");
 
 namespace
@@ -122,7 +122,7 @@ GPU_CellModel::GPU_CellModel(const CellModel& model, const unsigned int lines[3]
 			throw std::length_error("GPU_CellModel: more than 2^31 cells of UPML profiles or dispersive poles in a field");
 
 		// per line, the segments along z on which none of the three components changes its run: one
-		// combination each (no per node copy of the runs). The slots are numbered in node order.
+		// combination each (no per node copy of the runs). The state of the nodes is in node order.
 		std::unordered_map<ComboKey, uint32_t, ComboHash> ids;
 		std::vector<unsigned int> slot_floats;   // per combination
 		F.index.resize(nodes);
@@ -196,7 +196,6 @@ GPU_CellModel::GPU_CellModel(const CellModel& model, const unsigned int lines[3]
 					ids.emplace(key, id);
 					F.combos.push_back(cb);
 					slot_floats.push_back(floats);
-					F.slotFloats = std::max(F.slotFloats, floats);
 				}
 
 				const size_t i0 = line*nz;
@@ -207,10 +206,10 @@ GPU_CellModel::GPU_CellModel(const CellModel& model, const unsigned int lines[3]
 					if (F.slot.empty())
 						F.slot.assign(nodes, UINT32_MAX);
 					// a slot of 32 bit per node (64 would cost 4 bytes more per node of the grid): UINT32_MAX is none
-					if (F.numSlots + (z1-z) > UINT32_MAX)
-						throw std::length_error("GPU_CellModel: more than 2^32-1 nodes with state (UPML, dispersive materials) in a field");
-					for (uint32_t k=z; k<z1; ++k)
-						F.slot[i0+k] = (uint32_t)F.numSlots++;
+					if (F.stateFloats + (uint64_t)(z1-z)*slot_floats[id] > UINT32_MAX)
+						throw std::length_error("GPU_CellModel: more than 2^32-1 floats of state (UPML, dispersive materials) in a field");
+					for (uint32_t k=z; k<z1; ++k, F.stateFloats+=slot_floats[id])
+						F.slot[i0+k] = (uint32_t)F.stateFloats;
 				}
 				z = z1;
 			}
@@ -227,7 +226,7 @@ double GPU_CellModel::NodeBytes() const
 		const Field& F = field[f];
 		bytes += Index16() ? sizeof(uint16_t) : sizeof(uint32_t);
 		if (!F.slot.empty())
-			bytes += sizeof(uint32_t) + (double)F.numSlots*F.slotFloats*sizeof(float)/nodes;
+			bytes += sizeof(uint32_t) + (double)F.stateFloats*sizeof(float)/nodes;
 	}
 	return bytes;
 }

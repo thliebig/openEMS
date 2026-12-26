@@ -114,7 +114,7 @@ struct CellModel_Component
   engines the uncorrected one: a modelling conflict either way, warned about
   (a lumped element is no material, so priority does not separate them).
   With the cylinder extension (a closed alpha axis or r=0), a dispersive cell
-  in a UPML, more than MAX_POLES poles of a kind or a second Debye extension,
+  in a UPML, more than MAX_POLES poles of a kind in it or a second Debye extension,
   the extension stays.
 
   A lossless current inside metal, whose four voltages of the curl are ZERO
@@ -236,6 +236,8 @@ protected:
 		std::vector<CellModel_NodeSet> cells;   //!< per order (Debye: one list for all poles)
 	};
 	std::vector<Dispersive> m_Disp;
+	//! Whether \a d and the extensions fused so far give a component of a cell more than MAX_POLES poles of a kind
+	bool TooManyPoles(const Dispersive& d) const;
 	//! the operator extensions IsFused() answers for, kept after FreeFused()
 	std::vector<const Operator_Extension*> m_Fused;
 	//! the dispersive extensions not fused, and why (Dump())

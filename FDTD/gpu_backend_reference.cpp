@@ -47,11 +47,10 @@ bool GPU_Backend_Reference::Init(const Operator* op, const GPU_CellModel& model)
 	{
 		const GPU_CellModel::Field& src = m_Model->field[f];
 		CM_Field& F = m_Field[f];
-		m_State[f].assign(src.numSlots*src.slotFloats, 0);
+		m_State[f].assign(src.stateFloats, 0);
 		F.combos = src.combos.data();
 		F.slot = src.slot.data();
 		F.state = m_State[f].data();
-		F.numSlots = src.numSlots;
 		F.poles = src.poles.data();
 		for (int q=0; q<5; ++q)
 			F.profile[q] = src.profile[q].data();

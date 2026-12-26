@@ -208,7 +208,7 @@ void CellModel::FindDispersive()
 			cylinder = true;
 	const size_t N1 = numLines[1], N2 = numLines[2];
 	const size_t nodes = (size_t)numLines[0]*N1*N2;
-	int poles[2] = {0, 0};   // the Drude/Lorentz and the Debye poles a cell may have
+	int poles[2] = {0, 0};   // the Drude/Lorentz and the Debye poles of all extensions fused so far
 	for (size_t n=0; n<Op->GetNumberOfExtentions(); ++n)
 	{
 		Dispersive d;
@@ -222,8 +222,6 @@ void CellModel::FindDispersive()
 		std::string why;
 		if (cylinder)
 			why = "the cylinder extension (a closed alpha axis or r=0)";
-		else if (poles[kind]+np>MAX_POLES)
-			why = "more than 4 poles of a kind";
 		else if (d.debye && (poles[1]>0))
 			why = "a second Debye extension";
 		for (int o=0; (o<d.op->m_Order) && why.empty(); ++o)
@@ -250,6 +248,8 @@ void CellModel::FindDispersive()
 			}
 			set.Finish();
 		}
+		if (why.empty() && (poles[kind]+np>MAX_POLES) && TooManyPoles(d))
+			why = "more than 4 poles of a kind in a cell";
 		if (why.empty())
 		{
 			poles[kind] += np;
@@ -262,6 +262,51 @@ void CellModel::FindDispersive()
 				cout << "CellModel: the " << d.op->GetExtensionName() << " stays an extension: " << why << endl;
 		}
 	}
+}
+
+bool CellModel::TooManyPoles(const Dispersive& d) const
+{
+	if (d.debye)
+		return true;   // one extension only (FindDispersive()), all its poles in every cell
+	std::vector<const Dispersive*> all;
+	for (const Dispersive& e : m_Disp)
+		if (e.lorentz)
+			all.push_back(&e);
+	all.push_back(&d);
+	for (int o=0; o<d.op->m_Order; ++o)
+	{
+		unsigned int* const* pos = d.op->m_LM_pos[o];
+		for (size_t i=0; i<d.op->m_LM_Count[o]; ++i)
+		{
+			const size_t lin = ((size_t)pos[0][i]*numLines[1] + pos[1][i])*numLines[2] + pos[2][i];
+			// the poles of the node, then those of each component: a component without the material has none (GetCellPoles())
+			int node = 0;
+			for (const Dispersive* e : all)
+				for (int k=0; k<e->op->m_Order; ++k)
+					node += e->cells[k].Find(lin)>=0;
+			if (node<=MAX_POLES)
+				continue;
+			int count[2][3] = {{0, 0, 0}, {0, 0, 0}};
+			for (const Dispersive* e : all)
+			{
+				const Operator_Ext_LorentzMaterial* L = e->lorentz;
+				for (int k=0; k<L->m_Order; ++k)
+				{
+					const int64_t c = e->cells[k].Find(lin);
+					for (int n=0; (n<3) && (c>=0); ++n)
+					{
+						count[0][n] += L->m_volt_ADE_On[k] && (L->v_ext_ADE[k][n][c]!=0);
+						count[1][n] += L->m_curr_ADE_On[k] && (L->i_ext_ADE[k][n][c]!=0);
+					}
+				}
+			}
+			for (int f=0; f<2; ++f)
+				for (int n=0; n<3; ++n)
+					if (count[f][n]>MAX_POLES)
+						return true;
+		}
+	}
+	return false;
 }
 
 void CellModel::FindInert()
