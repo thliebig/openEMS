@@ -55,6 +55,7 @@ public:
 	virtual unsigned int GetSplitPos() const {return m_Split_Pos;}
 
 	virtual void SetBoundaryCondition(int* BCs);
+	virtual void SetBCSize(int dir, int size);
 
 	virtual void AddExtension(Operator_Extension* op_ext);
 

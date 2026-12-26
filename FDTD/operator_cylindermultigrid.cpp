@@ -523,6 +523,13 @@ void Operator_CylinderMultiGrid::SetBoundaryCondition(int* BCs)
 	BCs[1] = oldBC;
 }
 
+void Operator_CylinderMultiGrid::SetBCSize(int dir, int size)
+{
+	Operator_Cylinder::SetBCSize(dir, size);
+	// the sub-grid ends inside of this one in +r-direction
+	m_InnerOp->SetBCSize(dir, (dir==1) ? 0 : size);
+}
+
 void Operator_CylinderMultiGrid::AddExtension(Operator_Extension* op_ext)
 {
 	//check whether extension is save to use in multi-grid

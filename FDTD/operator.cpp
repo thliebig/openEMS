@@ -161,6 +161,8 @@ void Operator::Init()
 
 	m_Exc = 0;
 	m_TimeStepFactor = 1;
+	for (int n=0; n<6; ++n)
+		m_BC_Size[n] = 0;
 	SetMaterialAvgMethod(QuarterCell);
 }
 
