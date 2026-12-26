@@ -117,8 +117,7 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 	};
 	std::atomic<bool> warn_once(true);
 
-	// the columns (x, y) on the build threads, their cells joined in the order of the columns;
-	// a column without a primitive of a Debye material in its bounding box has none
+	// the columns (x, y) on the build threads, their cells joined in the order of the columns
 	// every thread's lists sized, also of those without columns (fewer columns than threads)
 	std::vector<Cells> found(m_Op->GetBuildThreads());
 	for (Cells& c : found)
@@ -140,22 +139,17 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 		}
 		double S[3];
 
+		PrimitiveLookup debye(m_Op, CSProperties::DEBYEMATERIAL);
+		PrimitiveLookup lookup(m_Op, CSProperties::MATERIAL | CSProperties::METAL);
 		for (size_t col=begin; col<end; ++col)
 		{
 			pos[0] = col/numLines[1];
 			pos[1] = col%numLines[1];
-			std::vector<CSPrimitives*> vPrims = m_Op->GetPrimitivesBoundBox(
-				pos[0], pos[1], -1,
-				(CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL)
-			);
-			bool any = false;
-			for (size_t p=0; p<vPrims.size() && !any; ++p)
-				any = vPrims[p]->GetProperty() && vPrims[p]->GetProperty()->ToDebyeMaterial();
-			if (!any)
-				continue;
-
 			for (pos[2]=0; pos[2]<numLines[2]; ++pos[2])
 			{
+				if (debye.Near(pos).empty())
+					continue;
+				const std::vector<CSPrimitives*>& vPrims = lookup.Near(pos);
 				bool b_pos_on = false;
 
 				for (int n=0; n<3; ++n)

@@ -28,7 +28,7 @@ import h5py
 import numpy as np
 
 from CSXCAD import ContinuousStructure
-from CSXCAD.CSProperties import ABCtype
+from CSXCAD.CSProperties import ABCtype, CSPropDebyeMaterial, CSPropLorentzMaterial
 from openEMS.openEMS import openEMS
 from openEMS.physical_constants import C0
 
@@ -749,6 +749,74 @@ class Test_FDDumpRequest(unittest.TestCase):
                     ids.add(h.attrs['data_id'])
         np.testing.assert_allclose(f0[0], f0[1], rtol=0, atol=1e-6*np.abs(f0[1]).max())
         self.assertEqual(len(ids), 2)
+
+
+class Test_PrimitiveLookup(unittest.TestCase):
+    def test_same_model(self):
+        # The setup looks only at the primitives near a node, by their bounding boxes, and takes the
+        # one of the highest priority. The same model in another form gives the same operator, materials
+        # and fields: every box moved by nothing, as the bounding box of a transformed one is not used,
+        # more boxes hidden below others, and the material around them as the background, not a box
+        files = {}
+        for other in (False, True):
+            rng = np.random.RandomState(1)
+            fdtd = openEMS(NrTS=30, EndCriteria=0)
+            fdtd.SetGaussExcite(5e9, 5e9)
+            fdtd.SetBoundaryCond(['PML_4', 'PEC', 'PEC', 'PML_4', 'PEC', 'PEC'])
+            csx = ContinuousStructure()
+            fdtd.SetCSX(csx)
+            for d in 'xyz':
+                csx.GetGrid().SetLines(d, np.linspace(-15, 15, 31) + rng.uniform(-0.2, 0.2, 31))
+            csx.GetGrid().SetDeltaUnit(1e-3)
+            debye = CSPropDebyeMaterial(csx.GetParameterSet(), order=1, epsilon=2)
+            debye.SetDispersiveMaterialProperty(0, eps_delta=2, eps_relax=1e-11)
+            lorentz = CSPropLorentzMaterial(csx.GetParameterSet(), order=1, epsilon=3)
+            lorentz.SetDispersiveMaterialProperty(0, eps_plasma=5e9, eps_relax=1e-10)
+            for prop in (debye, lorentz):
+                csx.AddProperty(prop)
+            mat, pec = csx.AddMaterial('mat', epsilon=4, kappa=0.1), csx.AddMetal('pec')
+            sheet = csx.AddConductingSheet('sheet', conductivity=1e4, thickness=1e-5)
+            boxes = []
+            for i in range(24):
+                start = rng.uniform(-15, 10, 3)
+                stop = start + rng.uniform(1, 5, 3)
+                boxes.append([debye, lorentz, mat, pec][i % 4].AddBox(start, stop, priority=2*i))
+                if other and i % 4 == 2:
+                    pec.AddBox(start, stop, priority=2*i - 1)
+            for i in range(6):
+                # in a mesh plane
+                start = rng.uniform(-10, 5, 3)
+                stop = start + rng.uniform(3, 8, 3)
+                start[i % 3] = stop[i % 3] = csx.GetGrid().GetLine('xyz'[i % 3], 8 + i)
+                boxes.append(sheet.AddBox(start, stop, priority=60))
+                if other:
+                    (debye, lorentz)[i % 2].AddBox(start, stop, priority=59)
+            if other:
+                z = csx.GetGrid().GetLine('z', 15)
+                sheet.AddBox([-3, -3, z], [3, 3, z], priority=70)
+                for box in boxes:
+                    box.AddTransform('Translate', [0, 0, 0])
+            mat.AddBox([-4] * 3, [4] * 3, priority=80)
+            if other:
+                csx.GetBackgroundMaterial().SetEpsilon(2)
+            else:
+                csx.AddMaterial('around', epsilon=2).AddBox([-40] * 3, [40] * 3, priority=-1)
+            csx.AddExcitation('ex', 0, [0, 0, 1]).AddBox([-2] * 3, [2] * 3)
+            csx.AddDump('Et', dump_type=0, dump_mode=0, file_type=1).AddBox([-15] * 3, [15] * 3)
+            cwd = os.getcwd()
+            with tempfile.TemporaryDirectory() as tmp:
+                try:
+                    fdtd.Run(tmp, verbose=0, debug_operator=True, debug_material=True, debug_PEC=True)
+                finally:
+                    os.chdir(cwd)
+                files[other] = {f.name: f.read_bytes() for f in Path(tmp).iterdir() if f.suffix != '.h5'}
+                with h5py.File(os.path.join(tmp, 'Et.h5'), 'r') as h:
+                    td = h['/FieldData/TD']
+                    files[other]['Et'] = np.array(td[sorted(td)[-1]]).tobytes()
+        self.assertGreater(len(files[False]), 4)
+        self.assertEqual(set(files[False]), set(files[True]))
+        for name in files[False]:
+            self.assertTrue(files[False][name] == files[True][name], name)
 
 
 _GPU_ENGINE_SCRIPT = """

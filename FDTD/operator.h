@@ -230,6 +230,8 @@ public:
 	virtual double CalcNumericPhaseVelocity(unsigned int start[3], unsigned int stop[3], double propDir[3], float freq) const;
 
 	virtual std::vector<CSPrimitives*> GetPrimitivesBoundBox(int posX, int posY, int posZ, CSProperties::PropertyType type=CSProperties::ANY) const;
+	//! The same among \a prims, in their order
+	std::vector<CSPrimitives*> GetPrimitivesBoundBox(int posX, int posY, int posZ, const std::vector<CSPrimitives*>& prims) const;
 
 	//! Number of threads that build the operator, 0 (the default) for AvailableThreads(). More than AvailableThreads() are limited to it.
 	void SetNumThreads(unsigned int numThreads) {m_numThreads = numThreads;}
@@ -471,6 +473,24 @@ protected:
 	void FreeCoeffs();
 	//! Keep the coefficients of the node \a pos as they are, before an extension changes its circuit values without Calc_ECOperatorPos()
 	void FreezeCoeffs(const unsigned int pos[3]) {if (m_ECCoeffs) m_ECCoeffs->Freeze(pos[0], pos[1], pos[2]);}
+
+	//! The box around a node in which GetPrimitivesBoundBox() looks
+	void GetNodeBox(int posX, int posY, int posZ, double boundBox[6]) const;
+};
+
+//! The primitives near each node, for loops over the mesh with x outermost: sorted once per x line only
+class PrimitiveLookup
+{
+public:
+	//! \a type: one or more of CSProperties::PropertyType
+	PrimitiveLookup(const Operator* op, int type) : m_Op(op), m_Type((CSProperties::PropertyType)type) {}
+	//! What Operator::GetPrimitivesBoundBox() finds at the node \a pos, in the same order; valid until the next call
+	const std::vector<CSPrimitives*>& Near(const unsigned int pos[3]);
+private:
+	const Operator* m_Op;
+	CSProperties::PropertyType m_Type;
+	int m_X=-1, m_Y=-1;   // where m_Line and m_Column were found
+	std::vector<CSPrimitives*> m_Line, m_Column, m_Node;
 };
 
 inline Operator::DebugFlags operator|( Operator::DebugFlags a, Operator::DebugFlags b ) { return static_cast<Operator::DebugFlags>(static_cast<int>(a) | static_cast<int>(b)); }

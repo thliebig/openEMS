@@ -23,6 +23,7 @@
 
 #include "CSPropConductingSheet.h"
 
+#include <algorithm>
 #include <set>
 
 using std::cerr;
@@ -64,6 +65,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 	m_Order = 0;
 	std::vector<unsigned int> v_pos[3];
 	ArrayLib::ArrayNIJK<int8_t> tanDir("tanDir", numLines);
+	std::fill(tanDir.data(), tanDir.data()+tanDir.size(), -1); //deactivate by default
 	ArrayLib::ArrayNIJK<float> Conductivity("Conductivity", numLines);
 	ArrayLib::ArrayNIJK<float> Thickness("Thickness", numLines);
 
@@ -76,17 +78,17 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 	// fallbacks to PEC, reported once each after the scan instead of once per edge
 	std::set<unsigned int> notPlanar;  // primitive IDs
 	std::set<unsigned int> zeroValue;  // property IDs
+	PrimitiveLookup sheets(m_Op, CSProperties::CONDUCTINGSHEET);
+	PrimitiveLookup lookup(m_Op, CSProperties::MATERIAL | CSProperties::METAL);
 	for (pos[0]=0; pos[0]<numLines[0]; ++pos[0])
 	{
 		for (pos[1]=0; pos[1]<numLines[1]; ++pos[1])
 		{
-			std::vector<CSPrimitives*> vPrims = m_Op->GetPrimitivesBoundBox(
-				pos[0], pos[1], -1,
-				(CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL)
-			);
-
 			for (pos[2]=0; pos[2]<numLines[2]; ++pos[2])
 			{
+				if (sheets.Near(pos).empty())
+					continue;
+				const std::vector<CSPrimitives*>& vPrims = lookup.Near(pos);
 				b_pos_on = false;
 				disable_pos = false;
 				// disable conducting sheet model inside the boundary conditions, especially inside a pml
@@ -99,10 +101,6 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 				{
 					nP = (n+1)%3;
 					nPP = (n+2)%3;
-
-					tanDir(n, pos[0], pos[1], pos[2]) = -1; //deactivate by default
-					Conductivity(n, pos[0], pos[1], pos[2]) = 0; //deactivate by default
-					Thickness(n, pos[0], pos[1], pos[2]) = 0; //deactivate by default
 
 					if (m_Op->IsLumpedEdge(n,pos) || (m_Op->GetYeeCoords(n,pos,coord,false)==false))
 						continue;
