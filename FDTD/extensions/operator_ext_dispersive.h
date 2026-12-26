@@ -40,6 +40,9 @@ public:
 
 	virtual void ShowStat(std::ostream &ostr) const;
 
+	//! After BuildExtension(): the voltage of this edge has another model, take the poles away
+	virtual void ClearEdge(int n, const unsigned int pos[3]) {UNUSED(n); UNUSED(pos);}
+
 protected:
 	Operator_Ext_Dispersive(Operator* op);
 	//! Copy constructor
@@ -56,6 +59,9 @@ protected:
 
 	bool *m_curr_ADE_On;
 	bool *m_volt_ADE_On;
+
+	//! The index of a node in the list of an order, which is sorted. False if it is not there
+	bool FindNode(int order, const unsigned int pos[3], size_t& index) const;
 };
 
 #endif // OPERATOR_EXT_DISPERSIVE_H

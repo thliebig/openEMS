@@ -18,6 +18,7 @@
 #include "operator_ext_conductingsheet.h"
 #include "tools/arraylib/array_nijk.h"
 #include "tools/constants.h"
+#include "operator_ext_surfaceimpedance.h"
 #include "cond_sheet_parameter.h"
 
 #include "CSPropConductingSheet.h"
@@ -44,6 +45,17 @@ Operator_Extension* Operator_Ext_ConductingSheet::Clone(Operator* op)
 
 bool Operator_Ext_ConductingSheet::BuildExtension()
 {
+	bool any = false;
+	for (CSProperties* prop : m_Op->GetGeometryCSX()->GetPropertyByType(CSProperties::CONDUCTINGSHEET))
+		for (CSPrimitives* prim : prop->GetAllPrimitives())
+			any = any || !Operator_Ext_SurfaceImpedance::IsHandled(m_Op, prim);
+	if (!any)
+		return false;
+	const Operator_Ext_SurfaceImpedance* solid = NULL;
+	for (size_t i=0; i<m_Op->GetNumberOfExtentions(); ++i)
+		if (const auto* ext = dynamic_cast<const Operator_Ext_SurfaceImpedance*>(m_Op->GetExtension(i)))
+			solid = ext;
+
 	double dT = m_Op->GetTimestep();
 	unsigned int pos[] = {0,0,0};
 	double coord[3];
@@ -106,8 +118,15 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 					{
 						if (cs_sheet==NULL)
 							return false; //sanity check, this should never happen
-						// the sheet model needs a sheet in a mesh plane, not a curved or tilted one
-						if ((cs_sheet->GetDimension()!=2) || (cs_sheet->GetBoundBoxDimension()!=2))
+						if (Operator_Ext_SurfaceImpedance::IsHandled(m_Op, cs_sheet))
+							continue;
+						// one loss model per edge: on a solid conductor the sheet is a part of that. Other metal stays PEC
+						if ((solid && solid->HasLoss(n, pos)) || ((m_Op->GetVV(n,pos[0],pos[1],pos[2])==0) && (m_Op->GetVI(n,pos[0],pos[1],pos[2])==0)))
+						{
+							cs_sheet->SetPrimitiveUsed(true);
+							continue;
+						}
+						if (cs_sheet->GetDimension()!=2)
 						{
 							notPlanar.insert(cs_sheet->GetID());
 							m_Op->SetPEC(n, pos);
@@ -154,8 +173,8 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 	for (unsigned int id : notPlanar)
 	{
 		CSPrimitives* prim = m_Op->GetGeometryCSX()->GetPrimitiveByID(id);
-		cerr << "Operator_Ext_ConductingSheet::BuildExtension: A conducting sheet primitive (ID: " << id << ") is not a sheet in a mesh plane (dimension: "
-		     << prim->GetDimension() << ", of its bounding box: " << prim->GetBoundBoxDimension() << "), fallback to PEC!" << endl;
+		cerr << "Operator_Ext_ConductingSheet::BuildExtension: A conducting sheet primitive (ID: " << id << ") has no surface (dimension: "
+		     << prim->GetDimension() << "), fallback to PEC!" << endl;
 	}
 	for (unsigned int id : zeroValue)
 		cerr << "Operator_Ext_ConductingSheet::BuildExtension: Warning: Zero conductivity or thickness in conducting sheet \"" << m_Op->GetGeometryCSX()->GetProperty(id)->GetName() << "\"... fallback to PEC!" << endl;
@@ -214,6 +233,17 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 	int t_dir=0; //tangential sheet direction
 	unsigned int tpos[] = {0,0,0};
 	unsigned int optParaPos;
+	// the sheet covers the cell between the edges along t at p and one further along n: they are in the sheet, or one of
+	// them in metal that lies on it
+	auto isSheet = [&](int n, int t, const unsigned int p[3]) {
+		unsigned int next[3] = {p[0], p[1], p[2]};
+		++next[n];
+		const bool a = tanDir(t, p[0], p[1], p[2])>=0, b = (next[n]<numLines[n]) && (tanDir(t, next[0], next[1], next[2])>=0);
+		auto metal = [&](const unsigned int q[3]) {
+			return (solid && solid->HasLoss(t, q)) || ((m_Op->GetVV(t,q[0],q[1],q[2])==0) && (m_Op->GetVI(t,q[0],q[1],q[2])==0));
+		};
+		return (a && b) || (a && (next[n]<numLines[n]) && metal(next)) || (b && metal(p));
+	};
 	for (size_t i=0;i<numCS;++i)
 	{
 		pos[0]=m_LM_pos[0][0][i];pos[1]=m_LM_pos[0][1][i];pos[2]=m_LM_pos[0][2][i];
@@ -241,13 +271,11 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 			if (t_dir>=0)
 			{
 				wtl = m_Op->GetEdgeLength(n,pos)/m_Op->GetNodeWidth(t_dir,pos);
-				factor = 1;
-				if (tanDir(t_dir, tpos[0], tpos[1], tpos[2])<0)
-					factor = 2;
+				factor = isSheet(n, t_dir, tpos) ? 1 : 2;
 				if ((tpos[t_dir]==0) && m_Op->GetClosedMeshLines(t_dir, first, last))
 					tpos[t_dir] = last;   // the same line
 				--tpos[t_dir];
-				if (tanDir(t_dir, tpos[0], tpos[1], tpos[2])<0)
+				if (!isSheet(n, t_dir, tpos))
 					factor = 2;
 
 				L1 = l1[optParaPos]/G0/w0*factor;

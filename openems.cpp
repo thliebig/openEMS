@@ -37,6 +37,7 @@
 #include "FDTD/extensions/operator_ext_debyematerial.h"
 #include "FDTD/extensions/operator_ext_lumpedRLC.h"
 #include "FDTD/extensions/operator_ext_conductingsheet.h"
+#include "FDTD/extensions/operator_ext_surfaceimpedance.h"
 #include "FDTD/extensions/operator_ext_steadystate.h"
 #include "FDTD/extensions/operator_ext_absorbing_bc.h"
 #include "FDTD/extensions/engine_ext_steadystate.h"
@@ -1373,7 +1374,11 @@ int openEMS::SetupFDTD()
 	if (m_CSX->GetQtyPropertyType(CSProperties::DEBYEMATERIAL)>0)
 		FDTD_Op->AddExtension(new Operator_Ext_DebyeMaterial(FDTD_Op));
 	if (m_CSX->GetQtyPropertyType(CSProperties::CONDUCTINGSHEET)>0)
+	{
+		// in this order: the sheets leave out the edges of the solid conductors
+		FDTD_Op->AddExtension(new Operator_Ext_SurfaceImpedance(FDTD_Op, m_Exc->GetMaxFreq()));
 		FDTD_Op->AddExtension(new Operator_Ext_ConductingSheet(FDTD_Op, m_Exc->GetMaxFreq()));
+	}
 	if (m_CSX->GetQtyPropertyType(CSProperties::ABSORBING_BC)>0)
 		SetupAbsorbingSheets();
 

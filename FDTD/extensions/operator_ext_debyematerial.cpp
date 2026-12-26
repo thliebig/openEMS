@@ -298,6 +298,16 @@ bool Operator_Ext_DebyeMaterial::BuildExtension()
 	return true;
 }
 
+void Operator_Ext_DebyeMaterial::ClearEdge(int n, const unsigned int pos[3])
+{
+	size_t i;
+	if (!FindNode(0, pos, i))
+		return;
+	v_share_ADE[n][i] = 0;
+	for (int o=0; o<m_PoleCount; ++o)
+		v_relax_ADE[o][n][i] = v_drive_ADE[o][n][i] = 0;
+}
+
 Engine_Extension* Operator_Ext_DebyeMaterial::CreateEngineExtention()
 {
 	return new Engine_Ext_DebyeMaterial(this);

@@ -112,6 +112,8 @@ public:
 	};
 	const std::vector<Segment>& GetSegments() const {return m_Segments;}
 	CSPrimitives* GetPrimitive(const Segment& seg) const {return m_Prims[seg.prim].prim;}
+	//! the surface around a segment, for the edges along its centre line
+	Surface GetSurface(const Segment& seg) const;
 	//! Where the segment is closest to \a pos: no other solid wins over all of its cross-section
 	bool SegmentWins(const Segment& seg, const double pos[3]) const;
 

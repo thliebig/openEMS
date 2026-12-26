@@ -27,6 +27,10 @@
                for t >> skin depth, this guards against gross errors only)
    case 3    : T rises with frequency by 10 dB/decade (skin effect) within 2 dB
 
+ The resistance of a strip of 4 x 10 mm with 10 Ohm/sq from a lumped port to a
+ PEC wall, against the same strip of PEC: 25 Ohm. Metal across 2 mm of it shorts
+ 5 Ohm, whatever has the higher priority. Within 2 %.
+
  Tested with
   - python 3.13
   - openEMS v0.0.37+
@@ -132,6 +136,41 @@ slope = 20*np.log10(np.abs(T_fdtd[-1] / T_fdtd[0])) / np.log10(freq[-1] / freq[0
 print(f'Thick copper |T| slope: {slope:.1f} dB/decade (skin effect: 10 dB/decade)')
 assert abs(slope - 10) < 2, \
     f'FAIL [Thick copper]: |T| slope {slope:.1f} dB/decade, expected 10 +/- 2 dB/decade'
+
+
+### Resistance of a strip, with metal on it
+def run_strip(lossy=True, bar=None, priority=0):
+    """ bar: None, 'metal' or 'body' (ConductingSheet) """
+    FDTD = openEMS(NrTS=20000, EndCriteria=1e-6)
+    FDTD.SetGaussExcite(1e9, 0.9e9)
+    FDTD.SetBoundaryCond(['PEC']*6)
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(unit)
+    mesh.AddLine('x', np.arange(0, 11))
+    mesh.AddLine('y', np.arange(-3, 11))
+    mesh.AddLine('z', np.arange(0, 7))
+    strip = CSX.AddConductingSheet('strip', conductivity=1e4, thickness=1e-5) if lossy else CSX.AddMetal('strip')
+    strip.AddBox([3, 0, 2], [7, 10, 2], priority=10)
+    if bar:
+        prop = CSX.AddMetal('bar') if bar == 'metal' else CSX.AddConductingSheet('bar', conductivity=5.8e7)
+        prop.AddBox([2, 4, 2], [8, 6, 4], priority=priority)
+    port = FDTD.AddLumpedPort(1, 50, [3, 0, 0], [7, 0, 2], 'z', excite=1)
+    Sim_Path = os.path.join(tempfile.gettempdir(), 'CondSheet_Strip')
+    FDTD.Run(Sim_Path, cleanup=True)
+    port.CalcPort(Sim_Path, np.array([1e8]))
+    return np.real(port.uf_tot/port.if_tot)[0]
+
+
+R_pec = run_strip(lossy=False)
+R_strip = [run_strip(**kw) - R_pec for kw in ({}, dict(bar='metal', priority=20), dict(bar='body', priority=5))]
+R_short = [R_strip[0] - R for R in R_strip[1:]]
+print(f'strip: {R_strip[0]:.2f} Ohm (25), shorted by metal: {R_short[0]:.2f} Ohm, by a body of lower priority: {R_short[1]:.2f} Ohm (5)')
+assert abs(R_strip[0]/25 - 1) < 0.02, f'FAIL [Strip]: {R_strip[0]:.2f} Ohm, expected 25 Ohm +/- 2 %'
+for name, R in zip(('metal', 'body'), R_short):
+    assert abs(R/5 - 1) < 0.02, f'FAIL [Strip]: the {name} shorts {R:.2f} Ohm, expected 5 Ohm +/- 2 %'
+print('PASS [Strip]')
 
 print('PASS')
 

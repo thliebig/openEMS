@@ -457,12 +457,15 @@ class Test_Run(unittest.TestCase):
         negative = ContinuousStructure(CoordSystem=1)
         for d in 'raz':
             negative.GetGrid().SetLines(d, [-1, 0, 1, 2])
+        rough = _make_csx_with_grid()
+        rough.AddConductingSheet('cu', conductivity=5.8e7, roughness=1).AddBox([0, 0, 0], [1, 1, 1])   # meant as 1 um
         for reason, kw in (('geometry',               dict()),
                            ('excitation',             dict(csx=_make_csx_with_grid(), excite=False)),
                            ('timestep.*too large',    dict(csx=coarse)),
                            ('number of timesteps',    dict(csx=_make_csx_with_grid(), NrTS=0)),
                            ('3 mesh lines.*y',        dict(csx=flat)),
-                           ('radius.*negative',       dict(csx=negative, CoordSystem=1))):
+                           ('radius.*negative',       dict(csx=negative, CoordSystem=1)),
+                           ('roughness.*"cu"',        dict(csx=rough))):
             with self.subTest(reason), self.assertRaisesRegex(RuntimeError, reason):
                 run(**kw)
         self.assertEqual(self.fdtd.Run(self.tmp.name, no_simulation=True, verbose=0), 0)
@@ -599,6 +602,71 @@ class Test_Run(unittest.TestCase):
             self.fdtd.Run('sim', verbose=0)
 
 
+_CONDUCTOR_MODELS_SCRIPT = """
+import os, sys
+from CSXCAD import ContinuousStructure
+from openEMS.openEMS import openEMS
+
+for case in ('smooth', 'polyhedron', 'rough', 'seamless', 'curved', 'tilted', 'body', 'mixed', 'on_body', 'line', 'point'):
+    print('CASE ' + case, flush=True)
+    fdtd = openEMS(NrTS=10)
+    fdtd.SetGaussExcite(1e9, 1e9)
+    fdtd.SetBoundaryCond(['PEC'] * 6)
+    csx = ContinuousStructure()
+    fdtd.SetCSX(csx)
+    grid = csx.GetGrid()
+    grid.SetDeltaUnit(1e-3)
+    for axis in 'xyz':
+        grid.SetLines(axis, range(13))
+    csx.AddExcitation('src', 0, [1, 0, 0]).AddBox([1, 1, 1], [2, 1, 1])
+    metal = csx.AddConductingSheet('metal', conductivity=5.8e7, thickness=1e-6,
+                                  roughness=1e-6 if case=='rough' else 0, seamless=case=='seamless')
+    if case=='line':
+        metal.AddBox([2, 2, 3], [10, 2, 3])
+    elif case=='point':
+        metal.AddBox([2.5, 2, 3], [2.5, 2, 3])
+    elif case=='curved':
+        metal.AddCylindricalShell([6, 6, 2], [6, 6, 10], radius=3, shell_width=0)
+    elif case in ('polyhedron', 'tilted'):
+        # an open surface, e.g. from an STL file
+        sheet = metal.AddPolyhedron()
+        for x, y in ((2, 2), (10, 2), (10, 10), (2, 10)):
+            sheet.AddVertex(x, y, x if case=='tilted' else 3)
+        sheet.AddFace([0, 1, 2])
+        sheet.AddFace([0, 2, 3])
+    elif case!='body':
+        metal.AddBox([2, 2, 3], [10, 10, 3], priority=5)
+    if case in ('body', 'mixed'):
+        metal.AddBox([2, 2, 6], [10, 10, 9])
+    if case=='on_body':     # the sheet is a part of its surface
+        metal.AddBox([2, 2, 3], [10, 10, 6])
+    if fdtd.Run(os.path.join(sys.argv[1], case), setup_only=True, verbose=1, numThreads=2):
+        sys.exit(1)
+"""
+
+
+class Test_ConductorModels(unittest.TestCase):
+    def test_setup(self):
+        # Capture native operator statistics for all cases in one child process.
+        with tempfile.TemporaryDirectory() as tmp:
+            result = subprocess.run([sys.executable, '-c', _CONDUCTOR_MODELS_SCRIPT, tmp],
+                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    universal_newlines=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        logs = dict(part.split('\n', 1) for part in result.stdout.split('CASE ')[1:])
+        for name, sheet, surface in [('smooth', True, False), ('polyhedron', True, False),
+                                     ('rough', False, True), ('seamless', False, True),
+                                     ('curved', False, True), ('tilted', False, True),
+                                     ('body', False, True), ('mixed', True, True), ('on_body', False, True),
+                                     ('line', False, False), ('point', False, False)]:
+            with self.subTest(case=name):
+                self.assertEqual('--- Conducting Sheet Extension ---' in logs[name], sheet)
+                self.assertEqual('--- Conductor Surface Impedance Extension ---' in logs[name], surface)
+                self.assertEqual('fallback to PEC' in logs[name], not (sheet or surface))
+        self.assertRegex(logs['line'], r'Number of PEC edges\s*:\s*8\b')
+        self.assertRegex(logs['point'], r'Number of PEC edges\s*:\s*1\b')
+
+
 _NUM_THREADS_SCRIPT = """
 import os, sys, time
 from CSXCAD import ContinuousStructure
@@ -681,52 +749,6 @@ class Test_FDDumpRequest(unittest.TestCase):
                     ids.add(h.attrs['data_id'])
         np.testing.assert_allclose(f0[0], f0[1], rtol=0, atol=1e-6*np.abs(f0[1]).max())
         self.assertEqual(len(ids), 2)
-
-
-_SHEET_SCRIPT = """
-import sys
-import numpy as np
-from CSXCAD import ContinuousStructure
-from openEMS.openEMS import openEMS
-fdtd = openEMS(NrTS=10, EndCriteria=0)
-fdtd.SetGaussExcite(1e9, 1e9)
-fdtd.SetBoundaryCond(['PEC'] * 6)
-csx = ContinuousStructure()
-fdtd.SetCSX(csx)
-grid = csx.GetGrid()
-grid.SetDeltaUnit(1e-3)
-for d in 'xyz':
-    grid.SetLines(d, np.linspace(-10, 10, 21))
-csx.AddExcitation('ex', 0, [0, 0, 1]).AddBox([0, 0, -2], [0, 0, 2])
-sheet = csx.AddConductingSheet('sheet', conductivity=5.8e7, thickness=35e-6)
-# curved: the z edges at (5, 0), (3, 4), ... lie on it
-ids = [sheet.AddCylindricalShell([0, 0, -5], [0, 0, 5], radius=5, shell_width=0).GetID()]
-# tilted (z = x) and flat (z = 0) open surfaces
-for z in ([-8, 8, 8, -8], [0, 0, 0, 0]):
-    ph = sheet.AddPolyhedron()
-    for v in zip([-8, 8, 8, -8], [-8, -8, 8, 8], z):
-        ph.AddVertex(*v)
-    ph.AddFace([0, 1, 2])
-    ph.AddFace([0, 2, 3])
-    ids.append(ph.GetID())
-print('ids', *ids)
-fdtd.Run(sys.argv[1], verbose=0)
-"""
-
-
-class Test_ConductingSheet(unittest.TestCase):
-    def test_only_in_a_mesh_plane(self):
-        # the sheet model only for a sheet in a mesh plane: curved and tilted ones fall back to PEC
-        with tempfile.TemporaryDirectory() as tmp:
-            out = subprocess.run([sys.executable, '-c', _SHEET_SCRIPT, os.path.join(tmp, 'sim')],
-                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                 universal_newlines=True, check=True, cwd=tmp)
-        curved, tilted, flat = out.stdout.split('ids')[1].split()[:3]
-        pec = lambda i: any('(ID: {})'.format(i) in line and 'fallback to PEC' in line
-                            for line in out.stderr.splitlines())
-        self.assertTrue(pec(curved), out.stderr)
-        self.assertTrue(pec(tilted), out.stderr)
-        self.assertFalse(pec(flat), out.stderr)
 
 
 _GPU_ENGINE_SCRIPT = """

@@ -63,6 +63,25 @@ Operator_Ext_Dispersive::~Operator_Ext_Dispersive()
 	m_LM_Count.clear();
 }
 
+bool Operator_Ext_Dispersive::FindNode(int order, const unsigned int pos[3], size_t& index) const
+{
+	size_t first = 0, last = (order<m_Order) ? m_LM_Count[order] : 0;
+	while (first<last)
+	{
+		index = first+(last-first)/2;
+		int d = 0;
+		for (int m=0; (m<3) && (d==0); ++m)
+			d = (int)m_LM_pos[order][m][index]-(int)pos[m];
+		if (d==0)
+			return true;
+		if (d<0)
+			first = index+1;
+		else
+			last = index;
+	}
+	return false;
+}
+
 void Operator_Ext_Dispersive::ShowStat(ostream &ostr)  const
 {
 	Operator_Extension::ShowStat(ostr);

@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <memory>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
@@ -49,6 +50,7 @@ class Operator : public Operator_Base
 	friend class Engine_Interface_FDTD;
 	friend class Operator_Ext_LorentzMaterial;
 	friend class Operator_Ext_ConductingSheet;
+	friend class Operator_Ext_SurfaceImpedance;
 	friend class Operator_Ext_PML_SF_Plane;
 	friend class Operator_Ext_Excitation;
 	friend class Operator_Ext_UPML;
@@ -329,6 +331,11 @@ protected:
 	std::unordered_set<size_t> m_SourceTaken;           //!< these edges (3*GetECIndex()+n)
 	std::unordered_map<size_t,int> m_SnapLineEdges;     //!< while CalcPEC() runs: the edges of thin seamless metal and its priority
 	bool m_SeamlessMetal = false;
+	//! for the mesh of this operator
+	std::unique_ptr<SurfaceSnap> CreateSurfaceSnap() const;
+	//! call func(segment, n, pos) for the edges of the thin bodies in \a snap, by the number of the segment
+	//! (SurfaceSnap::GetSegments()): unlike a curve only where they win by their priority
+	void ForSegments(const SurfaceSnap& snap, const std::function<void(size_t segment, int n, const unsigned int pos[3])>& func);
 	//! while CalcPEC() runs: the seamless metal, see SurfaceSnap
 	SurfaceSnap* m_Snap = NULL;
 

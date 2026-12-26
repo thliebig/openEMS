@@ -823,6 +823,15 @@ bool SurfaceSnap::AddSegments(CSPrimitives* prim)
 	return thin>all/2;
 }
 
+SurfaceSnap::Surface SurfaceSnap::GetSurface(const Segment& seg) const
+{
+	const double a = Length(seg.side[0]), b = Length(seg.side[1]);
+	// the thickness of a slab with this area and circumference: a strip has its own, a wire its radius
+	const bool box = GetPrimitive(seg)->ToBox()!=NULL;
+	const double area = box ? 4*a*b : PI*a*b, around = box ? 4*(a+b) : 2*PI*std::sqrt((a*a+b*b)/2);
+	return Surface{GetPrimitive(seg), 2*area/around, true, around};
+}
+
 bool SurfaceSnap::SegmentWins(const Segment& seg, const double pos[3]) const
 {
 	double len2 = 0, t = 0, d[3];

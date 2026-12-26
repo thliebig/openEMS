@@ -382,6 +382,20 @@ bool Operator_Ext_LorentzMaterial::BuildExtension()
 	return true;
 }
 
+void Operator_Ext_LorentzMaterial::ClearEdge(int n, const unsigned int pos[3])
+{
+	size_t i;
+	for (int o=0; o<m_Order; ++o)
+	{
+		if (!m_volt_ADE_On[o] || !FindNode(o, pos, i))
+			continue;
+		v_int_ADE[o][n][i] = 1;
+		v_ext_ADE[o][n][i] = 0;
+		if (m_volt_Lor_ADE_On[o])
+			v_Lor_ADE[o][n][i] = 0;
+	}
+}
+
 Engine_Extension* Operator_Ext_LorentzMaterial::CreateEngineExtention()
 {
 	Engine_Ext_LorentzMaterial* eng_ext_lor = new Engine_Ext_LorentzMaterial(this);
