@@ -124,6 +124,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   the fields could grow without bound, or the sheet shorted the element (#266).
 - A lumped C smaller than the capacitance of its mesh cells made the fields
   explode in a dielectric. It is now raised to that capacitance, with a warning.
+- Lumped elements and lumped ports on the first alpha line of a closed
+  cylindrical mesh were ignored, wider ones lost at least their part there.
+- The metal caps of a lumped element, and an element with R=0, had no effect on
+  the axis r=0 of a closed cylindrical mesh.
 - Any field dump made the setup store the permittivity and permeability of
   every cell, about 24 bytes per cell more peak memory than needed; only D-
   and B-field dumps need them.

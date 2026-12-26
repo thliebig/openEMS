@@ -8,13 +8,13 @@
  alpha lines past the seam repeat the first two and must not count again.
 
  Conductor on the axis: a thin wire and a plate that begins at the axis, of a
- conducting sheet, are metal there: no voltage along the axis. The boundary
- condition at r=0 must not matter.
+ conducting sheet, are metal there, and so are the caps of lumped elements and a
+ short: no voltage along the axis. The boundary condition at r=0 must not matter.
 
  Seam: the first alpha line is the last one too, so the fields must not depend
  on where the alpha mesh starts, beside a dispersive body or a conducting sheet, or
- inside it. On a wedge, the first alpha line is a metal wall like any other end of
- the mesh.
+ inside it. Lumped elements work there as anywhere else. On a wedge, the first alpha
+ line is a metal wall like any other end of the mesh.
 """
 
 import os, tempfile
@@ -56,16 +56,20 @@ CSX.GetGrid().SetLines('r', np.arange(12))
 CSX.GetGrid().SetLines('a', np.linspace(-np.pi, np.pi, 17))
 CSX.GetGrid().SetLines('z', np.arange(12))
 sheet = CSX.AddConductingSheet('sheet', conductivity=5.8e7, thickness=35e-6)
-sheet.AddCylinder([0, 0, 0], [0, 0, 6], 0.1)
-sheet.AddBox([0, 0, 6], [5, 0, 11])
+sheet.AddCylinder([0, 0, 0], [0, 0, 3], 0.1)
+sheet.AddBox([0, 0, 3], [5, 0, 5])
+# the metal of lumped elements: their caps and a short
+CSX.AddLumpedElement('RL', ny='r', caps=True, R=50, L=1e-9, LEtype=1).AddBox([0, 0, 5], [3, 0, 7])
+CSX.AddLumpedElement('R', ny='r', caps=True, R=50).AddBox([0, 0, 7], [3, 0, 9])
+CSX.AddLumpedElement('short', ny='z', caps=False, R=0).AddBox([0, 0, 9], [0, 0, 11])
 CSX.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([8, np.pi/4, 3], [8, np.pi/4, 8])
 CSX.AddProbe('v_axis', p_type=0).AddBox([0, 0, 0], [0, 0, 11])
 CSX.AddProbe('v_src', p_type=0).AddBox([8, np.pi/4, 3], [8, np.pi/4, 8])
 FDTD.Run(Sim_Path, cleanup=True)
 
 v_axis, v_src = [np.max(np.abs(np.loadtxt(os.path.join(Sim_Path, p), comments='%')[:, 1])) for p in ('v_axis', 'v_src')]
-print(f'  voltage along the conductor on the axis {v_axis/v_src:.1e} of the source voltage')
-assert v_axis < 1e-5*v_src, 'FAIL: the conductor on the axis is not metal'
+print(f'  voltage along the metal on the axis {v_axis/v_src:.1e} of the source voltage')
+assert v_axis < 1e-5*v_src, 'FAIL: a conductor or lumped element on the axis is not metal'
 
 
 def seam_voltage(prop, pole, first_line, span=2*np.pi, a_probe=5*np.pi/8):
@@ -105,6 +109,33 @@ for prop, pole in ((None, None),
     err = np.max(np.abs(inside - beside)) / np.max(np.abs(beside))
     print(f'  {prop.__name__ if prop else "conducting sheet"}: seam inside against beside the body: {err:.1e}')
     assert err < 1e-5, f'FAIL: the fields depend on where the alpha mesh starts: {err:.1e}, expected < 1e-5'
+
+
+def port_voltage(first_line):
+    """ The voltage of a lumped port next to a series RL, both across alpha = pi, on an alpha mesh from first_line on """
+    FDTD = openEMS(CoordSystem=1, NrTS=3000, EndCriteria=0)
+    FDTD.SetGaussExcite(10e9, 8e9)
+    FDTD.SetBoundaryCond(['PEC'] * 6)
+    CSX = ContinuousStructure(CoordSystem=1)
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(1e-3)
+    mesh.SetLines('r', np.arange(5, 16))
+    mesh.SetLines('a', first_line + np.linspace(0, 2*np.pi, 17))
+    mesh.SetLines('z', np.arange(11))
+    a1, a2 = 7*np.pi/8, 9*np.pi/8
+    FDTD.AddLumpedPort(1, 50, [8, a1, 4], [8, a2, 6], 'z', excite=1)
+    CSX.AddLumpedElement('RL', ny='r', caps=True, R=50, L=1e-9, LEtype=1).AddBox([10, a1, 5], [12, a2, 5])
+    CSX.AddProbe('ut', p_type=0).AddBox([8, np.pi, 4], [8, np.pi, 6])
+    CSX.AddProbe('ul', p_type=0).AddBox([10, np.pi, 5], [12, np.pi, 5])
+    FDTD.Run(Sim_Path, cleanup=True)
+    return [np.loadtxt(os.path.join(Sim_Path, p), comments='%')[:, 1] for p in ('ut', 'ul')]
+
+
+for name, beside, on in zip(('port', 'series RL'), port_voltage(0), port_voltage(-np.pi)):
+    err = np.max(np.abs(on - beside)) / np.max(np.abs(beside))
+    print(f'  lumped {name}: seam on it against beside it: {err:.1e}')
+    assert err < 1e-5, f'FAIL: a lumped element depends on where the alpha mesh starts: {err:.1e}, expected < 1e-5'
 
 # the source is on the first alpha line of this wedge, its field must not spread along that wall
 on_wall = seam_voltage(prop, pole, np.pi/2, span=np.pi, a_probe=np.pi/2)

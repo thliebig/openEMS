@@ -359,9 +359,30 @@ bool Operator_Cylinder::GetCellCenterMaterialAvgCoord(const int pos[3], double c
 
 unsigned int Operator_Cylinder::SnapToMeshLine(int ny, double coord, bool &inside, bool dualMesh, bool fullMesh) const
 {
-	if (ny==1)
-		coord=FitToAlphaRange(coord);
-	return Operator::SnapToMeshLine(ny, coord, inside, dualMesh, fullMesh);
+	if (ny!=1)
+		return Operator::SnapToMeshLine(ny, coord, inside, dualMesh, fullMesh);
+	if (!CC_closedAlpha)
+		return Operator::SnapToMeshLine(ny, FitToAlphaRange(coord), inside, dualMesh, fullMesh);
+	// every angle is inside, also in the cell between the last line and the first one
+	coord -= 2*PI*floor((coord-discLines[1][0])/(2*PI));
+	const unsigned int line = Operator::SnapToMeshLine(ny, coord, inside, dualMesh, true);
+	return fullMesh ? line : line % (numLines[1]-2);
+}
+
+bool Operator_Cylinder::SnapClosedRange(int ny, double start, double stop, unsigned int &uiStart, unsigned int &uiStop) const
+{
+	if (!CC_closedAlpha || (ny!=1))
+		return false;
+	const unsigned int turn = numLines[1]-2;
+	const double size = fabs(stop-start);
+	bool inside;
+	uiStart = SnapToMeshLine(1, std::min(start, stop), inside);
+	uiStop = SnapToMeshLine(1, std::max(start, stop), inside);
+	if (size>2*PI-1e-6)
+		uiStop = uiStart+turn;
+	else if ((uiStop<uiStart) || ((uiStop==uiStart) && (size>PI)))   // across the first line
+		uiStop += turn;
+	return true;
 }
 
 int Operator_Cylinder::SnapBox2Mesh(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop, bool dualMesh, bool fullMesh, int SnapMethod, bool* bStartIn, bool* bStopIn) const
@@ -397,6 +418,41 @@ int Operator_Cylinder::SnapBox2Mesh(const double* start, const double* stop, uns
 	double l_start[3] = {start[0], a_start, start[2]};
 	double l_stop[3]  = {stop[0] , a_stop , stop[2] };
 	return Operator::SnapBox2Mesh(l_start, l_stop, uiStart, uiStop, dualMesh, fullMesh, SnapMethod, bStartIn, bStopIn);
+}
+
+int Operator_Cylinder::SnapLumpedBox(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop) const
+{
+	const double a_min = discLines[1][0], a_max = discLines[1][numLines[1]-1];
+	double l_start[3] = {start[0], a_min, start[2]};
+	double l_stop[3]  = {stop[0] , a_min, stop[2] };
+	if (CC_closedAlpha)
+	{
+		const int dim = Operator::SnapBox2Mesh(l_start, l_stop, uiStart, uiStop, false, true);
+		if (dim<0)
+			return dim;
+		SnapClosedRange(1, start[1], stop[1], uiStart[1], uiStop[1]);
+		return dim + (uiStop[1]>uiStart[1]);
+	}
+
+	const double tol = 1e-6;
+	double a_start = std::min(start[1], stop[1]);
+	double a_stop = std::max(start[1], stop[1]);
+	if ((a_stop<a_min-tol) || (a_start>a_max+tol))
+	{
+		// by full turns to where the mesh is
+		const double turns = 2*PI*ceil((a_start-a_max-tol)/(2*PI));
+		a_start -= turns;
+		a_stop -= turns;
+	}
+	if ((a_stop>=a_min-tol) && (a_start<=a_max+tol))
+	{
+		// SnapToMeshLine() could move an end outside the wedge by a full turn
+		a_start = std::min(std::max(a_start, a_min), a_max);
+		a_stop = std::max(std::min(a_stop, a_max), a_min);
+	}
+	l_start[1] = a_start;
+	l_stop[1] = a_stop;
+	return Operator::SnapBox2Mesh(l_start, l_stop, uiStart, uiStop, false, true);
 }
 
 bool Operator_Cylinder::CalcPEC()

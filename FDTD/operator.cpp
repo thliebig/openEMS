@@ -1772,6 +1772,68 @@ double Operator::SetLumpedEdge(int n, const unsigned int pos[3], double C, doubl
 	return GetEC(EC_CAP, n, pos);
 }
 
+int Operator::SnapLumpedBox(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop) const
+{
+	return SnapBox2Mesh(start, stop, uiStart, uiStop, false, true);
+}
+
+int Operator::GetLumpedEdges(CSPrimBox* box, int n, std::vector<std::vector<LumpedEdge>>& planes, std::vector<LumpedEdge>& caps) const
+{
+	planes.clear();
+	caps.clear();
+	unsigned int start[3], stop[3];
+	// snap to the native coordinate system
+	const int dim = SnapLumpedBox(box->GetStartCoord()->GetCoords(m_MeshType), box->GetStopCoord()->GetCoords(m_MeshType), start, stop);
+	if (dim<=0)
+		return dim;
+
+	unsigned int turn[3] = {0, 0, 0};   // the lines of a full turn, in a closed direction
+	unsigned int edges[3], lines[3];
+	for (int m=0; m<3; ++m)
+	{
+		unsigned int first, last;
+		if (GetClosedMeshLines(m, first, last))
+			turn[m] = last-first;
+		edges[m] = stop[m]-start[m];
+		lines[m] = edges[m]+1;
+		if (turn[m] && (lines[m]>turn[m]))   // all the way round
+			lines[m] = turn[m];
+	}
+	auto add = [&](std::vector<LumpedEdge>& list, int d, const unsigned int* i) {
+		LumpedEdge edge = {d, {start[0]+i[0], start[1]+i[1], start[2]+i[2]}, false};
+		for (int m=0; m<3; ++m)
+			if (turn[m] && (edge.pos[m]>=turn[m]))
+				edge.pos[m] -= turn[m];
+		list.push_back(edge);
+		edge.copy = true;
+		for (int m=0; m<3; ++m)
+			if (turn[m] && (edge.pos[m]==0))
+			{
+				edge.pos[m] = turn[m];
+				list.push_back(edge);
+			}
+	};
+
+	const int nP = (n+1)%3, nPP = (n+2)%3;
+	unsigned int i[3];
+	planes.resize(edges[n]);
+	for (i[n]=0; i[n]<edges[n]; ++i[n])
+		for (i[nP]=0; i[nP]<lines[nP]; ++i[nP])
+			for (i[nPP]=0; i[nPP]<lines[nPP]; ++i[nPP])
+				add(planes[i[n]], n, i);
+	for (unsigned int side : {0u, edges[n]})
+	{
+		i[n] = side;
+		for (i[nP]=0; i[nP]<edges[nP]; ++i[nP])
+			for (i[nPP]=0; i[nPP]<lines[nPP]; ++i[nPP])
+				add(caps, nP, i);
+		for (i[nP]=0; i[nP]<lines[nP]; ++i[nP])
+			for (i[nPP]=0; i[nPP]<edges[nPP]; ++i[nPP])
+				add(caps, nPP, i);
+	}
+	return dim;
+}
+
 bool Operator::Calc_LumpedElements()
 {
 	std::vector<CSProperties*> props = CSX->GetPropertyByType(CSProperties::LUMPED_ELEMENT);
@@ -1817,13 +1879,9 @@ bool Operator::Calc_LumpedElements()
 							<< " ID: " << prims.at(bn)->GetID() << " @ Property: " << PLE->GetName() << endl;
 					continue;
 				}
-				int nyP = (ny+1)%3;
-				int nyPP = (ny+2)%3;
-
-				unsigned int uiStart[3];
-				unsigned int uiStop[3];
-				// snap to the native coordinate system
-				int Snap_Dimension = Operator::SnapBox2Mesh(box->GetStartCoord()->GetCoords(m_MeshType), box->GetStopCoord()->GetCoords(m_MeshType), uiStart, uiStop, false, true);
+				std::vector<std::vector<LumpedEdge>> planes;
+				std::vector<LumpedEdge> caps;
+				int Snap_Dimension = GetLumpedEdges(box, ny, planes, caps);
 				if (Snap_Dimension<=0)
 				{
 					if (Snap_Dimension>=-1)
@@ -1833,7 +1891,7 @@ bool Operator::Calc_LumpedElements()
 					continue;
 				}
 
-				if (uiStart[ny]==uiStop[ny])
+				if (planes.empty())
 				{
 					cerr << "Operator::Calc_LumpedElements(): Warning: Lumped Element with zero (snapped) length is invalid! skipping. "
 							<< " ID: " << prims.at(bn)->GetID() << " @ Property: " << PLE->GetName() << endl;
@@ -1841,26 +1899,20 @@ bool Operator::Calc_LumpedElements()
 				}
 
 				//calculate geometric property for this lumped element
-				unsigned int pos[3];
 				double unitGC=0;
-				for (pos[ny]=uiStart[ny];pos[ny]<uiStop[ny];++pos[ny])
+				for (const std::vector<LumpedEdge>& plane : planes)
 				{
 					double unitGC_Plane=0;
-					for (pos[nyP]=uiStart[nyP];pos[nyP]<=uiStop[nyP];++pos[nyP])
-					{
-						for (pos[nyPP]=uiStart[nyPP];pos[nyPP]<=uiStop[nyPP];++pos[nyPP])
-						{
-							// capacity/conductivity in parallel: add values
-							unitGC_Plane += GetEdgeArea(ny,pos)/GetEdgeLength(ny,pos);
-						}
-					}
+					// capacity/conductivity in parallel: add values
+					for (const LumpedEdge& edge : plane)
+						if (!edge.copy)
+							unitGC_Plane += GetEdgeArea(ny,edge.pos)/GetEdgeLength(ny,edge.pos);
 
 					//capacity/conductivity in series: add reciprocal values
 					unitGC += 1/unitGC_Plane;
 				}
 				unitGC = 1/unitGC;
 
-				bool caps = PLE->GetCaps();
 				double kappa = 0;
 				double epsilon = 0;
 				if (R>0)
@@ -1869,69 +1921,30 @@ bool Operator::Calc_LumpedElements()
 					epsilon =  C / unitGC;
 				bool smallC = false;
 
-				for (pos[ny]=uiStart[ny];pos[ny]<uiStop[ny];++pos[ny])
-				{
-					for (pos[nyP]=uiStart[nyP];pos[nyP]<=uiStop[nyP];++pos[nyP])
+				for (std::vector<LumpedEdge>& plane : planes)
+					for (LumpedEdge& edge : plane)
 					{
-						for (pos[nyPP]=uiStart[nyPP];pos[nyPP]<=uiStop[nyPP];++pos[nyPP])
-						{
-							const double A_l = GetEdgeArea(ny,pos)/GetEdgeLength(ny,pos);
-							const double C_edge = SetLumpedEdge(ny, pos, epsilon*A_l, (R>0) ? kappa*A_l : -1);
-							smallC |= (C>0) && (C_edge > epsilon*A_l*(1+1e-6));
+						unsigned int* pos = edge.pos;
+						const double A_l = GetEdgeArea(ny,pos)/GetEdgeLength(ny,pos);
+						const double C_edge = SetLumpedEdge(ny, pos, epsilon*A_l, (R>0) ? kappa*A_l : -1);
+						smallC |= (C>0) && (C_edge > epsilon*A_l*(1+1e-6));
 
-							if (R==0) //make lumped element a PEC if resistance is zero
-							{
-								SetVV(ny,pos[0],pos[1],pos[2], 0 );
-								SetVI(ny,pos[0],pos[1],pos[2], 0 );
-							}
-							else //recalculate operator inside the lumped element
-								Calc_ECOperatorPos(ny,pos);
-						}
+						if (R==0) //make lumped element a PEC if resistance is zero
+							SetPEC(ny, pos);
+						else //recalculate operator inside the lumped element
+							Calc_ECOperatorPos(ny,pos);
 					}
-				}
 				if (smallC)
 					cerr << "Operator::Calc_LumpedElements(): Warning: Lumped Element capacity is smaller than that of its mesh cells, using the capacity of the cells. "
 							<< " ID: " << prims.at(bn)->GetID() << " @ Property: " << PLE->GetName() << endl;
 
 				// setup metal caps
-				if (caps)
-				{
-					for (pos[nyP]=uiStart[nyP];pos[nyP]<=uiStop[nyP];++pos[nyP])
+				if (PLE->GetCaps())
+					for (const LumpedEdge& edge : caps)
 					{
-						for (pos[nyPP]=uiStart[nyPP];pos[nyPP]<=uiStop[nyPP];++pos[nyPP])
-						{
-							pos[ny]=uiStart[ny];
-							if (pos[nyP]<uiStop[nyP])
-							{
-								SetVV(nyP,pos[0],pos[1],pos[2], 0 );
-								SetVI(nyP,pos[0],pos[1],pos[2], 0 );
-								++m_Nr_PEC[nyP];
-							}
-
-							if (pos[nyPP]<uiStop[nyPP])
-							{
-								SetVV(nyPP,pos[0],pos[1],pos[2], 0 );
-								SetVI(nyPP,pos[0],pos[1],pos[2], 0 );
-								++m_Nr_PEC[nyPP];
-							}
-
-							pos[ny]=uiStop[ny];
-							if (pos[nyP]<uiStop[nyP])
-							{
-								SetVV(nyP,pos[0],pos[1],pos[2], 0 );
-								SetVI(nyP,pos[0],pos[1],pos[2], 0 );
-								++m_Nr_PEC[nyP];
-							}
-
-							if (pos[nyPP]<uiStop[nyPP])
-							{
-								SetVV(nyPP,pos[0],pos[1],pos[2], 0 );
-								SetVI(nyPP,pos[0],pos[1],pos[2], 0 );
-								++m_Nr_PEC[nyPP];
-							}
-						}
+						SetPEC(edge.n, edge.pos);
+						++m_Nr_PEC[edge.n];
 					}
-				}
 				box->SetPrimitiveUsed(true);
 
 			}

@@ -16,6 +16,8 @@
 *	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <algorithm>
+
 #include "../operator.h"
 #include "tools/array_ops.h"
 #include "tools/constants.h"
@@ -95,8 +97,6 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 	double 	dT = m_Op->GetTimestep();
 
 	double	fMax = 	m_Op->GetExcitationSignal()->GetMaxFreq();
-
-	unsigned int 	pos[] = {0,0,0};
 
 	std::vector<CSProperties*> cs_props;
 
@@ -204,10 +204,6 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 			continue;
 		}
 
-		// Initialize other two direction containers
-		int dir_p1 = (dir + 1) % 3;
-		int dir_p2 = (dir + 2) % 3;
-
 		std::vector<CSPrimitives*> cs_RLC_prims = cs_RLC_props->GetAllPrimitives();
 
 		for (size_t boxIdx = 0 ; boxIdx < cs_RLC_prims.size() ; ++boxIdx)
@@ -217,20 +213,9 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 			if (cBox)
 			{
 
-				// Get box start and stop positions
-				unsigned int 	uiStart[3],
-								uiStop[3];
-
-
-				// snap to the native coordinate system
-				int Snap_Dimension =
-						m_Op->SnapBox2Mesh(
-								cBox->GetStartCoord()->GetCoords(m_Op->m_MeshType),	// Start Coord
-								cBox->GetStopCoord()->GetCoords(m_Op->m_MeshType),	// Stop Coord
-								uiStart,	// Start Index
-								uiStop,		// Stop Index
-								false,		// Dual (doublet) Grid?
-								true);		// Full mesh?
+				std::vector<std::vector<Operator::LumpedEdge>> planes;
+				std::vector<Operator::LumpedEdge> caps;
+				int Snap_Dimension = m_Op->GetLumpedEdges(cBox, dir, planes, caps);
 
 				// Verify that snapped dimension is correct
 				if (Snap_Dimension<=0)
@@ -243,7 +228,7 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 				}
 
 				// Verify that in the direction of the current propagation, the size isn't zero.
-				if (uiStart[dir]==uiStop[dir])
+				if (planes.empty())
 				{
 					cerr << "Operator_Ext_LumpedRLC::BuildExtension(): Warning: Lumped RLC with zero (snapped) length is invalid! skipping. "
 							<< " ID: " << cs_RLC_prims.at(boxIdx)->GetID() << " @ Property: " << cs_RLC_props->GetName() << endl;
@@ -251,13 +236,15 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 				}
 
 				// The UPML has coefficients of its own on the edges of its box, up to its first line
-				unsigned int lastEdge[3] = {uiStop[0], uiStop[1], uiStop[2]};
-				--lastEdge[dir];
 				bool inPML = false;
 				for (size_t m = 0 ; m < m_Op->GetNumberOfExtentions() ; ++m)
 				{
 					const Operator_Ext_UPML* pml = dynamic_cast<const Operator_Ext_UPML*>(m_Op->GetExtension(m));
-					inPML = inPML || (pml && pml->Overlaps(uiStart, lastEdge));
+					if (pml==NULL)
+						continue;
+					for (const std::vector<Operator::LumpedEdge>& plane : planes)
+						for (const Operator::LumpedEdge& edge : plane)
+							inPML = inPML || pml->Overlaps(edge.pos, edge.pos);
 				}
 				if (inPML)
 				{
@@ -267,13 +254,9 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 					continue;
 				}
 
-				// Calculate number of cells per-direction
-				unsigned int 	Ncells_0 = uiStop[dir] - uiStart[dir],
-								Ncells_1 = uiStop[dir_p1] - uiStart[dir_p1] + 1,
-								Ncells_2 = uiStop[dir_p2] - uiStart[dir_p2] + 1;
-
-				// All cells in directions 1 and 2 are considered parallel connection
-				unsigned int Npar = Ncells_1*Ncells_2;
+				// The planes are in series, all cells of a plane are considered a parallel connection
+				const size_t	Ncells_0 = planes.size(),
+								Npar = std::count_if(planes[0].begin(), planes[0].end(), [](const Operator::LumpedEdge& edge) {return !edge.copy;});
 
 				// Scale to per-cell values.  NaN means the component is absent:
 				//   series  R/L absent → wire (0)
@@ -295,107 +278,103 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 				bool smallC = false;
 
 				// In the various positions, update the capacitors and "inverse" resistors
-				for (pos[dir] = uiStart[dir] ; pos[dir] < uiStop[dir] ; ++pos[dir])
+				for (std::vector<Operator::LumpedEdge>& plane : planes)
 				{
-					for (pos[dir_p1] = uiStart[dir_p1] ; pos[dir_p1] <= uiStop[dir_p1] ; ++pos[dir_p1])
+					for (Operator::LumpedEdge& edge : plane)
 					{
-						for (pos[dir_p2] = uiStart[dir_p2] ; pos[dir_p2] <= uiStop[dir_p2] ; ++pos[dir_p2])
+						unsigned int* pos = edge.pos;
+
+						switch (lumpedType)
 						{
-
-							switch (lumpedType)
+							case CSPropLumpedElement::PARALLEL:
 							{
-								case CSPropLumpedElement::PARALLEL:
+								// Use the explicit capacitor if set; otherwise fall back to the
+								// natural grid capacitance, adjusting upward if it is too small
+								// to keep the ADE stable relative to R and L.
+								double dC_cell;
+								const double G = (R >= 0) ? dG : -1;
+								if (dC > 0)
 								{
-									// Use the explicit capacitor if set; otherwise fall back to the
-									// natural grid capacitance, adjusting upward if it is too small
-									// to keep the ADE stable relative to R and L.
-									double dC_cell;
-									const double G = (R >= 0) ? dG : -1;
-									if (dC > 0)
-									{
-										dC_cell = m_Op->SetLumpedEdge(dir, pos, dC, G);
-										smallC |= dC_cell > dC*(1+1e-6);
-									}
-									else
-									{
-										dC_cell = m_Op->SetLumpedEdge(dir, pos, 0, G);
-										Zmin    = std::max(dR, 2*PI*fMax*dL);
-										Zcd_min = 1.0/(2.0*PI*fMax*dC_cell);
-										if (Zcd_min < LUMPED_RLC_Z_FACT*Zmin)
-										{
-											dC_cell = 1.0/(2*PI*fMax*Zmin*LUMPED_RLC_Z_FACT);
-											m_Op->SetLumpedEdge(dir, pos, dC_cell, G);
-										}
-									}
-
-									v_i2v.push_back((dT/dC_cell)/(1.0 + dT*dG/(2.0*dC_cell)));
-
-									// Update coefficients with respect to the parallel inductance
-									v_ilv.push_back((L > 0) ? dT/dL : 0.0);
-
-									v_share.push_back(0.0);
-									v_uq.push_back(0.0);
-									v_xq.push_back(1.0);
-
-									m_Op->Calc_ECOperatorPos(dir,pos);
-
-									v_dir.push_back(dir);
-
-									break;
+									dC_cell = m_Op->SetLumpedEdge(dir, pos, dC, G);
+									smallC |= dC_cell > dC*(1+1e-6);
 								}
-
-								case CSPropLumpedElement::SERIES:
+								else
 								{
-									if (isShort)	// a PEC edge, not an element of this extension
-									{
-										m_Op->SetVV(dir,pos[0],pos[1],pos[2], 0 );
-										m_Op->SetVI(dir,pos[0],pos[1],pos[2], 0 );
-										++(m_Op->m_Nr_PEC[dir]);
-										continue;
-									}
-
-									FDTD_FLOAT Cd = m_Op->SetLumpedEdge(dir, pos, 0, 0);
-
-									// Check if the natural grid capacitance is too small
-									// relative to the series impedance at fMax.
-									if (dC)
-										Zmin = sqrt(pow(dR,2) + pow(2*PI*fMax*dL - 1.0/(dC*2*PI*fMax),2));
-									else
-										Zmin = sqrt(pow(dR,2) + pow(2*PI*fMax*dL,2));
-
-									Zcd_min = 1.0/(2.0*PI*fMax*Cd);
-
+									dC_cell = m_Op->SetLumpedEdge(dir, pos, 0, G);
+									Zmin    = std::max(dR, 2*PI*fMax*dL);
+									Zcd_min = 1.0/(2.0*PI*fMax*dC_cell);
 									if (Zcd_min < LUMPED_RLC_Z_FACT*Zmin)
 									{
-										Cd = 1.0/(2*PI*fMax*Zmin*LUMPED_RLC_Z_FACT);
-										m_Op->SetLumpedEdge(dir, pos, Cd, 0);
+										dC_cell = 1.0/(2*PI*fMax*Zmin*LUMPED_RLC_Z_FACT);
+										m_Op->SetLumpedEdge(dir, pos, dC_cell, G);
 									}
-
-									// No contribution from parallel inductor or capacitor update
-									v_ilv.push_back(0.0);
-									v_i2v.push_back(0.0);
-
-									// Contributions from series R, L, C via ADE coefficients: the
-									// node takes Cd*(Vd[n]-Vd[n-1])/dT = I - (J[n]+J[n-1])/2, with
-									// J[n] from above
-									const double k = 0.5*dT/Cd;
-									v_share.push_back(((b0 < k) ? -b0 : k)/(b0 + k));
-									v_uq.push_back(Zc/b0);
-									v_xq.push_back((dR + Zc)/b0);
-
-									m_Op->Calc_ECOperatorPos(dir,pos);
-
-									v_dir.push_back(dir);
-
-									break;
 								}
+
+								v_i2v.push_back((dT/dC_cell)/(1.0 + dT*dG/(2.0*dC_cell)));
+
+								// Update coefficients with respect to the parallel inductance
+								v_ilv.push_back((L > 0) ? dT/dL : 0.0);
+
+								v_share.push_back(0.0);
+								v_uq.push_back(0.0);
+								v_xq.push_back(1.0);
+
+								m_Op->Calc_ECOperatorPos(dir,pos);
+
+								v_dir.push_back(dir);
+
+								break;
 							}
 
-							// Store position and direction
-							for (unsigned int dIdx = 0 ; dIdx < 3 ; ++dIdx)
-								v_pos[dIdx].push_back(pos[dIdx]);
+							case CSPropLumpedElement::SERIES:
+							{
+								if (isShort)	// a PEC edge, not an element of this extension
+								{
+									m_Op->SetPEC(dir, pos);
+									++(m_Op->m_Nr_PEC[dir]);
+									continue;
+								}
 
+								FDTD_FLOAT Cd = m_Op->SetLumpedEdge(dir, pos, 0, 0);
+
+								// Check if the natural grid capacitance is too small
+								// relative to the series impedance at fMax.
+								if (dC)
+									Zmin = sqrt(pow(dR,2) + pow(2*PI*fMax*dL - 1.0/(dC*2*PI*fMax),2));
+								else
+									Zmin = sqrt(pow(dR,2) + pow(2*PI*fMax*dL,2));
+
+								Zcd_min = 1.0/(2.0*PI*fMax*Cd);
+
+								if (Zcd_min < LUMPED_RLC_Z_FACT*Zmin)
+								{
+									Cd = 1.0/(2*PI*fMax*Zmin*LUMPED_RLC_Z_FACT);
+									m_Op->SetLumpedEdge(dir, pos, Cd, 0);
+								}
+
+								// No contribution from parallel inductor or capacitor update
+								v_ilv.push_back(0.0);
+								v_i2v.push_back(0.0);
+
+								// Contributions from series R, L, C via ADE coefficients: the
+								// node takes Cd*(Vd[n]-Vd[n-1])/dT = I - (J[n]+J[n-1])/2, with
+								// J[n] from above
+								const double k = 0.5*dT/Cd;
+								v_share.push_back(((b0 < k) ? -b0 : k)/(b0 + k));
+								v_uq.push_back(Zc/b0);
+								v_xq.push_back((dR + Zc)/b0);
+
+								m_Op->Calc_ECOperatorPos(dir,pos);
+
+								v_dir.push_back(dir);
+
+								break;
+							}
 						}
+
+						// Store position and direction
+						for (unsigned int dIdx = 0 ; dIdx < 3 ; ++dIdx)
+							v_pos[dIdx].push_back(pos[dIdx]);
 					}
 				}
 
@@ -405,42 +384,11 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 
 				// Build metallic caps
 				if (cs_RLC_props->GetCaps())
-					for (pos[dir_p1] = uiStart[dir_p1] ; pos[dir_p1] <= uiStop[dir_p1] ; ++pos[dir_p1])
+					for (const Operator::LumpedEdge& edge : caps)
 					{
-						for (pos[dir_p2] = uiStart[dir_p2] ; pos[dir_p2] <= uiStop[dir_p2] ; ++pos[dir_p2])
-						{
-							pos[dir]=uiStart[dir];
-							if (pos[dir_p1]<uiStop[dir_p1])
-							{
-								m_Op->SetVV(dir_p1,pos[0],pos[1],pos[2], 0 );
-								m_Op->SetVI(dir_p1,pos[0],pos[1],pos[2], 0 );
-								++(m_Op->m_Nr_PEC[dir_p1]);
-							}
-
-							if (pos[dir_p2]<uiStop[dir_p2])
-							{
-								m_Op->SetVV(dir_p2,pos[0],pos[1],pos[2], 0 );
-								m_Op->SetVI(dir_p2,pos[0],pos[1],pos[2], 0 );
-								++(m_Op->m_Nr_PEC[dir_p2]);
-							}
-
-							pos[dir]=uiStop[dir];
-							if (pos[dir_p1]<uiStop[dir_p1])
-							{
-								m_Op->SetVV(dir_p1,pos[0],pos[1],pos[2], 0 );
-								m_Op->SetVI(dir_p1,pos[0],pos[1],pos[2], 0 );
-								++(m_Op->m_Nr_PEC[dir_p1]);
-							}
-
-							if (pos[dir_p2]<uiStop[dir_p2])
-							{
-								m_Op->SetVV(dir_p2,pos[0],pos[1],pos[2], 0 );
-								m_Op->SetVI(dir_p2,pos[0],pos[1],pos[2], 0 );
-								++(m_Op->m_Nr_PEC[dir_p2]);
-							}
-						}
+						m_Op->SetPEC(edge.n, edge.pos);
+						++(m_Op->m_Nr_PEC[edge.n]);
 					}
-
 
 				// Mark as used
 				cBox->SetPrimitiveUsed(true);

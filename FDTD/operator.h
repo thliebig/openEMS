@@ -42,6 +42,7 @@ class Engine;
 class GPU_Backend;
 class TiXmlElement;
 class SurfaceSnap;
+class CSPrimBox;
 
 //! Basic FDTD-operator
 class Operator : public Operator_Base
@@ -387,6 +388,23 @@ protected:
 
 	//! Calculate and setup lumped elements
 	virtual bool Calc_LumpedElements();
+
+	//! An edge of a lumped element. On a closed mesh an edge that begins on the first line comes a second time, as a \a copy on the last line, which is the same one: the engine reads it, or, along the closed direction, the probes and field dumps.
+	struct LumpedEdge
+	{
+		int n;
+		unsigned int pos[3];
+		bool copy;
+	};
+	//! The mesh edges of a lumped element in direction \a n and of its metal caps
+	/*!
+	  \param[out] planes the edges along \a n: those of a plane are in parallel, the planes in series. Empty without a length.
+	  \param[out] caps the edges of the two caps
+	  \return the dimension of the snapped box, see SnapBox2Mesh()
+	  */
+	int GetLumpedEdges(CSPrimBox* box, int n, std::vector<std::vector<LumpedEdge>>& planes, std::vector<LumpedEdge>& caps) const;
+	//! Snap the box of a lumped element to the mesh; across the end of a closed mesh \a uiStop goes on past its last line
+	virtual int SnapLumpedBox(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop) const;
 
 	//! Condition to determine if this is a lumped RC, to invoke Calc_LumpedElements
 	virtual bool IsLEparRC(const CSPropLumpedElement* const p_prop);

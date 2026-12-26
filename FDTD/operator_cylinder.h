@@ -96,6 +96,7 @@ public:
 
 	//! Snap a given box to the FDTD mesh
 	virtual int SnapBox2Mesh(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop, bool dualMesh=false, bool fullMesh=false, int SnapMethod=0, bool* bStartIn=NULL, bool* bStopIn=NULL) const;
+	virtual bool SnapClosedRange(int ny, double start, double stop, unsigned int &uiStart, unsigned int &uiStop) const;
 
 	bool GetClosedAlpha() const {return CC_closedAlpha;}
 	bool GetR0Included() const {return CC_R0_included;}
@@ -116,6 +117,8 @@ protected:
 	virtual Grid_Path FindPath(double start[], double stop[]);
 	//! The first r lines, up to this many, have only every second alpha line: those of a sub-grid
 	virtual unsigned int GetCoarseLines() const {return 0;}
+
+	virtual int SnapLumpedBox(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop) const;
 
 	virtual bool CalcPEC();
 	virtual void SetPEC(int n, const unsigned int pos[3]);

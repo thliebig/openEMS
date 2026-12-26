@@ -105,6 +105,14 @@ public:
 	  */
 	virtual int SnapBox2Mesh(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop, bool dualMesh=false, bool fullMesh=false, int SnapMethod=0, bool* bStartIn=NULL, bool* bStopIn=NULL) const =0;
 
+	//! Snap a range to the lines of a direction \a ny in which the mesh is closed, see GetClosedMeshLines()
+	/*!
+	  \param[out] uiStart the snapped lower end
+	  \param[out] uiStop the snapped upper end; across the first line it goes on past the last one, up to a full turn after \a uiStart
+	  \return false if the mesh is not closed in this direction
+	  */
+	virtual bool SnapClosedRange(int ny, double start, double stop, unsigned int &uiStart, unsigned int &uiStop) const {UNUSED(ny); UNUSED(start); UNUSED(stop); UNUSED(uiStart); UNUSED(uiStop); return false;}
+
 	//! Set the boundary conditions
 	virtual void SetBoundaryCondition(int* BCs) {for (int n=0; n<6; ++n) m_BC[n]=BCs[n];}
 
