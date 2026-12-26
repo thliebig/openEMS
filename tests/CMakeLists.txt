@@ -8,6 +8,7 @@ set(TESTS
   test_engine_plan
   test_cell_model
   test_surface_snap
+  test_surface_impedance
   test_hdf5_writer
 )
 
