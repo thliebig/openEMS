@@ -87,6 +87,7 @@ openEMS::openEMS()
 	Eng_Ext_SSD=NULL;
 	m_CSX=NULL;
 	PA=NULL;
+	NrTS = 1e9;
 	Enable_Dumps = true;
 	DebugMat = false;
 	DebugOp = false;
@@ -390,6 +391,12 @@ void openEMS::WelcomeScreen()
 	cout << " | (C) 2010-2026 Thorsten Liebig <thorsten.liebig@gmx.de>  GPL license"   << endl;
 	cout << " ---------------------------------------------------------------------- " << endl;
 	cout << openEMS::GetExtLibsInfo("\t") << endl;
+}
+
+unsigned int openEMS::GetMaxTimesteps() const
+{
+	const double steps = m_maxTime/FDTD_Op->GetTimestep();   // can be more than an int holds
+	return ((m_maxTime>0) && (steps<NrTS)) ? (unsigned int)steps : NrTS;
 }
 
 void openEMS::CheckMemory() const
@@ -1391,11 +1398,8 @@ int openEMS::SetupFDTD()
 	FDTD_Op->SetMaterialStoreFlags(2,false);
 	FDTD_Op->SetMaterialStoreFlags(3,false);
 
-	unsigned int maxTime_TS = (unsigned int)(m_maxTime/FDTD_Op->GetTimestep());
-	if ((m_maxTime>0) && (maxTime_TS<NrTS))
-		NrTS = maxTime_TS;
-
-	m_Exc->buildExcitationSignal(NrTS);
+	const unsigned int maxTS = GetMaxTimesteps();
+	m_Exc->buildExcitationSignal(maxTS);
 	m_Exc->DumpVoltageExcite("et");
 	m_Exc->DumpCurrentExcite("ht");
 
@@ -1416,8 +1420,8 @@ int openEMS::SetupFDTD()
 	if (m_Exc->GetSignalPeriod()==0)
 	{
 		cout << "Excitation signal length is: " <<  m_Exc->GetLength() << " timesteps (" <<  m_Exc->GetLength()*FDTD_Op->GetTimestep() << "s)" << endl;
-		cout << "Max. number of timesteps: " << NrTS << " ( --> " << (double)NrTS/(double)(m_Exc->GetLength()) << " * Excitation signal length)" << endl;
-		if ( ((double)NrTS/(double)m_Exc->GetLength() < 3) && (m_Exc->GetExciteType()==0))
+		cout << "Max. number of timesteps: " << maxTS << " ( --> " << (double)maxTS/(double)(m_Exc->GetLength()) << " * Excitation signal length)" << endl;
+		if ( ((double)maxTS/(double)m_Exc->GetLength() < 3) && (m_Exc->GetExciteType()==0))
 			cerr << "openEMS::SetupFDTD: Warning, max. number of timesteps is smaller than three times the excitation. " << endl << \
 					"\tYou may want to choose a higher number of max. timesteps... " << endl;
 	}
@@ -1425,8 +1429,8 @@ int openEMS::SetupFDTD()
 	{
 		int p = m_Exc->GetSignalPeriodTS();
 		cout << "Excitation signal period is: " <<  p << " timesteps (" <<  m_Exc->GetSignalPeriod() << "s)" << endl;
-		cout << "Max. number of timesteps: " << NrTS << " ( --> " << (double)NrTS/(double)(m_Exc->GetLength()) << " * Excitation signal period)" << endl;
-		if (NrTS/p < 3)
+		cout << "Max. number of timesteps: " << maxTS << " ( --> " << (double)maxTS/(double)(m_Exc->GetLength()) << " * Excitation signal period)" << endl;
+		if (maxTS/p < 3)
 			cerr << "openEMS::SetupFDTD: Warning, max. number of timesteps is smaller than three times the excitation signal period. " << endl << \
 					"\tYou may want to choose a higher number of max. timesteps... " << endl;
 	}
@@ -1603,11 +1607,12 @@ void openEMS::RunFDTD()
 	//*************** simulate ************//
 
 	PA->PreProcess();
+	const unsigned int maxTS = GetMaxTimesteps();
 	int step=PA->Process();
-	if ((step<0) || (step>(int)NrTS)) step=NrTS;
+	if ((step<0) || (step>(int)maxTS)) step=maxTS;
 	bool aborted = false;
 	// an energy that is not finite any more ends the loop, too: the fields overflowed
-	while ((FDTD_Eng->GetNumberOfTimesteps()<NrTS) && (change>endCrit) && std::isfinite(currE)
+	while ((FDTD_Eng->GetNumberOfTimesteps()<maxTS) && (change>endCrit) && std::isfinite(currE)
 	       && !(aborted = CheckAbortCond()))
 	{
 		FDTD_Eng->IterateTS(step);
@@ -1626,7 +1631,7 @@ void openEMS::RunFDTD()
 		}
 
 		currTS = FDTD_Eng->GetNumberOfTimesteps();
-		if ((step<0) || (step>(int)(NrTS - currTS))) step=NrTS - currTS;
+		if ((step<0) || (step>(int)(maxTS - currTS))) step=maxTS - currTS;
 
 		gettimeofday(&currTime,NULL);
 

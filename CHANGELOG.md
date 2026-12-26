@@ -182,6 +182,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - A cylindrical simulation with a multi-grid changed the mesh of the script:
   on a closed mesh a second `Run()` failed, and after a failed setup the next
   one simulated only the inner part.
+- `MaxTime` lowered the number of timesteps for good: after a refinement of the
+  mesh, the next `Run()` of the same object simulated a shorter time.
 - An option of `Run()` stayed on for later runs in the same Python script: after
   `Run(..., no_simulation=True)` the same object never simulated anything, and
   `legacyHDF5Dumps=True` even applied to all other simulations.

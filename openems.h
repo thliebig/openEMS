@@ -187,6 +187,8 @@ protected:
 
 	//! Setup an operator matching the requested engine, throws if there is no usable GPU for the GPU engine
 	virtual void SetupOperator();
+	//! Max. number of timesteps of the operator that is set up: the one of the user, or less by the max. time
+	unsigned int GetMaxTimesteps() const;
 	//! Throws if the free memory (AvailableMemory()) cannot hold what the engine needs at least for the mesh
 	void CheckMemory() const;
 

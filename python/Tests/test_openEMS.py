@@ -484,6 +484,24 @@ class Test_Run(unittest.TestCase):
         for n in range(3):
             np.testing.assert_array_equal(csx.GetGrid().GetLines(n), lines[n])
 
+    def test_max_time(self):
+        # a time, so another number of timesteps on every mesh, and at most NrTS
+        fdtd = openEMS(NrTS=100, EndCriteria=0, MaxTime=200e-12)
+        fdtd.SetGaussExcite(1e9, 1e9)
+        fdtd.SetCSX(_make_csx_with_grid())
+        def run():
+            fdtd.Run(self.tmp.name, dump_statistics=True, verbose=0)
+            _, dt, steps = np.loadtxt('openEMS_stats.txt', comments='%')[:3]
+            return dt, steps
+        dt_coarse, steps = run()
+        self.assertEqual(steps, int(200e-12/dt_coarse))
+        fdtd.GetCSX().GetGrid().SetLines('z', np.linspace(-5, 5, 9))
+        dt, steps = run()
+        self.assertLess(dt, 0.7*dt_coarse)
+        self.assertEqual(steps, int(200e-12/dt))
+        fdtd.SetMaxTime((2**32 + 5)*dt)   # more timesteps than an int can count
+        self.assertEqual(run()[1], 100)
+
     def test_closed_alpha_dump(self):
         # a dump of a closed cylindrical mesh says if it goes once around, the NF2FF needs it
         fdtd = openEMS(NrTS=10, EndCriteria=0, CoordSystem=1)
