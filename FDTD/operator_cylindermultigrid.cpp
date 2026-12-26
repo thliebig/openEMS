@@ -134,7 +134,10 @@ void Operator_CylinderMultiGrid::SetGeometryCSX(ContinuousStructure* geo)
 {
 	Operator_Cylinder::SetGeometryCSX(geo);
 
+	// the inner grid is set up on the mesh of the user, cut to it for that time; discLines cannot restore
+	// it, they have one more line if alpha is closed
 	CSRectGrid* grid = geo->GetGrid();
+	const CSRectGrid user_grid(*grid);
 
 	grid->ClearLines(0);
 	grid->ClearLines(1);
@@ -143,15 +146,16 @@ void Operator_CylinderMultiGrid::SetGeometryCSX(ContinuousStructure* geo)
 	for (unsigned int n=0; n<numLines[1]; n+=2)
 		grid->AddDiscLine(1,discLines[1][n]);
 
-	m_InnerOp->SetGeometryCSX(CSX);
-
-	//restore grid to original mesh
-	grid->ClearLines(0);
-	grid->ClearLines(1);
-	for (unsigned int n=0; n<numLines[0]; ++n)
-		grid->AddDiscLine(0,discLines[0][n]);
-	for (unsigned int n=0; n<numLines[1]; ++n)
-		grid->AddDiscLine(1,discLines[1][n]);
+	try
+	{
+		m_InnerOp->SetGeometryCSX(CSX);
+	}
+	catch (...)
+	{
+		*grid = user_grid;
+		throw;
+	}
+	*grid = user_grid;
 }
 
 void Operator_CylinderMultiGrid::Init()

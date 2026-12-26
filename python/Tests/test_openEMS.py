@@ -467,6 +467,23 @@ class Test_Run(unittest.TestCase):
                 run(**kw)
         self.assertEqual(self.fdtd.Run(self.tmp.name, no_simulation=True, verbose=0), 0)
 
+    def test_multi_grid_keeps_the_mesh(self):
+        # the setup of the inner grid cuts the mesh of the user, who gets it back, also after a failure
+        csx = ContinuousStructure(CoordSystem=1)
+        lines = (np.linspace(0, 20, 21), np.linspace(0, 2*np.pi, 17), np.linspace(-10, 10, 5))
+        for n in range(3):
+            csx.GetGrid().SetLines(n, lines[n])
+        csx.GetGrid().SetDeltaUnit(1e-3)
+        fdtd = openEMS(NrTS=10, CoordSystem=1, MultiGrid=[1, 10])   # too few lines inside of 1
+        fdtd.SetGaussExcite(1e9, 1e9)
+        fdtd.SetCSX(csx)
+        with self.assertRaisesRegex(RuntimeError, 'multi grid'):
+            fdtd.Run(self.tmp.name, setup_only=True, verbose=0)
+        fdtd.SetMultiGrid([10])
+        fdtd.Run(self.tmp.name, setup_only=True, verbose=0)
+        for n in range(3):
+            np.testing.assert_array_equal(csx.GetGrid().GetLines(n), lines[n])
+
     def test_closed_alpha_dump(self):
         # a dump of a closed cylindrical mesh says if it goes once around, the NF2FF needs it
         fdtd = openEMS(NrTS=10, EndCriteria=0, CoordSystem=1)
