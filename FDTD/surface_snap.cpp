@@ -31,6 +31,7 @@
 #include <cmath>
 #include <iostream>
 #include <limits>
+#include <mutex>
 #include <unordered_map>
 
 namespace
@@ -107,8 +108,9 @@ SurfaceSnap::SurfaceSnap(ContinuousStructure* csx, const std::vector<double> lin
 	}
 }
 
-void SurfaceSnap::Run(const std::vector<CSPrimitives*>& prims)
+void SurfaceSnap::Run(const std::vector<CSPrimitives*>& prims, bool surfaces)
 {
+	m_WantSurfaces = surfaces;
 	CollectPrimitives(prims);
 	for (int axis=0; axis<3; ++axis)
 	{
@@ -118,12 +120,21 @@ void SurfaceSnap::Run(const std::vector<CSPrimitives*>& prims)
 		m_Faces[axis] = std::vector<std::atomic<uint64_t> >(num/64+1);
 	}
 	std::vector<std::atomic<bool> > found(m_Prims.size());
+	std::mutex mutex;
 	Scan([&](int axis, const size_t i[3], const std::vector<Piece>& pieces) {
 		ForFaces(axis, i, pieces, [&](size_t face, unsigned int prim) {
 			m_Faces[axis][face>>6].fetch_or(uint64_t(1)<<(face&63), std::memory_order_relaxed);
 			found[prim].store(true, std::memory_order_relaxed);
 		});
+		if (!m_WantSurfaces)
+			return;
+		std::vector<OpenFace> open;
+		AddOpenFaces(axis, i, pieces, open);
+		std::lock_guard<std::mutex> lock(mutex);
+		m_Open[axis].insert(m_Open[axis].end(), open.begin(), open.end());
 	});
+	for (std::vector<OpenFace>& open : m_Open)
+		std::sort(open.begin(), open.end(), [](const OpenFace& x, const OpenFace& y) {return x.face<y.face;});
 	for (size_t p=0; p<m_Prims.size(); ++p)
 	{
 		if (found[p])
@@ -145,9 +156,10 @@ void SurfaceSnap::CollectPrimitives(const std::vector<CSPrimitives*>& prims)
 	for (CSPrimitives* p : m_CSX->GetAllPrimitives(true, (CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL)))
 	{
 		const int dim = p->GetDimension();     // also evaluated here, before the threads read it
-		Prim P = {p, p->GetProperty(), dim==3, want.count(p)>0, false};
+		Prim P = {p, p->GetProperty(), dim==3, want.count(p)>0, false, (p->GetProperty()->GetType() & CSProperties::METAL)!=0, false};
+		P.layer = m_WantSurfaces && !P.snapped && (dim==2) && (P.prop->GetType() & CSProperties::CONDUCTINGSHEET);
 		P.curve = P.snapped && AddSegments(p);
-		if (!P.curve && (P.solid || (P.snapped && (dim==2))))
+		if (!P.curve && (P.solid || P.layer || (P.snapped && (dim==2))))
 		{
 			V.clear();
 			T.clear();
@@ -391,7 +403,7 @@ void SurfaceSnap::ScanLine(int axis, const Crossing* c, const Crossing* end, Win
 	const bool circle = m_Cyl && (axis==1);
 	const double tol = m_Tol[axis], stop = circle ? AlphaBegin()+2*PI : INF;
 	auto metal = [&](double from, double to, unsigned int prim) {
-		if (m_Prims[prim].snapped && ((circle && m_Closed) || ((to>=L.front()-tol) && (from<=L.back()+tol))))
+		if ((m_Prims[prim].snapped || (m_WantSurfaces && m_Prims[prim].metal)) && ((circle && m_Closed) || ((to>=L.front()-tol) && (from<=L.back()+tol))))
 			pieces.push_back(Piece{from, to, prim});
 	};
 	// What is around the begin: the winding of a circle is known at its first centre. The other lines end outside of
@@ -442,9 +454,65 @@ void SurfaceSnap::ForFaces(int axis, const size_t i[3], const std::vector<Piece>
 	size_t f[3] = {i[0], i[1], i[2]};
 	for (const Piece& piece : pieces)
 	{
+		if (!m_Prims[piece.prim].snapped)
+			continue;
 		const std::pair<size_t,size_t> faces = GetFaces(axis, piece);
 		for (f[axis]=faces.first; f[axis]<faces.second; ++f[axis])
 			func(FaceIndex(axis, f), piece.prim);
+	}
+}
+
+void SurfaceSnap::AddOpenFaces(int axis, const size_t i[3], const std::vector<Piece>& pieces, std::vector<OpenFace>& open) const
+{
+	const std::vector<double>& C = m_Centres[axis];
+	const bool circle = m_Closed && (axis==1);      // the face after the last centre is the one before the first
+	const double scale = (m_Cyl && (axis==1)) ? m_Centres[0][i[0]] : 1;
+	// metal without a gap: from, to
+	std::vector<std::pair<double,double> > body;
+	std::vector<size_t> num;                        // the body of each piece
+	for (const Piece& piece : pieces)
+	{
+		if (body.empty() || (piece.from>body.back().second+m_Tol[axis]))
+			body.push_back(std::make_pair(piece.from, piece.to));
+		body.back().second = std::max(body.back().second, piece.to);
+		num.push_back(body.size()-1);
+	}
+	std::vector<double> thickness;
+	for (const std::pair<double,double>& b : body)
+		thickness.push_back((b.second-b.first)*scale);
+	if (circle && (body.size()>1) && (body.front().first<=C[0]) && (body.back().second>=C[0]+2*PI))
+		thickness.front() = thickness.back() = thickness.front()+thickness.back();
+	auto filled = [&](size_t k) {
+		return std::any_of(body.begin(), body.end(), [&](const std::pair<double,double>& b) {return (b.first<=C[k]) && (C[k]<b.second);});
+	};
+	size_t f[3] = {i[0], i[1], i[2]};
+	for (size_t p=0; p<pieces.size(); ++p)
+	{
+		const Prim& P = m_Prims[pieces[p].prim];
+		if (!P.snapped && !P.layer)
+			continue;
+		const std::pair<size_t,size_t> faces = GetFaces(axis, pieces[p]);
+		// only the first and the last face can be open
+		for (size_t k=faces.first; k<faces.second; k=std::max(k+1, faces.second-1))
+		{
+			if (circle && (k==0))
+				continue;
+			const bool below = (k>0) && !filled(k-1), above = ((k<C.size()) || circle) && !filled(k%C.size());
+			if (!below && !above)
+				continue;
+			f[axis] = k;
+			const size_t face = FaceIndex(axis, f);
+			if (P.layer && !IsMetalFace(axis, face))
+				continue;
+			if (open.empty() || (open.back().face!=face))
+				open.push_back(OpenFace{face, {NO_PRIM, NO_PRIM}, 0});
+			OpenFace& o = open.back();
+			if (below && (o.prim[0]==NO_PRIM))
+				o.prim[0] = pieces[p].prim;
+			if (above)
+				o.prim[1] = pieces[p].prim;
+			o.thickness = std::max(o.thickness, thickness[num[p]]);
+		}
 	}
 }
 
@@ -469,7 +537,7 @@ bool SurfaceSnap::AnyFace(int n, const unsigned int pos[3], Func func) const
 	{
 		// an edge along alpha has no length there, one along z has the faces of all alpha lines around it
 		for (p[1]=0; (n==2) && (p[1]<=num[1]); ++p[1])
-			if (func(1, FaceIndex(1, p)))
+			if (func(1, FaceIndex(1, p), 0, 0))
 				return true;
 		return false;
 	}
@@ -477,12 +545,12 @@ bool SurfaceSnap::AnyFace(int n, const unsigned int pos[3], Func func) const
 	{
 		const int a = 3-n-b;
 		size_t i[3] = {p[0], p[1], p[2]};
-		if ((i[b]<num[b]) && func(a, FaceIndex(a, i)))
+		if ((i[b]<num[b]) && func(a, FaceIndex(a, i), b, i[b]))
 			return true;
 		if ((i[b]==0) && !(m_Closed && (b==1)))
 			continue;
 		i[b] = (i[b]+num[b]-1)%num[b];
-		if (func(a, FaceIndex(a, i)))
+		if (func(a, FaceIndex(a, i), b, i[b]))
 			return true;
 	}
 	return false;
@@ -490,9 +558,41 @@ bool SurfaceSnap::AnyFace(int n, const unsigned int pos[3], Func func) const
 
 bool SurfaceSnap::IsConductorEdge(int n, const unsigned int pos[3]) const
 {
-	return AnyFace(n, pos, [&](int axis, size_t face) {
-		return ((m_Faces[axis][face>>6].load(std::memory_order_relaxed)>>(face&63)) & 1)>0;
+	return AnyFace(n, pos, [&](int axis, size_t face, int, size_t) {return IsMetalFace(axis, face);});
+}
+
+const SurfaceSnap::OpenFace* SurfaceSnap::FindOpenFace(int axis, size_t face) const
+{
+	auto o = std::lower_bound(m_Open[axis].begin(), m_Open[axis].end(), face, [](const OpenFace& x, size_t y) {return x.face<y;});
+	return ((o!=m_Open[axis].end()) && (o->face==face)) ? &*o : NULL;
+}
+
+std::vector<SurfaceSnap::Surface> SurfaceSnap::GetSurfaces(int n, const unsigned int pos[3]) const
+{
+	std::vector<Surface> surfaces;
+	AnyFace(n, pos, [&](int axis, size_t face, int along, size_t cell) {
+		const OpenFace* open = IsMetalFace(axis, face) ? FindOpenFace(axis, face) : NULL;
+		if (!open)
+			return false;
+		double width = (m_Lines[along][cell+1]-m_Lines[along][cell])/2;
+		if (m_Cyl && (along==1))
+			width *= (n==0) ? (m_Lines[0][pos[0]]+m_Lines[0][pos[0]+1])/2 : m_Lines[0][pos[0]];
+		for (unsigned int prim : open->prim)
+			if (prim!=NO_PRIM)
+				surfaces.push_back(Surface{m_Prims[prim].prim, open->thickness, (open->prim[0]!=NO_PRIM) && (open->prim[1]!=NO_PRIM), width});
+		return false;
 	});
+	return surfaces;
+}
+
+bool SurfaceSnap::IsInside(int axis, const unsigned int pos[3]) const
+{
+	size_t i[3] = {pos[0], m_Closed ? pos[1]%m_Centres[1].size() : pos[1], pos[2]};
+	for (int n=0; n<3; ++n)
+		if (i[n]>=m_Centres[n].size()+(n==axis))
+			return false;
+	const size_t face = FaceIndex(axis, i);
+	return IsMetalFace(axis, face) && !FindOpenFace(axis, face);
 }
 
 std::vector<int> SurfaceSnap::GetPriorities(const std::vector<Edge>& edges) const
@@ -502,7 +602,7 @@ std::vector<int> SurfaceSnap::GetPriorities(const std::vector<Edge>& edges) cons
 		return prio;
 	std::unordered_map<size_t,unsigned int> first[3];      // the metal that wins, by the faces around the edges
 	for (const Edge& e : edges)
-		AnyFace(e.n, e.pos, [&](int axis, size_t face) {
+		AnyFace(e.n, e.pos, [&](int axis, size_t face, int, size_t) {
 			first[axis][face] = NO_PRIM;
 			return false;
 		});
@@ -516,7 +616,7 @@ std::vector<int> SurfaceSnap::GetPriorities(const std::vector<Edge>& edges) cons
 	for (const Edge& e : edges)
 	{
 		unsigned int best = NO_PRIM;
-		AnyFace(e.n, e.pos, [&](int axis, size_t face) {
+		AnyFace(e.n, e.pos, [&](int axis, size_t face, int, size_t) {
 			best = std::min(best, first[axis].at(face));
 			return false;
 		});

@@ -19,7 +19,8 @@
   Tests for FDTD/surface_snap on a 24^3 mesh of unit cells: metal thinner than a cell snaps to the
   nearest mesh planes, and a housing keeps its inside apart from its outside, whatever its walls are
   made of, their thickness and tilt. Bodies thinner than a cell in two directions become a line of edges.
-  The same on cylindrical meshes, closed or a sector, with the axis r=0 or without.
+  The same on cylindrical meshes, closed or a sector, with the axis r=0 or without. The open surfaces of
+  conductors: their area, thickness and owner.
 
   Build with -DOPENEMS_BUILD_TESTS=ON and run it through ctest. Exits non-zero and prints
   "FAIL: ..." per failed check.
@@ -40,6 +41,7 @@
 #include "CSPrimMultiBox.h"
 #include "CSPrimSphere.h"
 #include "CSPrimWire.h"
+#include "CSPropConductingSheet.h"
 #include "CSPropExcitation.h"
 #include "CSPropMaterial.h"
 #include "CSPropMetal.h"
@@ -128,7 +130,34 @@ struct Model
 			}
 		csx.Update();
 		snap.reset(new SurfaceSnap(&csx, lines, 2, polar ? CYLINDRICAL : CARTESIAN, closed));
-		snap->Run(metal->GetAllPrimitives());
+		snap->Run(metal->GetAllPrimitives(), true);
+	}
+	// the area of the open surfaces that carry a current along n, from those at the edges along n; the thickness of the
+	// metal behind them, from the least to the most, and how much of it is thin
+	struct Area
+	{
+		double all = 0, thin = 0, least = 1e9, most = 0;
+	};
+	Area GetArea(int n, CSPrimitives* prim=NULL) const
+	{
+		Area area;
+		unsigned int p[3];
+		for (p[0]=0; p[0]<lines[0].size(); ++p[0])
+			for (p[1]=0; p[1]+closed<lines[1].size(); ++p[1])
+				for (p[2]=0; p[2]<lines[2].size(); ++p[2])
+					for (const SurfaceSnap::Surface& s : snap->GetSurfaces(n, p))
+					{
+						if (prim && (s.prim!=prim))
+							continue;
+						double len = lines[n][p[n]+1]-lines[n][p[n]];
+						if (polar && (n==1))
+							len *= lines[0][p[0]];
+						area.all += s.width*len;
+						area.thin += s.thin ? s.width*len : 0;
+						area.least = std::min(area.least, s.thickness);
+						area.most = std::max(area.most, s.thickness);
+					}
+		return area;
 	}
 	// turned by angle about the axes and moved to pos
 	void Place(const double angle[3], const double pos[3])
@@ -414,6 +443,95 @@ static CSPrimLinPoly* Post(Model& m, CSProperties* prop, int prio, double x, dou
 	lp->SetLength(z1-z0);
 	lp->SetPriority(prio);
 	return lp;
+}
+
+static bool Near(double a, double b) {return std::fabs(a-b)<1e-6*std::max(1.0, std::fabs(b));}
+
+static void TestSurfaces()
+{
+	// a box of 2 x 4 x 6 on mesh lines: along each axis the current is on four of its sides
+	{
+		Model m;
+		m.Box(m.metal, 0, 0, 2, 0, 4, 0, 6);
+		m.Snap();
+		const double size[3] = {2, 4, 6};
+		for (int n=0; n<3; ++n)
+		{
+			const Model::Area a = m.GetArea(n);
+			check(Near(a.all, 2*size[n]*(size[(n+1)%3]+size[(n+2)%3])) && (a.thin==0), "surface of a box along " + std::to_string(n));
+			check(Near(a.least, std::min(size[(n+1)%3], size[(n+2)%3])) && Near(a.most, std::max(size[(n+1)%3], size[(n+2)%3])), "thickness of a box");
+		}
+		unsigned int in[3] = {13, 13, 13}, on[3] = {12, 13, 13};
+		check(m.snap->IsInside(0, in) && !m.snap->IsInside(0, on) && m.snap->IsInside(1, in), "inside of a box");
+	}
+	// a plate on one mesh plane has two sides, as a sheet and with a thickness, also above the middle of the cell
+	for (double t : {0.0, 0.3, 0.8})
+	{
+		Model m;
+		m.Box(m.metal, 0, -5, 5, -4, 4, 1, 1+t);
+		m.Snap();
+		const Model::Area a = m.GetArea(0);
+		if (t<0.5)
+			check(Near(a.all, 160) && Near(a.thin, a.all), "both sides of a plate");
+		else
+			check(Near(a.all, 2*10*(8+1)) && (a.thin==0), "a plate as thick as a cell");
+		check(Near(a.least, (t<0.5) ? t : std::min(t, 8.0)), "thickness of a plate");
+	}
+	// two bodies side by side are one, a metal that is not snapped closes a side as well; what lies on a body is its surface
+	{
+		Model m;
+		CSPropMetal* other = new CSPropMetal(m.csx.GetParameterSet());
+		m.csx.AddProperty(other);
+		m.Box(m.metal, 0, 0, 2, 0, 4, 0, 4);
+		m.Box(m.metal, 0, 2, 4, 0, 4, 0, 4);
+		m.Box(other, 0, 4, 6, 0, 4, 0, 4);
+		m.Box(m.metal, 1, 0, 4, 0, 4, 4, 4.2);
+		// a sheet with a model of its own, half of it on the body
+		CSPropConductingSheet* sheet = new CSPropConductingSheet(m.csx.GetParameterSet());
+		m.csx.AddProperty(sheet);
+		m.Box(sheet, 1, 0, 0, 0, 4, -4, 4);
+		m.Snap();
+		const Model::Area a = m.GetArea(1);
+		CSPrimitives* top = m.metal->GetPrimitive(2);
+		check(Near(a.all, 4*(4+4+4)), "bodies that touch");
+		check(Near(m.GetArea(1, top).all, 16) && Near(m.GetArea(1, top).most, 4.2), "a layer on a body");
+		check(Near(m.GetArea(1, sheet->GetPrimitive(0)).all, 16), "a sheet on a body");
+	}
+	// a tilted housing is closed: as much of its surface faces up as down, inside and outside
+	std::mt19937 rng(3);
+	std::uniform_real_distribution<double> uni(-180, 180);
+	for (double t : {0.3, 1.7})
+	{
+		Model m;
+		m.Box(m.metal, 0, -5, 5, -5, 5, -5, 5);
+		m.Box(m.diel, 10, -5+t, 5-t, -5+t, 5-t, -5+t, 5-t);
+		const double angle[3] = {uni(rng), uni(rng), uni(rng)};
+		m.Snap(angle);
+		for (int n=0; n<3; ++n)
+		{
+			const double area = m.GetArea(n).all;
+			// two thirds of the surface of both cubes, more for the steps
+			const double cubes = 4*(100+std::pow(10-2*t, 2));
+			check((area>cubes) && (area<1.8*cubes), "surface of a tilted housing " + std::to_string(area/cubes));
+		}
+	}
+	// a pipe on a closed cylindrical mesh, a quarter of it across the first alpha line
+	for (bool quarter : {false, true})
+	{
+		Model m(36, 0, 0.1);
+		CSPrimBox* box = new CSPrimBox(m.csx.GetParameterSet(), m.metal);
+		const double c[6] = {5, 7, quarter ? 0.1-PI/4 : 0.1, quarter ? 0.1+PI/4 : 0.1+2*PI, -4, 4};
+		for (int n=0; n<6; ++n)
+			box->SetCoord(n, c[n]);
+		box->SetCoordinateSystem(CYLINDRICAL);
+		m.Snap();
+		const double angle = quarter ? PI/2 : 2*PI;
+		const Model::Area a = m.GetArea(2);
+		check(Near(a.all, 8*angle*(5+7) + (quarter ? 2*8*2 : 0)), "surface of a pipe " + std::to_string(a.all));
+		check(std::fabs(a.least-2)<0.1, "thickness of a pipe");      // its surface is a polygon
+		if (quarter)
+			check(std::fabs(a.most-6.5*angle)<1e-4, "thickness across the first alpha line " + std::to_string(a.most));
+	}
 }
 
 // the property decides, the operator's setting is for a property that does not say
@@ -870,6 +988,7 @@ int main()
 {
 	TestCylindrical();
 	TestThinLines();
+	TestSurfaces();
 	TestSetting();
 	TestSource();
 	TestUnused();

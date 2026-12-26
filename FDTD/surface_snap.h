@@ -64,8 +64,8 @@ public:
 	SurfaceSnap(ContinuousStructure* csx, const std::vector<double> lines[3], unsigned int numThreads,
 				CoordinateSystem mesh=CARTESIAN, bool closedAlpha=false);
 
-	//! Snap the conductors \a prims
-	void Run(const std::vector<CSPrimitives*>& prims);
+	//! Snap the conductors \a prims. \a surfaces: also find where they are open, for GetSurfaces()
+	void Run(const std::vector<CSPrimitives*>& prims, bool surfaces=false);
 
 	//! the primitive is meshed here, as faces or a curve; any other by its edges
 	bool IsSnapped(CSPrimitives* prim) const {return m_Snapped.count(prim)>0;}
@@ -74,6 +74,23 @@ public:
 
 	//! the E edge along \a n from the node \a pos belongs to a metal face
 	bool IsConductorEdge(int n, const unsigned int pos[3]) const;
+
+	//! A piece of the open surface of a conductor
+	struct Surface
+	{
+		CSPrimitives* prim;
+		double thickness;   //!< of the metal behind it, up to where it ends; 0 for a sheet
+		bool thin;          //!< the metal does not fill a cell: its other side is open too, on the same mesh face
+		double width;       //!< of the piece, across the edge
+	};
+	//! The surfaces that an E edge carries the current of; none for an edge inside of the metal (IsConductorEdge())
+	/*!
+	  A mesh face is open towards a cell if the centre of the cell is in no metal. The outermost conductor there makes
+	  the surface. Half of the face belongs to the edge.
+	  */
+	std::vector<Surface> GetSurfaces(int n, const unsigned int pos[3]) const;
+	//! the mesh face normal to \a axis at the node \a pos is metal with metal on both sides
+	bool IsInside(int axis, const unsigned int pos[3]) const;
 
 	//! An E edge along n from the node pos
 	struct Edge
@@ -106,6 +123,8 @@ protected:
 		bool solid;         //!< else a sheet
 		bool snapped;       //!< a conductor to snap, else it only matters where it wins over one
 		bool curve;         //!< meshed as its centre line
+		bool metal;         //!< any conductor, snapped or not
+		bool layer;         //!< a conducting sheet that is not snapped: only the surface where it lies on a snapped conductor
 	};
 	struct Crossing;
 	struct Winding;
@@ -138,8 +157,21 @@ protected:
 	//! where the circles of a cylindrical mesh begin; they go once round from there
 	double AlphaBegin() const;
 
+	//! A metal face that is open on one side or both: the primitive there (or NO_PRIM), the thickness of the metal
+	struct OpenFace
+	{
+		size_t face;
+		unsigned int prim[2];
+		double thickness;
+	};
+	//! append the open faces on a line along \a axis through the cell \a i
+	void AddOpenFaces(int axis, const size_t i[3], const std::vector<Piece>& pieces, std::vector<OpenFace>& open) const;
+	const OpenFace* FindOpenFace(int axis, size_t face) const;
+	bool IsMetalFace(int axis, size_t face) const {return ((m_Faces[axis][face>>6].load(std::memory_order_relaxed)>>(face&63)) & 1)>0;}
+
 	size_t FaceIndex(int axis, const size_t i[3]) const;
-	//! call func(axis, face) for the faces around an E edge until it returns true; whether it did
+	//! call func(axis, face, along, cell) for the faces around an E edge until it returns true; whether it did. The face
+	//! is normal to axis, across the edge it reaches over the cell number \a cell along the axis \a along
 	template <typename Func> bool AnyFace(int n, const unsigned int pos[3], Func func) const;
 
 	// thin boxes, cylinders and wires
@@ -166,6 +198,8 @@ protected:
 	size_t m_NumTriangles = 0;
 
 	std::vector<std::atomic<uint64_t> > m_Faces[3];     //!< the metal faces normal to each axis, one bit each
+	bool m_WantSurfaces = false;
+	std::vector<OpenFace> m_Open[3];       //!< the open ones of them, by their number
 };
 
 #endif // SURFACE_SNAP_H
