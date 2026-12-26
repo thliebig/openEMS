@@ -75,6 +75,8 @@
        bit-identical to the flat sweep
      blocked in at least one case (the multi-grid cases run the flat sweep),
        in one at least across tile borders along both axes it tiles
+     wavefronts forced for the whole run (OPENEMS_CPU_TBLOCK=3:7w, no trials):
+       bit-identical to the flat sweep, in one case at least across tile borders
 
    multithreaded (cylindrical and multi-grid cases)
      bit-identical to basic
@@ -724,7 +726,7 @@ FUSED_BACKENDS = ('HIP', 'SYCL')
 # dropped, with the fields still zero in most of the model
 FUSED_TRIAL_CASE = 'excitation'
 # the engines compared with basic: all of them, or those of OPENEMS_ENGINE (run_testsuite.py --engine)
-ENGINE_SETS = {'cpu': ('cpu', 'cpu-blocked'),
+ENGINE_SETS = {'cpu': ('cpu', 'cpu-blocked', 'cpu-wavefront'),
                'gpu': ('cpu-ref', 'gpu-reference', 'gpu-reference-blocked', 'gpu', 'gpu-blocked'),
                'gpu-reference': ('cpu-ref', 'gpu-reference', 'gpu-reference-blocked', 'gpu', 'gpu-blocked'),
                'multithreaded': ('multithreaded',), 'sse': ('multithreaded',),
@@ -744,13 +746,14 @@ gpu_blocked_cases = []
 gpu_tiled_cases = []   # blocked across tile borders: more than one tile
 gpu_tiled2_cases = []   # blocked across tile borders along both axes the GPU engine tiles
 cpu_tiled_cases = []   # blocked across tile borders along both axes the CPU engine tiles
+cpu_wave_cases = []   # wavefronts of the CPU engine across tile borders
 gpu_fused_cases = []   # the gpu run with the fused step
 for name, case in cases:
     print(f'Testing case: {name}')
     if only:
         engines = ('basic',) + ENGINE_SETS[only]
     else:
-        engines = ('basic', 'cpu-ref', 'gpu-reference', 'gpu-reference-blocked', 'gpu', 'gpu-blocked', 'cpu', 'cpu-blocked')
+        engines = ('basic', 'cpu-ref', 'gpu-reference', 'gpu-reference-blocked', 'gpu', 'gpu-blocked', 'cpu', 'cpu-blocked', 'cpu-wavefront')
         if name.startswith(('cylinder', 'multigrid')):
             engines += ('multithreaded',)   # the basic engine on a cylindrical mesh against the default one
     paths = {engine: os.path.join(tempfile.gettempdir(), f'Engine_Compare_{name}_{engine}') for engine in engines}
@@ -760,11 +763,11 @@ for name, case in cases:
         for engine in engines:
             # the CPU engine flat, and with blocking forced even where the model fits the cache: two
             # tiles and the flat sweep tried for a tiny time each, so the engine switches between them
-            # on every call at the start, then keeps one
-            os.environ['OPENEMS_CPU_TBLOCK'] = '2:5,3:7' if engine=='cpu-blocked' else '0'
+            # on every call at the start, then keeps one; the wavefronts all the time, the trials may drop them
+            os.environ['OPENEMS_CPU_TBLOCK'] = {'cpu-blocked': '2:5,3:7', 'cpu-wavefront': '3:7w'}.get(engine, '0')
             # the GPU engine flat, and blocked in tiles of 5 lines and 2 timesteps
             os.environ['OPENEMS_GPU_TBLOCK'] = '2:5' if engine.endswith('-blocked') else '0'
-            os.environ['OPENEMS_CPU_TRIAL'] = '1e-9'
+            os.environ['OPENEMS_CPU_TRIAL'] = '0' if engine=='cpu-wavefront' else '1e-9'
             # the flat GPU run: the fused step all the time, or it and the two updates tried for a tiny time each, so it
             # switches between them; the blocked one keeps its tile
             os.environ['OPENEMS_GPU_TRIAL'] = '0' if engine.endswith('-blocked') else '1e-9'
@@ -778,7 +781,7 @@ for name, case in cases:
                     os.environ[var] = val
                 else:
                     os.environ.pop(var, None)
-            logs[engine] = run_captured(case, paths[engine], {'cpu-blocked': 'cpu', 'cpu-ref': 'cpu', 'gpu-blocked': 'gpu',
+            logs[engine] = run_captured(case, paths[engine], {'cpu-blocked': 'cpu', 'cpu-wavefront': 'cpu', 'cpu-ref': 'cpu', 'gpu-blocked': 'gpu',
                                                               'gpu-reference-blocked': 'gpu-reference'}.get(engine, engine))
     finally:
         del os.environ['OPENEMS_CPU_TBLOCK']
@@ -837,6 +840,14 @@ for name, case in cases:
             diff, _, _, _ = compare_outputs(paths['cpu'], paths['cpu-blocked'])
             assert not diff, f'FAIL [{name}]: the blocked CPU engine differs from its flat sweep in: {", ".join(n for n, _ in diff)}'
             print('  CPU engine blocked: bit-identical to its flat sweep')
+            tiles = re.search(r'Engine_CPU: temporal blocking, .* wavefronts along \w, (\d+) tiles', logs['cpu-wavefront'])
+            assert tiles, f'FAIL [{name}]: the CPU engine did not run the wavefronts'
+            assert 'Multithreaded engine: tried' not in logs['cpu-wavefront'], f'FAIL [{name}]: the CPU engine did not keep to the wavefronts'
+            if int(tiles.group(1)) > 1:
+                cpu_wave_cases.append(name)
+            diff, _, _, _ = compare_outputs(paths['cpu'], paths['cpu-wavefront'])
+            assert not diff, f'FAIL [{name}]: the wavefronts of the CPU engine differ from its flat sweep in: {", ".join(n for n, _ in diff)}'
+            print('  CPU engine wavefronts: bit-identical to its flat sweep')
 
     if 'multithreaded' in engines:
         diff, _, _, _ = compare_outputs(paths['basic'], paths['multithreaded'])
@@ -902,6 +913,7 @@ if not only or 'cpu' in ENGINE_SETS[only]:
     print(f'CPU engine blocked in {len(blocked_cases)} cases: {", ".join(blocked_cases)}')
     print(f'  across tile borders along both axes in {len(cpu_tiled_cases)}: {", ".join(cpu_tiled_cases)}')
     assert cpu_tiled_cases, 'FAIL: the CPU engine blocked in no case across tile borders along both axes'
+    assert cpu_wave_cases, 'FAIL: the CPU engine ran wavefronts in no case across tile borders'
 if not only or 'gpu-reference' in ENGINE_SETS[only]:
     assert gpu_blocked_cases, 'FAIL: the GPU engine blocked in no case'
     print(f'GPU engine blocked in {len(gpu_blocked_cases)} cases: {", ".join(gpu_blocked_cases)}')

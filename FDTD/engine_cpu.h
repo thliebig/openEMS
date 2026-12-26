@@ -106,10 +106,12 @@ protected:
 	  Square tiles of 2k+1 lines, the largest whose lines fit a thread's share of
 	  the cache, smaller if the threads get fewer than two each; as candidates
 	  those of up to 2 timesteps more and fewer. The thread pool searches them
-	  from the estimate and tries the flat sweep at the start of the run
+	  from the estimate and tries a wavefront (Engine_BlockedPlan::Wavefronts(),
+	  if there is a tile for every thread) and the flat sweep at the start of the run
 	  (OPENEMS_CPU_TRIAL seconds each, default 0.5, 0 none).
 	  OPENEMS_CPU_TBLOCK=0 keeps the flat sweep, =k:W[,k:W...] sets the
-	  timesteps per block and the tile widths in lines, without trials.
+	  timesteps per block and the tile widths in lines, without trials, =k:Ww
+	  a wavefront.
 	  */
 	virtual bool BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice& choice);
 	//! All physical cores, no ramp
