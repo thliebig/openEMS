@@ -7,6 +7,10 @@
  stay zero. The axis update sums the alpha currents around it, where the two
  alpha lines past the seam repeat the first two and must not count again.
 
+ Conductor on the axis: a thin wire and a plate that begins at the axis, of a
+ conducting sheet, are metal there: no voltage along the axis. The boundary
+ condition at r=0 must not matter.
+
  Seam: the first alpha line is the last one too, so the fields must not depend
  on where the alpha mesh starts, beside a dispersive body or a conducting sheet, or
  inside it. On a wedge, the first alpha line is a metal wall like any other end of
@@ -41,6 +45,27 @@ FDTD.Run(Sim_Path, cleanup=True)
 v_axis, v_src = [np.max(np.abs(np.loadtxt(os.path.join(Sim_Path, p), comments='%')[:, 1])) for p in ('v_axis', 'v_src')]
 print(f'  voltage on the axis {v_axis/v_src:.1e} of the source voltage')
 assert v_axis < 1e-5*v_src, 'FAIL: E_z on the axis must stay zero'
+
+FDTD = openEMS(CoordSystem=1, NrTS=5000, EndCriteria=0)
+FDTD.SetGaussExcite(5e9, 4e9)
+FDTD.SetBoundaryCond(['PMC'] + ['PEC'] * 5)
+CSX = ContinuousStructure(CoordSystem=1)
+FDTD.SetCSX(CSX)
+CSX.GetGrid().SetDeltaUnit(1e-3)
+CSX.GetGrid().SetLines('r', np.arange(12))
+CSX.GetGrid().SetLines('a', np.linspace(-np.pi, np.pi, 17))
+CSX.GetGrid().SetLines('z', np.arange(12))
+sheet = CSX.AddConductingSheet('sheet', conductivity=5.8e7, thickness=35e-6)
+sheet.AddCylinder([0, 0, 0], [0, 0, 6], 0.1)
+sheet.AddBox([0, 0, 6], [5, 0, 11])
+CSX.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([8, np.pi/4, 3], [8, np.pi/4, 8])
+CSX.AddProbe('v_axis', p_type=0).AddBox([0, 0, 0], [0, 0, 11])
+CSX.AddProbe('v_src', p_type=0).AddBox([8, np.pi/4, 3], [8, np.pi/4, 8])
+FDTD.Run(Sim_Path, cleanup=True)
+
+v_axis, v_src = [np.max(np.abs(np.loadtxt(os.path.join(Sim_Path, p), comments='%')[:, 1])) for p in ('v_axis', 'v_src')]
+print(f'  voltage along the conductor on the axis {v_axis/v_src:.1e} of the source voltage')
+assert v_axis < 1e-5*v_src, 'FAIL: the conductor on the axis is not metal'
 
 
 def seam_voltage(prop, pole, first_line, span=2*np.pi, a_probe=5*np.pi/8):

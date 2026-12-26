@@ -50,6 +50,9 @@ public:
 	//! The mesh closes in alpha: the engine extension couples the first and the last alpha planes
 	bool ClosedAlpha() const {return CC_closedAlpha;}
 
+	//! an extension made the edge on the axis metal, after BuildExtension()
+	void SetAxisPEC(unsigned int z) {if (vv_R0) vv_R0[z] = vi_R0[z] = 0;}
+
 protected:
 	Operator_Cylinder* m_Op_Cyl;
 

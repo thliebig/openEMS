@@ -110,8 +110,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 						if ((cs_sheet->GetDimension()!=2) || (cs_sheet->GetBoundBoxDimension()!=2))
 						{
 							notPlanar.insert(cs_sheet->GetID());
-							m_Op->SetVV(n,pos[0],pos[1],pos[2], 0 );
-							m_Op->SetVI(n,pos[0],pos[1],pos[2], 0 );
+							m_Op->SetPEC(n, pos);
 							++m_Op->m_Nr_PEC[n];
 							continue;
 						}
@@ -119,8 +118,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 
 						if (disable_pos)
 						{
-							m_Op->SetVV(n,pos[0],pos[1],pos[2], 0 );
-							m_Op->SetVI(n,pos[0],pos[1],pos[2], 0 );
+							m_Op->SetPEC(n, pos);
 							++m_Op->m_Nr_PEC[n];
 							continue;
 						}
@@ -131,8 +129,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 						if ((Conductivity(n, pos[0], pos[1], pos[2])<=0) || (Thickness(n, pos[0], pos[1], pos[2])<=0))
 						{
 							zeroValue.insert(cs_prop->GetID());
-							m_Op->SetVV(n,pos[0],pos[1],pos[2], 0 );
-							m_Op->SetVI(n,pos[0],pos[1],pos[2], 0 );
+							m_Op->SetPEC(n, pos);
 							++m_Op->m_Nr_PEC[n];
 							continue;
 						}

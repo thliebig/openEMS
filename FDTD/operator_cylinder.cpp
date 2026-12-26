@@ -409,7 +409,11 @@ void Operator_Cylinder::SetPEC(int n, const unsigned int pos[3])
 {
 	Operator::SetPEC(n, pos);
 	if ((n==2) && (pos[0]==0))
+	{
 		m_AxisPEC[pos[2]] = 1;
+		if (m_Cyl_Ext)
+			m_Cyl_Ext->SetAxisPEC(pos[2]);
+	}
 }
 
 Grid_Path Operator_Cylinder::FindPath(double start[], double stop[])
