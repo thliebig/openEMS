@@ -224,6 +224,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   dumps got a wrong alpha component of the E-field in the first alpha cell.
 - A local absorbing sheet at the edge of the mesh that faces outwards read
   outside the fields, often with a crash. It is skipped with a warning.
+- A local absorbing sheet with `NormalSignPositive=False` took the size of the
+  cell behind it: on a graded mesh it reflected too much.
 - A dispersive material (Drude, Lorentz, Debye) across the first alpha line of
   a closed cylindrical mesh was missing there: the fields were wrong, and with
   a Drude or Lorentz material they could grow without bound.

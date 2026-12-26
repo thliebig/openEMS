@@ -175,8 +175,8 @@ bool Operator_Ext_Absorbing_BC::BuildExtension()
 	m_nyP 	= (m_ny + 1) % 3;
 	m_nyPP 	= (m_ny + 2) % 3;
 
-	// The position starts and stops in the same place.
-	pos[m_ny] = m_sheetX0[m_ny];
+	// The cell in front of the sheet: with a negative normal it is the one below.
+	pos[m_ny] = m_normalSignPositive ? m_sheetX0[m_ny] : m_sheetX0[m_ny]-1;
 
 	// The position is considered in the middle of the mesh cell.
 	delta = fabs(m_Op->GetEdgeLength(m_ny,pos));

@@ -277,6 +277,35 @@ class Test_AbsorbingSheet(unittest.TestCase):
             self.assertEqual(b'faces the outside' in log.read(), not sheet.GetPrimitiveUsed())
         return sheet.GetPrimitiveUsed()
 
+    def test_echo_on_a_graded_mesh(self):
+        """ A wave in a channel between two sheets, with a larger cell in front of each. Its field differs
+            from that in a long channel by their echo. """
+        fields = []
+        cwd = os.getcwd()   # Run() changes into the simulation path
+        for y, sheets in ((np.arange(-200, 201), ()),
+                          (np.r_[-32, -31, np.arange(-29, 30), 31, 32], ((-31, True), (31, False)))):
+            fdtd = openEMS(NrTS=600, EndCriteria=0, TimeStep=1.9e-12)
+            fdtd.SetGaussExcite(5e9, 4e9)
+            fdtd.SetBoundaryCond(['PMC', 'PMC', 'PEC', 'PEC', 'PEC', 'PEC'])
+            csx = ContinuousStructure()
+            fdtd.SetCSX(csx)
+            csx.GetGrid().SetDeltaUnit(1e-3)
+            for n, lines in enumerate((np.arange(3), y, np.arange(3))):
+                csx.GetGrid().SetLines(n, lines)
+            csx.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([0, 0, 0], [2, 0, 2])
+            csx.AddProbe('et', p_type=2).AddPoint([1, 2, 1])
+            for line, positive in sheets:
+                sheet = csx.AddAbsorbingBC('sheet', NormalSignPositive=positive, PhaseVelocity=C0,
+                                           AbsorbingBoundaryType=ABCtype.MUR_1ST)
+                sheet.AddBox([0, line, 0], [2, line, 2])
+            with tempfile.TemporaryDirectory() as path:
+                try:
+                    fdtd.Run(path, verbose=0)
+                    fields.append(np.loadtxt('et', comments='%', usecols=3))
+                finally:
+                    os.chdir(cwd)
+        np.testing.assert_allclose(fields[1], fields[0], rtol=0, atol=0.02*abs(fields[0]).max())
+
     def test_sheet_at_the_edge(self):
         mur, super_abs = ABCtype.MUR_1ST, ABCtype.MUR_1ST_SA
         for positive, abc_type, lines in ((False, mur, [1, 2, 3, 4, 5]), (False, super_abs, [2, 3, 4, 5]),
