@@ -137,6 +137,13 @@ def case_dispersive_pml():
     CSX.AddProperty(drude)
     # into the PML: the material stays an extension beside the cell model
     drude.AddBox([0, 0, 40], [1, 1, 100], priority=10)
+    # a Debye material changes the coefficients of the PML
+    debye = CSPropDebyeMaterial(CSX.GetParameterSet(), order=2, epsilon=2)
+    debye.SetName('debye')
+    debye.SetDispersiveMaterialProperty(0, eps_delta=1, eps_relax=4e-11)
+    debye.SetDispersiveMaterialProperty(1, eps_delta=0.5, eps_relax=1e-10)
+    CSX.AddProperty(debye)
+    debye.AddBox([0, 0, 0], [1, 1, 15], priority=10)
     return FDTD, CSX
 
 

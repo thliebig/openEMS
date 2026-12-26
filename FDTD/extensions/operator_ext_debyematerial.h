@@ -56,6 +56,18 @@
   S = sum_k d_k, V^(n+1) = Y/(1+S) of the raw voltage Y, and the single stored
   coefficient is the poles' share S/(1+S) of Y (v_share_ADE). See
   Engine_Ext_DebyeMaterial for the resulting update.
+
+  In a UPML the main update is that of the flux (vi = dT/C there), and eq. (7.88)
+  with its coefficient vv acts on the displacement of the whole material, the
+  poles included. The decrement of a pole is W_k^(n+1) - vv W_k^n, and equals
+
+      (X_k^(n+1) - X_k^n) + h_k (V^(n+1) + V^n),   h_k = (1-vv) r_k/2
+
+  for a state X_k with the same c1_k and the drive d_k - h_k. So the update stays
+  as it is with X_k for W_k: S keeps d_k, and the UPML's vv takes the h_k V^n.
+
+  Limit: the PML has no complex frequency shift. In stacks of very lossy layers
+  that run into it, waves can grow slowly.
   */
 class Operator_Ext_DebyeMaterial : public Operator_Ext_Dispersive
 {
