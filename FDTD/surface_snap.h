@@ -64,8 +64,8 @@ public:
 	SurfaceSnap(ContinuousStructure* csx, const std::vector<double> lines[3], unsigned int numThreads,
 				CoordinateSystem mesh=CARTESIAN, bool closedAlpha=false);
 
-	//! Snap the primitives of \a props
-	void Run(const std::vector<CSProperties*>& props);
+	//! Snap the conductors \a prims
+	void Run(const std::vector<CSPrimitives*>& prims);
 
 	//! the primitive is meshed here, as faces or a curve; any other by its edges
 	bool IsSnapped(CSPrimitives* prim) const {return m_Snapped.count(prim)>0;}
@@ -109,22 +109,32 @@ protected:
 	};
 	struct Crossing;
 	struct Winding;
-	//! the face number \a face (FaceIndex()) normal to \a axis is metal of \a prim; called from several threads
-	typedef std::function<void(int axis, size_t face, unsigned int prim)> FaceFunc;
+	//! A line through cell centres is in a conductor \a from here \a to there; without a length it is a sheet
+	struct Piece
+	{
+		double from, to;
+		unsigned int prim;
+	};
+	//! the pieces of metal on the line along \a axis through the cell \a i, in order; called from several threads
+	typedef std::function<void(int axis, const size_t i[3], const std::vector<Piece>& pieces)> LineFunc;
 
-	void CollectPrimitives(const std::vector<CSProperties*>& props);
+	void CollectPrimitives(const std::vector<CSPrimitives*>& prims);
 	//! append the triangles that a line through the cell centres may cross
 	void AddCrossable(unsigned int prim, const std::vector<double>& V, const std::vector<unsigned int>& T);
 	//! (cylindrical) move the centres off coaxial surfaces; \a tol: the tolerance of the triangles
 	void ShiftCentres(double tol);
 
-	//! go along all lines through the cell centres and call \a set for the faces with metal
-	void Scan(const FaceFunc& set) const;
+	//! go along all lines through the cell centres and call \a func for those with metal
+	void Scan(const LineFunc& func) const;
 	//! the crossings of the triangles with the lines along \a axis in some of the planes these are in
 	void FindCrossings(int axis, size_t plane0, size_t plane1, std::vector<Crossing>& cross) const;
 	//! one line with its crossings in order; \a wind: what is around the first centre of a circle, \a around: to be set to
 	//! that for the circles through the centres of this line
-	void ScanLine(int axis, const size_t i[3], const Crossing* c, const Crossing* end, Winding wind, Winding* around, const FaceFunc& set) const;
+	void ScanLine(int axis, const Crossing* c, const Crossing* end, Winding wind, Winding* around, std::vector<Piece>& pieces) const;
+	//! the mesh faces that a piece on a line along \a axis makes metal, [first,second) by their number on the line
+	std::pair<size_t,size_t> GetFaces(int axis, const Piece& piece) const;
+	//! call func(face, prim) for the metal faces on a line, with the number of the face (FaceIndex())
+	template <typename Func> void ForFaces(int axis, const size_t i[3], const std::vector<Piece>& pieces, Func func) const;
 	//! where the circles of a cylindrical mesh begin; they go once round from there
 	double AlphaBegin() const;
 

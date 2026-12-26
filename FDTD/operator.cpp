@@ -2513,7 +2513,7 @@ bool Operator::CalcPEC()
 {
 	unsigned int numThreads = GetBuildThreads();
 
-	std::vector<CSProperties*> seamless;
+	std::vector<CSPrimitives*> seamless;
 	for (CSProperties* prop : CSX->GetPropertyByType(CSProperties::METAL))
 	{
 		CSPropMetal* metal = prop->ToMetal();
@@ -2522,7 +2522,8 @@ bool Operator::CalcPEC()
 		if (metal->GetType()==CSProperties::METAL)
 		{
 			if (metal->GetSeamless(m_SeamlessMetal))
-				seamless.push_back(metal);
+				for (CSPrimitives* prim : metal->GetAllPrimitives())
+					seamless.push_back(prim);
 		}
 		else if (metal->GetSeamless())
 			cerr << "Operator::CalcPEC: Warning: seamless is not supported for the conducting sheet \"" << metal->GetName() << "\", it is meshed by its edges" << endl;

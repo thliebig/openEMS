@@ -107,9 +107,9 @@ SurfaceSnap::SurfaceSnap(ContinuousStructure* csx, const std::vector<double> lin
 	}
 }
 
-void SurfaceSnap::Run(const std::vector<CSProperties*>& props)
+void SurfaceSnap::Run(const std::vector<CSPrimitives*>& prims)
 {
-	CollectPrimitives(props);
+	CollectPrimitives(prims);
 	for (int axis=0; axis<3; ++axis)
 	{
 		size_t num = 1;
@@ -118,9 +118,11 @@ void SurfaceSnap::Run(const std::vector<CSProperties*>& props)
 		m_Faces[axis] = std::vector<std::atomic<uint64_t> >(num/64+1);
 	}
 	std::vector<std::atomic<bool> > found(m_Prims.size());
-	Scan([&](int axis, size_t face, unsigned int prim) {
-		m_Faces[axis][face>>6].fetch_or(uint64_t(1)<<(face&63), std::memory_order_relaxed);
-		found[prim].store(true, std::memory_order_relaxed);
+	Scan([&](int axis, const size_t i[3], const std::vector<Piece>& pieces) {
+		ForFaces(axis, i, pieces, [&](size_t face, unsigned int prim) {
+			m_Faces[axis][face>>6].fetch_or(uint64_t(1)<<(face&63), std::memory_order_relaxed);
+			found[prim].store(true, std::memory_order_relaxed);
+		});
 	});
 	for (size_t p=0; p<m_Prims.size(); ++p)
 	{
@@ -135,15 +137,15 @@ void SurfaceSnap::Run(const std::vector<CSProperties*>& props)
 
 // --- The triangles of the primitives ---
 
-void SurfaceSnap::CollectPrimitives(const std::vector<CSProperties*>& props)
+void SurfaceSnap::CollectPrimitives(const std::vector<CSPrimitives*>& prims)
 {
-	const std::set<CSProperties*> want(props.begin(), props.end());
+	const std::set<CSPrimitives*> want(prims.begin(), prims.end());
 	std::vector<double> V;          // one primitive at a time, a fine one may have millions of triangles
 	std::vector<unsigned int> T;
 	for (CSPrimitives* p : m_CSX->GetAllPrimitives(true, (CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL)))
 	{
 		const int dim = p->GetDimension();     // also evaluated here, before the threads read it
-		Prim P = {p, p->GetProperty(), dim==3, want.count(p->GetProperty())>0, false};
+		Prim P = {p, p->GetProperty(), dim==3, want.count(p)>0, false};
 		P.curve = P.snapped && AddSegments(p);
 		if (!P.curve && (P.solid || (P.snapped && (dim==2))))
 		{
@@ -338,7 +340,7 @@ double SurfaceSnap::AlphaBegin() const
 	return m_Closed ? m_Centres[1].front() : m_Lines[1].front()-m_Tol[1];
 }
 
-void SurfaceSnap::Scan(const FaceFunc& set) const
+void SurfaceSnap::Scan(const LineFunc& func) const
 {
 	std::vector<Winding> around;      // (cylindrical) what is around the first centre of each circle, by z and r
 	if (m_Cyl)
@@ -355,6 +357,7 @@ void SurfaceSnap::Scan(const FaceFunc& set) const
 				return (x.line!=y.line) ? (x.line<y.line) : (x.w<y.w);
 			});
 			const Crossing *c = cross.data(), *last = c+cross.size();
+			std::vector<Piece> pieces;
 			for (size_t line=plane0*nq; line<plane1*nq; ++line)
 			{
 				const Crossing* first = c;
@@ -363,10 +366,13 @@ void SurfaceSnap::Scan(const FaceFunc& set) const
 				size_t i[3] = {0, 0, 0};
 				i[p] = line/nq;
 				i[q] = line%nq;
+				pieces.clear();
 				if (m_Cyl && (axis==1))
-					ScanLine(axis, i, first, c, around[line], NULL, set);
+					ScanLine(axis, first, c, around[line], NULL, pieces);
 				else
-					ScanLine(axis, i, first, c, Winding(), (m_Cyl && (axis==2) && (i[1]==0)) ? &around[i[0]] : NULL, set);
+					ScanLine(axis, first, c, Winding(), (m_Cyl && (axis==2) && (i[1]==0)) ? &around[i[0]] : NULL, pieces);
+				if (!pieces.empty())
+					func(axis, i, pieces);
 			}
 		});
 	}
@@ -379,21 +385,14 @@ void SurfaceSnap::Scan(const FaceFunc& set) const
 //            |---o---|---o---|---o---|---o---|---o---|---o---|
 //   faces:           |       |       |       |       |
 //
-void SurfaceSnap::ScanLine(int axis, const size_t i[3], const Crossing* c, const Crossing* end, Winding wind, Winding* around, const FaceFunc& set) const
+void SurfaceSnap::ScanLine(int axis, const Crossing* c, const Crossing* end, Winding wind, Winding* around, std::vector<Piece>& pieces) const
 {
 	const std::vector<double> &C = m_Centres[axis], &L = m_Lines[axis];
 	const bool circle = m_Cyl && (axis==1);
 	const double tol = m_Tol[axis], stop = circle ? AlphaBegin()+2*PI : INF;
-	// the metal of prim from w0 to w1
-	auto metal = [&](double w0, double w1, unsigned int prim) {
-		if (!m_Prims[prim].snapped || (!(circle && m_Closed) && ((w1<L.front()-tol) || (w0>L.back()+tol))))
-			return;
-		size_t f[3] = {i[0], i[1], i[2]};
-		f[axis] = std::lower_bound(C.begin(), C.end(), w0)-C.begin();
-		if (m_Axis && (axis==0))
-			f[0] = std::max(f[0], (size_t)1);      // the axis is no face
-		for (const size_t f1=std::lower_bound(C.begin(), C.end(), w1)-C.begin(); f[axis]<=f1; ++f[axis])
-			set(axis, FaceIndex(axis, f), prim);
+	auto metal = [&](double from, double to, unsigned int prim) {
+		if (m_Prims[prim].snapped && ((circle && m_Closed) || ((to>=L.front()-tol) && (from<=L.back()+tol))))
+			pieces.push_back(Piece{from, to, prim});
 	};
 	// What is around the begin: the winding of a circle is known at its first centre. The other lines end outside of
 	// everything; they begin there as well, but those along r at the axis.
@@ -425,6 +424,27 @@ void SurfaceSnap::ScanLine(int axis, const size_t i[3], const Crossing* c, const
 				metal(c0->w, c0->w, c0->prim);
 		from = here;
 		before = after;
+	}
+}
+
+std::pair<size_t,size_t> SurfaceSnap::GetFaces(int axis, const Piece& piece) const
+{
+	const std::vector<double>& C = m_Centres[axis];
+	size_t first = std::lower_bound(C.begin(), C.end(), piece.from)-C.begin();
+	if (m_Axis && (axis==0))
+		first = std::max(first, (size_t)1);      // the axis is no face
+	return std::make_pair(first, std::lower_bound(C.begin(), C.end(), piece.to)-C.begin()+1);
+}
+
+template <typename Func>
+void SurfaceSnap::ForFaces(int axis, const size_t i[3], const std::vector<Piece>& pieces, Func func) const
+{
+	size_t f[3] = {i[0], i[1], i[2]};
+	for (const Piece& piece : pieces)
+	{
+		const std::pair<size_t,size_t> faces = GetFaces(axis, piece);
+		for (f[axis]=faces.first; f[axis]<faces.second; ++f[axis])
+			func(FaceIndex(axis, f), piece.prim);
 	}
 }
 
@@ -486,10 +506,12 @@ std::vector<int> SurfaceSnap::GetPriorities(const std::vector<Edge>& edges) cons
 			first[axis][face] = NO_PRIM;
 			return false;
 		});
-	Scan([&](int axis, size_t face, unsigned int prim) {
-		auto f = first[axis].find(face);      // a face is on one line only, that is in one thread
-		if (f!=first[axis].end())
-			f->second = std::min(f->second, prim);
+	Scan([&](int axis, const size_t i[3], const std::vector<Piece>& pieces) {
+		ForFaces(axis, i, pieces, [&](size_t face, unsigned int prim) {
+			auto f = first[axis].find(face);      // a face is on one line only, that is in one thread
+			if (f!=first[axis].end())
+				f->second = std::min(f->second, prim);
+		});
 	});
 	for (const Edge& e : edges)
 	{

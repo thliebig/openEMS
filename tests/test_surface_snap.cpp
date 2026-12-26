@@ -128,7 +128,7 @@ struct Model
 			}
 		csx.Update();
 		snap.reset(new SurfaceSnap(&csx, lines, 2, polar ? CYLINDRICAL : CARTESIAN, closed));
-		snap->Run({metal});
+		snap->Run(metal->GetAllPrimitives());
 	}
 	// turned by angle about the axes and moved to pos
 	void Place(const double angle[3], const double pos[3])
