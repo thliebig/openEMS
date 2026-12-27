@@ -131,7 +131,7 @@ struct CellModel_Component
 class CellModel
 {
 public:
-	static const int MAX_POLES = 8;   //!< Drude/Lorentz and Debye combined
+	static const int MAX_POLES = 12;   //!< of all extensions together: eight of the surface impedance, two of the smooth sheets, the rest for the materials
 
 	explicit CellModel(const Operator* op);
 

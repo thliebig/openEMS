@@ -223,7 +223,7 @@ void CellModel::FindDispersive()
 		if (cylinder)
 			why = "the cylinder extension (a closed alpha axis or r=0)";
 		else if (poles[0]+poles[1]+np>MAX_POLES)
-			why = "more than 8 poles in total";
+			why = "more than " + std::to_string(MAX_POLES) + " poles in total";
 		else if (d.debye && (poles[1]>0))
 			why = "a second Debye extension";
 		for (int o=0; (o<d.op->m_Order) && why.empty(); ++o)

@@ -135,7 +135,8 @@ def case_dispersive_pml():
     drude.SetName('drude')
     drude.SetDispersiveMaterialProperty(0, eps_plasma=5e9, eps_relax=1e-9)
     CSX.AddProperty(drude)
-    drude.AddBox([0, 0, 40], [1, 1, 50], priority=10)
+    # into the PML: the material stays an extension beside the cell model
+    drude.AddBox([0, 0, 40], [1, 1, 100], priority=10)
     return FDTD, CSX
 
 
