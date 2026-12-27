@@ -108,6 +108,10 @@ to what a user notices, in a few lines; the details belong in the commit.
 - The CPU engines use all threads (`--numThreads`); `sse`, `sse-compressed`
   and `multithreaded` are one engine now. Small models run up to twice as
   fast, cylindrical multi-grid meshes 12-25 % faster.
+- Dispersive materials (Drude, Lorentz, Debye) and conducting sheets run on
+  all threads as well. This makes the default engine faster, and
+  `--engine=cpu` if a material reaches into a PML, e.g. a PCB laminate, or
+  on a closed cylindrical mesh.
 - The setup is 5-10x faster on large models and on those with many primitives,
   most of it runs on all threads now, and openEMS prints how long it took.
 - The setup needs less memory: per million cells the peak drops from 93 to
