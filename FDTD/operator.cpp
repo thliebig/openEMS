@@ -484,109 +484,40 @@ int Operator::SnapLine2Mesh(const double* start, const double* stop, unsigned in
 Grid_Path Operator::FindPath(double start[], double stop[])
 {
 	Grid_Path path;
-	unsigned int uiStart[3],uiStop[3],currPos[3];
-
-	int ret = SnapLine2Mesh(start, stop, uiStart, uiStop, false, true);
-	if (ret<0)
+	unsigned int currPos[3], uiStop[3];
+	if (SnapLine2Mesh(start, stop, currPos, uiStop, false, true)<0)
 		return path;
 
-	currPos[0]=uiStart[0];
-	currPos[1]=uiStart[1];
-	currPos[2]=uiStart[2];
-	double meshStart[3] = {discLines[0][uiStart[0]], discLines[1][uiStart[1]], discLines[2][uiStart[2]]};
-	double meshStop[3] = {discLines[0][uiStop[0]], discLines[1][uiStop[1]], discLines[2][uiStop[2]]};
-	bool UpDir = false;
-	double foot=0,dist=0,minFoot=0,minDist=0;
-	int minDir=0;
-	unsigned int minPos[3];
-	double startFoot,stopFoot,currFoot;
-	Point_Line_Distance(meshStart,start,stop,startFoot,dist, m_MeshType);
-	Point_Line_Distance(meshStop,start,stop,stopFoot,dist, m_MeshType);
-	currFoot=startFoot;
-	minFoot=startFoot;
-	double P[3];
-
-	while (minFoot<stopFoot)
+	// from node to node, only toward the stop: always to the one nearest to the line
+	while (true)
 	{
-		minDist=1e300;
-		for (int n=0; n<3; ++n) //check all 6 surrounding points
+		int minDir = -1;
+		double minDist = 0;
+		for (int n=0; n<3; ++n)
 		{
-			P[0] = discLines[0][currPos[0]];
-			P[1] = discLines[1][currPos[1]];
-			P[2] = discLines[2][currPos[2]];
-			if (((int)currPos[n]-1)>=0)
+			if (currPos[n]==uiStop[n])
+				continue;
+			double P[3] = {discLines[0][currPos[0]], discLines[1][currPos[1]], discLines[2][currPos[2]]};
+			P[n] = discLines[n][(currPos[n]<uiStop[n]) ? currPos[n]+1 : currPos[n]-1];
+			double foot, dist;
+			Point_Line_Distance(P, start, stop, foot, dist, m_MeshType);
+			if ((minDir<0) || (dist<minDist))
 			{
-				P[n] = discLines[n][currPos[n]-1];
-				Point_Line_Distance(P,start,stop,foot,dist, m_MeshType);
-				if ((foot>currFoot) && (dist<minDist))
-				{
-					minFoot=foot;
-					minDist=dist;
-					minDir = n;
-					UpDir = false;
-				}
-			}
-			if ((currPos[n]+1)<numLines[n])
-			{
-				P[n] = discLines[n][currPos[n]+1];
-				Point_Line_Distance(P,start,stop,foot,dist, m_MeshType);
-				if ((foot>currFoot) && (dist<minDist))
-				{
-					minFoot=foot;
-					minDist=dist;
-					minDir = n;
-					UpDir = true;
-				}
+				minDir = n;
+				minDist = dist;
 			}
 		}
-		minPos[0]=currPos[0];
-		minPos[1]=currPos[1];
-		minPos[2]=currPos[2];
-		if (UpDir)
-		{
-			currPos[minDir]+=1;
-		}
-		else
-		{
-			currPos[minDir]+=-1;
-			minPos[minDir]-=1;
-		}
-		//check validity of current position
-		for (int n=0;n<3;++n)
-			if (currPos[n]>=numLines[n])
-			{
-				cerr << __func__ << ": Error, path went out of simulation domain, skipping path!" << endl;
-				Grid_Path empty;
-				return empty;
-			}
-		path.posPath[0].push_back(minPos[0]);
-		path.posPath[1].push_back(minPos[1]);
-		path.posPath[2].push_back(minPos[2]);
-		currFoot=minFoot;
+		if (minDir<0)
+			return path;
+		const bool up = currPos[minDir]<uiStop[minDir];
+		if (!up)
+			--currPos[minDir];
+		for (int n=0; n<3; ++n)
+			path.posPath[n].push_back(currPos[n]);
 		path.dir.push_back(minDir);
+		if (up)
+			++currPos[minDir];
 	}
-
-	//close missing edges, if currPos is not equal to uiStopPos
-	for (int n=0; n<3; ++n)
-	{
-		if (currPos[n]>uiStop[n])
-		{
-			--currPos[n];
-			path.posPath[0].push_back(currPos[0]);
-			path.posPath[1].push_back(currPos[1]);
-			path.posPath[2].push_back(currPos[2]);
-			path.dir.push_back(n);
-		}
-		else if (currPos[n]<uiStop[n])
-		{
-			path.posPath[0].push_back(currPos[0]);
-			path.posPath[1].push_back(currPos[1]);
-			path.posPath[2].push_back(currPos[2]);
-			path.dir.push_back(n);
-		}
-	}
-
-	return path;
 }
 
 void Operator::SetMaterialAvgMethod(MatAverageMethods method)

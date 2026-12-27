@@ -437,6 +437,18 @@ static void TestThinLines()
 		Cylinder(m, m.metal, 0, ends, 0.3);
 		check(Connected(PecEdges(m), Node{{1, 5, N/2}}, Node{{N-1, 17, N/2}}), "wire on a graded mesh, fine cells " + std::to_string(fine));
 	}
+
+	// also with cells of different size a curve takes the shortest way, along the nodes nearest to it
+	Model m;
+	for (double& line : m.lines[0])
+		line /= 4;
+	CSPrimCurve* curve = new CSPrimCurve(m.csx.GetParameterSet(), m.metal);
+	double p[2][3] = {{0, 0, 0}, {0.7, 1.8, -2.4}};
+	curve->AddPoint(p[0]);
+	curve->AddPoint(p[1]);
+	const EdgeSet path = {{{{12, 12, 12}}, 0}, {{{13, 12, 12}}, 0}, {{{14, 12, 11}}, 2}, {{{14, 12, 11}}, 1},
+						  {{{14, 13, 10}}, 2}, {{{14, 13, 10}}, 1}, {{{14, 14, 10}}, 0}};
+	check(PecEdges(m, false)==path, "curve on cells of different size");
 }
 
 static CSPrimLinPoly* Post(Model& m, CSProperties* prop, int prio, double x, double y, double w, double z0, double z1)
@@ -626,22 +638,24 @@ static void TestSource()
 			check(count(curve[k], 4, 4, 2*k, true)==4*k, std::string("source on a curve next to a ") + names[kind]);
 		}
 	}
-	// every curve of a source counts
-	Model two;
-	CSPropExcitation* source = new CSPropExcitation(two.csx.GetParameterSet());
-	two.csx.AddProperty(source);
+	// every curve of a source counts, each edge once
+	Model some;
+	CSPropExcitation* source = new CSPropExcitation(some.csx.GetParameterSet());
+	some.csx.AddProperty(source);
 	source->SetExcitType(0);
-	source->SetExcitation(1, 2);
-	for (double x : {-3.0, 3.0})
+	for (int n=0; n<3; ++n)
+		source->SetExcitation(1, n);
+	double curves[3][2][3] = {{{-3, 0, -2}, {-3, 0, 2}}, {{-3.51, 3.604, 5.937}, {6.466, 9.506, -4.696}},
+							  {{3, 0, 10}, {3, 0, 14}}};      // the last one ends outside of the mesh
+	for (auto& p : curves)
 	{
-		CSPrimCurve* curve = new CSPrimCurve(two.csx.GetParameterSet(), source);
-		double p[2][3] = {{x, 0, -2}, {x, 0, 2}};
+		CSPrimCurve* curve = new CSPrimCurve(some.csx.GetParameterSet(), source);
 		curve->AddPoint(p[0]);
 		curve->AddPoint(p[1]);
 	}
 	Excitation exc;
-	std::unique_ptr<Operator> op = Setup(two, exc, false);
-	check(op && op->GetExcitationExtension() && (op->GetExcitationExtension()->GetVoltCount()==8), "a source of two curves");
+	std::unique_ptr<Operator> op = Setup(some, exc, false);
+	check(op && op->GetExcitationExtension() && (op->GetExcitationExtension()->GetVoltCount()==4+27+2), "a source of three curves");
 	// drawn on the metal (the planes 5 and 6) it stays, only the plane 4 is taken
 	Model on, border;
 	on.Box(on.metal, 10, 4.4, 8, -6, 6, -6, 6);
