@@ -67,13 +67,13 @@ Engine_Ext_DebyeMaterial::~Engine_Ext_DebyeMaterial()
 	volt_pre_ADE = NULL;
 }
 
-template <typename EngType>
-void Engine_Ext_DebyeMaterial::DoPreVoltageUpdatesImpl(EngType* eng, const Engine_Box* box)
+template <typename EngType, typename Cells>
+void Engine_Ext_DebyeMaterial::DoPreVoltageUpdatesImpl(EngType* eng, Cells cells)
 {
 	unsigned int **pos = m_Op_Ext_Deb->m_LM_pos[0];
 	int poles = m_Op_Ext_Deb->m_PoleCount;
 
-	m_Index.at(0).ForEach(box, [&](size_t i)
+	ForEachCell(0, cells, [&](size_t i)
 	{
 		for (int n=0; n<3; ++n)
 		{
@@ -92,18 +92,18 @@ void Engine_Ext_DebyeMaterial::DoPreVoltageUpdatesImpl(EngType* eng, const Engin
 	});
 }
 
-void Engine_Ext_DebyeMaterial::DoPreVoltageUpdates()
+void Engine_Ext_DebyeMaterial::DoPreVoltageUpdates(int threadID)
 {
-	ENG_DISPATCH_ARGS(DoPreVoltageUpdatesImpl, (const Engine_Box*)NULL);
+	ENG_DISPATCH_ARGS(DoPreVoltageUpdatesImpl, threadID);
 }
 
-template <typename EngType>
-void Engine_Ext_DebyeMaterial::DoPostVoltageUpdatesImpl(EngType* eng, const Engine_Box* box)
+template <typename EngType, typename Cells>
+void Engine_Ext_DebyeMaterial::DoPostVoltageUpdatesImpl(EngType* eng, Cells cells)
 {
 	unsigned int **pos = m_Op_Ext_Deb->m_LM_pos[0];
 	int poles = m_Op_Ext_Deb->m_PoleCount;
 
-	m_Index.at(0).ForEach(box, [&](size_t i)
+	ForEachCell(0, cells, [&](size_t i)
 	{
 		for (int n=0; n<3; ++n)
 		{
@@ -119,9 +119,9 @@ void Engine_Ext_DebyeMaterial::DoPostVoltageUpdatesImpl(EngType* eng, const Engi
 	});
 }
 
-void Engine_Ext_DebyeMaterial::DoPostVoltageUpdates()
+void Engine_Ext_DebyeMaterial::DoPostVoltageUpdates(int threadID)
 {
-	ENG_DISPATCH_ARGS(DoPostVoltageUpdatesImpl, (const Engine_Box*)NULL);
+	ENG_DISPATCH_ARGS(DoPostVoltageUpdatesImpl, threadID);
 }
 
 void Engine_Ext_DebyeMaterial::DoPreVoltageUpdatesBox(const Engine_Box& box, unsigned int ts)

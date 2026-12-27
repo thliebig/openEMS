@@ -59,18 +59,20 @@ public:
 
 	//! per cell: three components of three values per pole and three more, and the position
 	virtual size_t BoxBytes() const;
-	virtual void DoPreVoltageUpdates();
-	virtual void DoPostVoltageUpdates();
+	virtual void DoPreVoltageUpdates() {Engine_Ext_DebyeMaterial::DoPreVoltageUpdates(0);}
+	virtual void DoPreVoltageUpdates(int threadID);
+	virtual void DoPostVoltageUpdates() {Engine_Ext_DebyeMaterial::DoPostVoltageUpdates(0);}
+	virtual void DoPostVoltageUpdates(int threadID);
 
 	virtual void DoPreVoltageUpdatesBox(const Engine_Box& box, unsigned int ts);
 	virtual void DoPostVoltageUpdatesBox(const Engine_Box& box, unsigned int ts);
 
 protected:
-	template <typename EngType>
-	void DoPreVoltageUpdatesImpl(EngType* eng, const Engine_Box* box);
+	template <typename EngType, typename Cells>
+	void DoPreVoltageUpdatesImpl(EngType* eng, Cells cells);
 
-	template <typename EngType>
-	void DoPostVoltageUpdatesImpl(EngType* eng, const Engine_Box* box);
+	template <typename EngType, typename Cells>
+	void DoPostVoltageUpdatesImpl(EngType* eng, Cells cells);
 
 	Operator_Ext_DebyeMaterial* m_Op_Ext_Deb;
 

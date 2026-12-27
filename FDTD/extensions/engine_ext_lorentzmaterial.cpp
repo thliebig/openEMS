@@ -76,8 +76,8 @@ Engine_Ext_LorentzMaterial::~Engine_Ext_LorentzMaterial()
 	volt_Lor_ADE=NULL;
 }
 
-template <typename EngType>
-void Engine_Ext_LorentzMaterial::DoPreVoltageUpdatesImpl(EngType* eng, const Engine_Box* box)
+template <typename EngType, typename Cells>
+void Engine_Ext_LorentzMaterial::DoPreVoltageUpdatesImpl(EngType* eng, Cells cells)
 {
 	for (int o=0;o<m_Order;++o)
 	{
@@ -87,7 +87,7 @@ void Engine_Ext_LorentzMaterial::DoPreVoltageUpdatesImpl(EngType* eng, const Eng
 
 		if (m_Op_Ext_Lor->m_volt_Lor_ADE_On[o])
 		{
-			m_Index.at(o).ForEach(box, [&](size_t i)
+			ForEachCell(o, cells, [&](size_t i)
 			{
 				volt_Lor_ADE[o][0][i]+=m_Op_Ext_Lor->v_Lor_ADE[o][0][i]*volt_ADE[o][0][i];
 				volt_ADE[o][0][i] *= m_Op_Ext_Lor->v_int_ADE[o][0][i];
@@ -104,7 +104,7 @@ void Engine_Ext_LorentzMaterial::DoPreVoltageUpdatesImpl(EngType* eng, const Eng
 		}
 		else
 		{
-			m_Index.at(o).ForEach(box, [&](size_t i)
+			ForEachCell(o, cells, [&](size_t i)
 			{
 				volt_ADE[o][0][i] *= m_Op_Ext_Lor->v_int_ADE[o][0][i];
 				volt_ADE[o][0][i] += m_Op_Ext_Lor->v_ext_ADE[o][0][i] * eng->EngType::GetVolt(0,pos[0][i],pos[1][i],pos[2][i]);
@@ -119,13 +119,13 @@ void Engine_Ext_LorentzMaterial::DoPreVoltageUpdatesImpl(EngType* eng, const Eng
 	}
 }
 
-void Engine_Ext_LorentzMaterial::DoPreVoltageUpdates()
+void Engine_Ext_LorentzMaterial::DoPreVoltageUpdates(int threadID)
 {
-	ENG_DISPATCH_ARGS(DoPreVoltageUpdatesImpl, (const Engine_Box*)NULL);
+	ENG_DISPATCH_ARGS(DoPreVoltageUpdatesImpl, threadID);
 }
 
-template <typename EngType>
-void Engine_Ext_LorentzMaterial::DoPreCurrentUpdatesImpl(EngType* eng, const Engine_Box* box)
+template <typename EngType, typename Cells>
+void Engine_Ext_LorentzMaterial::DoPreCurrentUpdatesImpl(EngType* eng, Cells cells)
 {
 	for (int o=0;o<m_Order;++o)
 	{
@@ -135,7 +135,7 @@ void Engine_Ext_LorentzMaterial::DoPreCurrentUpdatesImpl(EngType* eng, const Eng
 
 		if (m_Op_Ext_Lor->m_curr_Lor_ADE_On[o])
 		{
-			m_Index.at(o).ForEach(box, [&](size_t i)
+			ForEachCell(o, cells, [&](size_t i)
 			{
 				curr_Lor_ADE[o][0][i]+=m_Op_Ext_Lor->i_Lor_ADE[o][0][i]*curr_ADE[o][0][i];
 				curr_ADE[o][0][i] *= m_Op_Ext_Lor->i_int_ADE[o][0][i];
@@ -152,7 +152,7 @@ void Engine_Ext_LorentzMaterial::DoPreCurrentUpdatesImpl(EngType* eng, const Eng
 		}
 		else
 		{
-			m_Index.at(o).ForEach(box, [&](size_t i)
+			ForEachCell(o, cells, [&](size_t i)
 			{
 				curr_ADE[o][0][i] *= m_Op_Ext_Lor->i_int_ADE[o][0][i];
 				curr_ADE[o][0][i] += m_Op_Ext_Lor->i_ext_ADE[o][0][i] * eng->EngType::GetCurr(0,pos[0][i],pos[1][i],pos[2][i]);
@@ -167,9 +167,9 @@ void Engine_Ext_LorentzMaterial::DoPreCurrentUpdatesImpl(EngType* eng, const Eng
 	}
 }
 
-void Engine_Ext_LorentzMaterial::DoPreCurrentUpdates()
+void Engine_Ext_LorentzMaterial::DoPreCurrentUpdates(int threadID)
 {
-	ENG_DISPATCH_ARGS(DoPreCurrentUpdatesImpl, (const Engine_Box*)NULL);
+	ENG_DISPATCH_ARGS(DoPreCurrentUpdatesImpl, threadID);
 }
 
 void Engine_Ext_LorentzMaterial::DoPreVoltageUpdatesBox(const Engine_Box& box, unsigned int ts)

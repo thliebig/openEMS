@@ -23,7 +23,9 @@
   threads for. The blocked plans (Engine_BlockedPlan) by a stamp check: a
   time level per cell, each update checked to find the cell and its
   neighbours at the levels the Yee scheme needs, no cell touched by two
-  threads in one phase, and every cell at k after the block.
+  threads in one phase, and every cell at k after the block. And the cells of
+  the dispersive extensions in the flat sweep: every thread has its share of
+  them, and does all updates of a cell.
 
   Build with -DOPENEMS_BUILD_TESTS=ON and run it through ctest:
 
@@ -33,10 +35,23 @@
   Exits non-zero and prints "FAIL: ..." per failed check.
 */
 
+#include "FDTD/engine.h"
 #include "FDTD/engine_plan.h"
+#include "FDTD/excitation.h"
+#include "FDTD/extensions/engine_extension.h"
+#include "FDTD/extensions/operator_ext_debyematerial.h"
+#include "FDTD/extensions/operator_ext_lorentzmaterial.h"
+#include "FDTD/operator.h"
+
+#include "ContinuousStructure.h"
+#include "CSPrimBox.h"
+#include "CSPropDebyeMaterial.h"
+#include "CSPropLorentzMaterial.h"
 
 #include <algorithm>
+#include <array>
 #include <iostream>
+#include <memory>
 #include <sstream>
 #include <vector>
 
@@ -151,6 +166,132 @@ static void CheckBlocked(const Engine_BlockedPlan& plan, const unsigned int numL
 	CHECK(bad==0, what << ": " << bad << " updates out of order or out of the domain");
 	CHECK(race==0, what << ": " << race << " cells touched by two threads in one phase");
 	CHECK(unfinished==0, what << ": " << unfinished << " cells not at level k after the block");
+}
+
+// The hooks of a dispersive extension on fields of 1: each cell is updated by one thread alone, as by
+// the box hooks, and the threads have equal shares, of at least 128 cells. The list of the second of
+// three poles is the longest; the one of the first pole starts before it, the one of the third later,
+// and both end before it.
+static void CheckDispersive(bool debye)
+{
+	const unsigned int numLines[3] = {23, 11, 13};
+	ContinuousStructure csx;
+	csx.GetGrid()->SetDeltaUnit(1);
+	for (int n=0; n<3; ++n)
+		for (unsigned int i=0; i<numLines[n]; ++i)
+			csx.GetGrid()->AddDiscLine(n, i);
+	// the lines in x, and the poles as bits
+	const int bodies[4][3] = {{1, 5, 1}, {7, 12, 2}, {14, 16, 7}, {18, 21, 2}};
+	int voltages = 0, currents = 0;   // cells with a voltage or current in the bodies
+	const int first = debye ? 0 : 494;   // the cells of the first body, if they are not in the longest list
+	for (const auto& body : bodies)
+	{
+		CSPropDebyeMaterial* deb = new CSPropDebyeMaterial(csx.GetParameterSet());
+		CSPropLorentzMaterial* lor = new CSPropLorentzMaterial(csx.GetParameterSet());
+		deb->SetDispersionOrder(3);
+		lor->SetDispersionOrder(3);
+		for (int o=0; o<3; ++o)
+			if (body[2] & (1<<o))
+			{
+				deb->SetEpsDelta(o, 1);
+				deb->SetEpsRelaxTime(o, 1e-7);
+				lor->SetEpsPlasmaFreq(o, 1e7);
+				lor->SetMuePlasmaFreq(o, 1e7);
+				lor->SetEpsLorPoleFreq(o, (o==1) ? 0 : 1e7);   // the second one is a Drude pole
+				lor->SetMueLorPoleFreq(o, (o==1) ? 0 : 1e7);
+			}
+		CSProperties* prop = debye ? (CSProperties*)deb : lor;
+		csx.AddProperty(prop);
+		CSPrimBox* box = new CSPrimBox(csx.GetParameterSet(), prop);
+		const double coord[6] = {(double)body[0], (double)body[1], 1, 9, 1, 11};
+		for (int n=0; n<6; ++n)
+			box->SetCoord(n, coord[n]);
+		voltages += (body[1]-body[0]+1)*9*11 - 1;   // the last node has no edge in the body
+		currents += debye ? 0 : (body[1]-body[0])*98 + 80;
+	}
+	Excitation exc;
+	exc.SetupDiracPulse(1e6);
+	std::unique_ptr<Operator> op(Operator::New());
+	op->SetExcitationSignal(&exc);
+	op->SetEngineType(Engine_Types::BASIC);
+	op->SetGeometryCSX(&csx);
+	op->AddExtension(debye ? (Operator_Extension*)new Operator_Ext_DebyeMaterial(op.get())
+	                       : new Operator_Ext_LorentzMaterial(op.get()));
+	op->CalcECOperator();
+
+	typedef Engine_Extension Ext;
+	void (Ext::*boxHooks[])(const Engine_Box&, unsigned int) = {&Ext::DoPreVoltageUpdatesBox,
+		&Ext::DoPostVoltageUpdatesBox, &Ext::DoPreCurrentUpdatesBox, &Ext::Apply2VoltagesBox, &Ext::Apply2CurrentBox};
+	void (Ext::*threadHooks[])(int) = {&Ext::DoPreVoltageUpdates, &Ext::DoPostVoltageUpdates,
+		&Ext::DoPreCurrentUpdates, &Ext::Apply2Voltages, &Ext::Apply2Current};
+	void (Ext::*hooks[])() = {&Ext::DoPreVoltageUpdates, &Ext::DoPostVoltageUpdates,
+		&Ext::DoPreCurrentUpdates, &Ext::Apply2Voltages, &Ext::Apply2Current};
+	const Engine_Box mesh = {{0, 0, 0}, {numLines[0], numLines[1], numLines[2]}};
+	std::vector<float> all[2];   // the voltages and currents after the box hooks
+	for (int threads : {-1, 0, 3, 40})   // -1: the box hooks, 0: the hooks without a thread number
+	{
+		std::unique_ptr<Engine> eng(Engine::New(op.get()));
+		Ext* ext = eng->GetExtension(0);
+		ext->PrepareBoxes(numLines);
+		if (threads>0)
+		{
+			ext->SetNumberOfThreads(threads);
+			ext->SetNumberOfThreads(0);   // ignored
+		}
+		const int num = std::max(threads, 1);
+		auto call = [&](int hook, int t) {
+			if (threads<0)
+				(ext->*boxHooks[hook])(mesh, 0);
+			else if (threads==0)
+				(ext->*hooks[hook])();
+			else
+				(ext->*threadHooks[hook])(t);
+		};
+		// one number for the voltages or currents of each node, 21 if all are 1; and set them to 1
+		auto fields = [&](bool curr) {
+			std::vector<float> values(numLines[0]*numLines[1]*numLines[2], 0);
+			for (unsigned int i=0; i<values.size(); ++i)
+			{
+				const unsigned int pos[3] = {i/numLines[2]/numLines[1], i/numLines[2]%numLines[1], i%numLines[2]};
+				for (int n=0; n<3; ++n)
+				{
+					values[i] = 4*values[i] + (curr ? eng->GetCurr(n, pos) : eng->GetVolt(n, pos));
+					curr ? eng->SetCurr(n, pos, 1) : eng->SetVolt(n, pos, 1);
+				}
+			}
+			return values;
+		};
+		fields(false);
+		fields(true);
+		for (int hook=0; hook<6; ++hook)   // two timesteps
+			for (int t=0; t<num; ++t)
+				call(hook%3, t);
+		for (int curr=0; curr<2; ++curr)
+		{
+			int changed = 0, right = 0, most = 0;
+			for (int t=0; t<num; ++t)
+			{
+				call(3+curr, t);
+				const std::vector<float> values = fields(curr);
+				if (threads<0)
+					all[curr] = values;
+				int own = 0;
+				for (size_t i=0; i<values.size(); ++i)
+				{
+					own += values[i]!=21;
+					right += (values[i]!=21) && (values[i]==all[curr][i]);
+				}
+				changed += own;
+				most = std::max(most, own - ((t==0) ? first : 0));
+			}
+			const int expected = curr ? currents : voltages;
+			const int parts = std::min(num, (voltages-first)/128), share = (voltages-first+parts-1)/parts;
+			CHECK((changed==expected) && (right==expected) && (curr || (most==share)),
+			      (debye ? "Debye" : "Lorentz") << (curr ? " currents, " : " voltages, ") << threads << " threads: "
+			      << changed << " cells changed, " << right << " right, expected " << expected
+			      << "; share up to " << most << ", expected " << share);
+		}
+	}
 }
 
 int main()
@@ -271,6 +412,9 @@ int main()
 							CheckBlocked(plan, numLines, what.str());
 						}
 			}
+
+	CheckDispersive(false);
+	CheckDispersive(true);
 
 	if (fails==0)
 		std::cout << "all Engine_Plan checks passed\n";

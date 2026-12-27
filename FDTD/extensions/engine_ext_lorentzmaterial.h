@@ -30,19 +30,21 @@ public:
 
 	//! per order and cell: three components of ten states and coefficients, and the position
 	virtual size_t BoxBytes() const;
-	virtual void DoPreVoltageUpdates();
+	virtual void DoPreVoltageUpdates() {Engine_Ext_LorentzMaterial::DoPreVoltageUpdates(0);}
+	virtual void DoPreVoltageUpdates(int threadID);
 
-	virtual void DoPreCurrentUpdates();
+	virtual void DoPreCurrentUpdates() {Engine_Ext_LorentzMaterial::DoPreCurrentUpdates(0);}
+	virtual void DoPreCurrentUpdates(int threadID);
 
 	virtual void DoPreVoltageUpdatesBox(const Engine_Box& box, unsigned int ts);
 	virtual void DoPreCurrentUpdatesBox(const Engine_Box& box, unsigned int ts);
 
 protected:
-	template <typename EngType>
-	void DoPreVoltageUpdatesImpl(EngType* eng, const Engine_Box* box);
+	template <typename EngType, typename Cells>
+	void DoPreVoltageUpdatesImpl(EngType* eng, Cells cells);
 
-	template <typename EngType>
-	void DoPreCurrentUpdatesImpl(EngType* eng, const Engine_Box* box);
+	template <typename EngType, typename Cells>
+	void DoPreCurrentUpdatesImpl(EngType* eng, Cells cells);
 
 	Operator_Ext_LorentzMaterial* m_Op_Ext_Lor;
 
