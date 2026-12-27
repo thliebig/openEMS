@@ -324,12 +324,10 @@ CM_FN void cm_update_currents(CM_GLOBAL float* CM_RESTRICT I, CM_GLOBAL const fl
 		return;
 	}
 	const uint32_t slot = (cb.state & CM_STATE) ? F.slot[i] : 0;
-	const uint64_t s[3] = {sx, sy, sz};
-	for (int n=0; n<3; ++n)
-	{
-		const int nP = (n+1)%3, nPP = (n+2)%3;
-		cm_update_component(cb, F, n, i, sN, line, z, I, V + nPP*sN, V + nP*sN, (int64_t)s[nP], (int64_t)s[nPP], slot);
-	}
+	// the components written out, see cm_voltage_values()
+	cm_update_component(cb, F, 0, i, sN, line, z, I, V + 2*sN, V + sN, sy, sz, slot);
+	cm_update_component(cb, F, 1, i, sN, line, z, I, V, V + 2*sN, sz, sx, slot);
+	cm_update_component(cb, F, 2, i, sN, line, z, I, V + sN, V, sx, sy, slot);
 }
 
 #endif // FDTD_KERNELS_CELL_UPDATE_H
