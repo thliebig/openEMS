@@ -274,6 +274,33 @@ class Test_XML_RoundTrip(unittest.TestCase):
         self.assertAlmostEqual(float(exc_el.get('f0')), 1e9)
         self.assertAlmostEqual(float(exc_el.get('fc')), 500e6)
 
+    def test_roundtrip_numbers(self):
+        # every number reads back as the very same double
+        numbers = {'.': {'MaxTime': 1e-7/3, 'endCriteria': 1e-5/3, 'TimeStep': 1e-12/3,
+                         'TimeStepFactor': 1/3., 'f_max': 1e10/3},
+                   'Excitation': {'f0': 1e9/3, 'fc': 1e9/7},
+                   'BoundaryCond': {'MUR_PhaseVelocity_zmax': 1e9/3}}
+        # Gauss, sinus, Dirac, step, custom: each writes only the frequencies it uses
+        for exc_type, unused in ((0, ['f_max']), (1, ['fc', 'f_max']), (2, ['f0', 'fc']),
+                                 (3, ['f0', 'fc']), (10, ['fc'])):
+            with self.subTest(exc_type=exc_type):
+                _make_fdtd().Write2XML(self.fn1)
+                xml = ET.parse(self.fn1)
+                xml.find('FDTD/Excitation').attrib.update(Type=str(exc_type), Function='sin(t)')
+                for path, attribs in numbers.items():
+                    for name, val in attribs.items():
+                        xml.find('FDTD').find(path).set(name, repr(val))
+                xml.write(self.fn1)
+
+                fdtd = openEMS()
+                fdtd.ReadFromXML(self.fn1)
+                fdtd.Write2XML(self.fn2)
+                fdtd_el = ET.parse(self.fn2).getroot().find('FDTD')
+                for path, attribs in numbers.items():
+                    for name, val in attribs.items():
+                        if name not in unused:
+                            self.assertEqual(float(fdtd_el.find(path).get(name)), val, name)
+
     def test_roundtrip_boundary_conditions(self):
         _make_fdtd().Write2XML(self.fn1)
         fdtd2 = openEMS()
