@@ -97,7 +97,8 @@ for n=1:numel(substrate_thickness)
     CSX = SetMaterialProperty( CSX, ['substrate' int2str(n)], 'Epsilon', substrate_epsr(n), 'Kappa', substrate_tanD(n)*substrate_epsr(n)*EPS0*2*pi*3e9 );
     start = [-feed_length-(N_Cells*CRLH.LL)/2, -substrate_width/2, substratelines(n)];
     stop  = [+feed_length+(N_Cells*CRLH.LL)/2,  substrate_width/2, substratelines(n+1)];
-    CSX = AddBox( CSX, ['substrate' int2str(n)], 0, start, stop );
+    % the layers touch: a priority of its own for each, below the metal (10)
+    CSX = AddBox( CSX, ['substrate' int2str(n)], n-1, start, stop );
 end
 
 %% Ground Plane and MSL Feed Ports

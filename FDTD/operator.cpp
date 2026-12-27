@@ -2599,8 +2599,8 @@ void Operator::CalcPEC_Range(unsigned int startX, unsigned int stopX, unsigned i
 					{
 						GetYeeCoords(n,pos,coord,false);
 						CSPrimitives* prim = NULL;
-						CSProperties* prop = CSX->GetPropertyByCoordPriority(coord, vPrims, false, &prim);
 						// a snapped primitive is used if it gave something, not by the edges in it
+						CSProperties* prop = CSX->GetPropertyByCoordPriority(coord, vPrims, m_Snap==NULL, &prim);
 						if (prop && !(m_Snap && m_Snap->IsSnapped(prim)))
 						{
 							if (!prim->GetPrimitiveUsed())

@@ -145,7 +145,8 @@ if __name__ == '__main__':
         start[2] = substratelines[n]
         stop [2] = substratelines[n+1]
 
-        sub.AddBox( start, stop )
+        # the layers touch: a priority of its own for each, below the metal (10)
+        sub.AddBox( start, stop, priority=n )
 
     ### Add the feeding MSL ports
     pec = CSX.AddMetal( 'PEC' )

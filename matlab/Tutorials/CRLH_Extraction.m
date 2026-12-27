@@ -83,7 +83,8 @@ for n=1:numel(substrate_thickness)
     CSX = SetMaterialProperty( CSX, ['substrate' int2str(n)], 'Epsilon', substrate_epsr(n) );
     start = [mesh.x(1),   mesh.y(1),   substratelines(n)];
     stop  = [mesh.x(end), mesh.y(end), substratelines(n+1)];
-    CSX = AddBox( CSX, ['substrate' int2str(n)], 0, start, stop );
+    % the layers touch: a priority of its own for each, below the metal (10)
+    CSX = AddBox( CSX, ['substrate' int2str(n)], n-1, start, stop );
 end
 
 %% Microstrip Feed Ports
