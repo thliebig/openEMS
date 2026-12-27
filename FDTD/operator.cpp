@@ -1334,6 +1334,9 @@ int Operator::CalcECOperator( DebugFlags debugFlags )
 		if (m_Op_exts.at(n)->BuildExtension()==false)
 			m_Op_exts.at(n)->SetActive(false); //extension has nothing to do or failed to build, drop it below
 
+	//again: where an extension has called Calc_ECOperatorPos(), the coefficients are those without the wall
+	ApplyMagneticBC(PMC);
+
 	//remove inactive extensions
 	std::vector<Operator_Extension*>::iterator it = m_Op_exts.begin();
 	while (it!=m_Op_exts.end())

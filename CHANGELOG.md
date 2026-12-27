@@ -170,6 +170,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   field dump fail at its end.
 - A lumped RLC element (series, or parallel with an L) that touches the PML
   made the fields explode. It is skipped with a warning.
+- A PMC wall had a hole where a lumped RLC element (series, or parallel with an
+  L) or a conducting sheet reached it, mostly at the upper ends of the mesh.
 - A series lumped RL element (no C) made the fields grow again late in a
   simulation, with any R exponentially until they exploded (#241).
 - On a closed cylindrical mesh including r=0, E_z on the axis took one alpha
