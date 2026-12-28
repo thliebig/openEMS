@@ -19,6 +19,7 @@
 #include "engine_field_gather.h"
 #include "engine_cpu.h"
 #include "tools/global.h"
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -135,18 +136,13 @@ double Engine_Interface_FDTD::CalcVoltageIntegral(const unsigned int* start, con
 	double result=0;
 	for (int n=0; n<3; ++n)
 	{
-		if (start[n]<stop[n])
+		const bool up = start[n]<stop[n];
+		unsigned int pos[3]={start[0],start[1],start[2]};
+		for (unsigned int i=std::min(start[n],stop[n]); i<std::max(start[n],stop[n]); ++i)
 		{
-			unsigned int pos[3]={start[0],start[1],start[2]};
-			for (; pos[n]<stop[n]; ++pos[n])
-				result += m_Eng->GetVolt(n,pos[0],pos[1],pos[2]);
-
-		}
-		else
-		{
-			unsigned int pos[3]={stop[0],stop[1],stop[2]};
-			for (; pos[n]<start[n]; ++pos[n])
-				result -= m_Eng->GetVolt(n,pos[0],pos[1],pos[2]);
+			pos[n] = m_Closed[n] ? i%m_ClosedLast[n] : i;   // past the last line of a closed mesh: the first ones again
+			const double volt = m_Eng->GetVolt(n,pos[0],pos[1],pos[2]);
+			result += up ? volt : -volt;
 		}
 	}
 	return result;

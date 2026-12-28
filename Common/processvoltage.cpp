@@ -38,6 +38,13 @@ void ProcessVoltage::DefineStartStopCoord(double* dstart, double* dstop)
 {
 	Op->SnapToMesh(dstart, start, m_dualMesh, false, m_start_inside);
 	Op->SnapToMesh(dstop, stop, m_dualMesh, false, m_stop_inside);
+	// from start to stop, also across the first line of a closed mesh
+	unsigned int lower, upper;
+	if (Op->SnapClosedRange(1, dstart[1], dstop[1], lower, upper))
+	{
+		start[1] = (dstart[1]<=dstop[1]) ? lower : upper;
+		stop[1] = (dstart[1]<=dstop[1]) ? upper : lower;
+	}
 }
 
 double ProcessVoltage::CalcIntegral()

@@ -209,8 +209,9 @@ to what a user notices, in a few lines; the details belong in the commit.
 - A probe or field dump from alpha = 0 to 360 degrees covered only half of the
   circle on a closed mesh from -180 to 180 degrees. A smaller field dump that
   crosses the first alpha line is still cut off there, now with a warning.
-- Current probes, also those of a lumped port, were wrong at the first alpha
-  line of a closed cylindrical mesh: zero or cut off.
+- Voltage and current probes, also those of a lumped port, were wrong at the
+  first alpha line of a closed cylindrical mesh: zero, cut off or integrated
+  the other way round the axis.
 - A lumped element or port that begins exactly in the middle between two mesh
   lines took one line too many: a port of one cell width and 50 Ohm acted like
   99 Ohm. The current probe of a port narrower than a cell could be zero.
