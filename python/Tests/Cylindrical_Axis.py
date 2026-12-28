@@ -10,6 +10,7 @@
  Conductor on the axis: a thin wire and a plate that begins at the axis, of a
  conducting sheet, are metal there, and so are the caps of lumped elements and a
  short: no voltage along the axis. The boundary condition at r=0 must not matter.
+ A current probe around the axis that begins at r=0 has the current of the wire.
 
  Seam: the first alpha line is the last one too, so the fields must not depend
  on where the alpha mesh starts, beside a dispersive body or a conducting sheet, or
@@ -65,11 +66,17 @@ CSX.AddLumpedElement('short', ny='z', caps=False, R=0).AddBox([0, 0, 9], [0, 0, 
 CSX.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([8, np.pi/4, 3], [8, np.pi/4, 8])
 CSX.AddProbe('v_axis', p_type=0).AddBox([0, 0, 0], [0, 0, 11])
 CSX.AddProbe('v_src', p_type=0).AddBox([8, np.pi/4, 3], [8, np.pi/4, 8])
+for name, r in (('i_axis', 0), ('i_wire', -1)):
+    CSX.AddProbe(name, p_type=1, norm_dir=2).AddBox([r, -np.pi, 1], [2, np.pi, 1])
 FDTD.Run(Sim_Path, cleanup=True)
 
 v_axis, v_src = [np.max(np.abs(np.loadtxt(os.path.join(Sim_Path, p), comments='%')[:, 1])) for p in ('v_axis', 'v_src')]
 print(f'  voltage along the metal on the axis {v_axis/v_src:.1e} of the source voltage')
 assert v_axis < 1e-5*v_src, 'FAIL: a conductor or lumped element on the axis is not metal'
+i_axis, i_wire = [np.loadtxt(os.path.join(Sim_Path, p), comments='%')[:, 1] for p in ('i_axis', 'i_wire')]
+err = np.max(np.abs(i_axis - i_wire)) / np.max(np.abs(i_wire))
+print(f'  current of the wire on the axis, probe from r=0 on: {err:.1e}')
+assert err < 1e-5, f'FAIL: a probe from r=0 on does not have the current of the axis: {err:.1e}, expected < 1e-5'
 
 
 def seam_voltage(prop, pole, first_line, span=2*np.pi, a_probe=5*np.pi/8):

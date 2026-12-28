@@ -87,6 +87,9 @@ void ProcessCurrent::DefineStartStopCoord(double* dstart, double* dstop)
 	}
 	if (closed)
 	{
+		// all around the axis r=0 the contour has no inner side, a wire on the axis is in the box
+		if ((m_normDir==2) && (upper[1]-lower[1]>=last-1) && (lower[0]==0) && (Op->GetDiscLine(0,0)==0))
+			m_start_inside[0] = false;
 		upper[1] = std::min(upper[1], lower[1]+last-1);
 		if (lower[1]==0)
 		{
