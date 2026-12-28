@@ -60,9 +60,11 @@ protected:
 	// Array setup: volt_C_ADE[mesh_pos]
 	FDTD_FLOAT *v_Il;		// Container for current on inductor- Parallel RLC
 
-	// Containers for nodal vd and J of the last three timesteps, the one of timestep ts at [ts%3]
+	// Container for nodal vd of the last two timesteps, the one of timestep ts at [ts%2]
 	FDTD_FLOAT **v_Vdn;
-	FDTD_FLOAT **v_Jn;
+
+	FDTD_FLOAT *v_U;		// Container for voltage on capacitor- Series RLC
+	FDTD_FLOAT *v_X;		// Container for current on inductor, times 2L/dT- Series RLC
 
 };
 

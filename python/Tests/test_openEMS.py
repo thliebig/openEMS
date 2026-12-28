@@ -30,7 +30,7 @@ import numpy as np
 from CSXCAD import ContinuousStructure
 from CSXCAD.CSProperties import ABCtype
 from openEMS.openEMS import openEMS
-from openEMS.physical_constants import C0
+from openEMS.physical_constants import C0, EPS0
 
 
 def _make_csx_with_grid():
@@ -312,7 +312,8 @@ class Test_CreateNF2FFBox(unittest.TestCase):
 
 
 class Test_LumpedRLC(unittest.TestCase):
-    """A lumped element with an L has no PML version: one that touches the PML is skipped."""
+    """Series elements and parallel ones with an L.
+    They have no PML version: one that touches the PML is skipped."""
 
     def _is_skipped(self, fdtd):
         """ Set openEMS up without a run: does it say that it skips the element 'rlc'? """
@@ -369,6 +370,49 @@ class Test_LumpedRLC(unittest.TestCase):
             csx.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([7, 0, 8], [7, 0, 9])
             csx.AddLumpedElement('rlc', ny='z', R=50, L=1e-9).AddBox([6, 0, line], [6, 0, line+1])
             self.assertEqual(self._is_skipped(fdtd), skipped, f'z line {line}')
+
+    def test_series_element_in_small_cells(self):
+        """ In cells of 50 um (timestep 0.1 ps) the voltage and the current of lumped elements
+        fit their circuits """
+        elements = (dict(R=.5, L=4e-10, C=1e-9), dict(C=3e-9), dict(R=.1, L=1e-13, C=2e-14),
+                    dict(R=200, C=1e-12), dict(L=3e-5), dict(L=4e-10, LEtype=0))
+        for engine in ('cpu', 'gpu-reference'):
+            fdtd = openEMS(NrTS=10000, EndCriteria=0)
+            fdtd.SetGaussExcite(6e9, 6e9)
+            fdtd.SetOverSampling(1000)   # every timestep
+            fdtd.SetBoundaryCond(['PEC']*6)
+            csx = ContinuousStructure()
+            fdtd.SetCSX(csx)
+            csx.GetGrid().SetDeltaUnit(5e-5)
+            for axis, n_lines in zip('xyz', (4, 3, len(elements) + 1)):
+                csx.GetGrid().SetLines(axis, np.arange(n_lines))
+            source = [1, 1, 0], [1, 1, len(elements)]
+            csx.AddExcitation('src', 0, [0, 0, 1]).AddBox(*source)
+            csx.AddLumpedElement('parallel', ny='z', caps=False, L=2e-10).AddBox(*source)
+            for k, values in enumerate(elements):   # each in a closed box of its own, beside the source
+                csx.AddMetal('floor').AddBox([0, 0, k], [3, 2, k])
+                csx.AddLumpedElement(f'rlc{k}', ny='z', caps=False, **{'LEtype': 1, **values}
+                                     ).AddBox([2, 1, k], [2, 1, k+1])
+                csx.AddProbe(f'u{k}', 0).AddBox([2, 1, k], [2, 1, k+1])
+                csx.AddProbe(f'i{k}', 1, norm_dir=2).AddBox([1.6, .6, k+.5], [2.4, 1.4, k+.5])
+            cwd = os.getcwd()
+            with tempfile.TemporaryDirectory() as path:
+                try:
+                    fdtd.Run(path, verbose=0, engine=engine, numThreads=1)
+                    signals = [[np.loadtxt(f'{p}{k}', comments='%').T for p in 'ui']
+                               for k in range(len(elements))]
+                finally:
+                    os.chdir(cwd)
+            for values, ((t, u), (_, i)) in zip(elements, signals):
+                def integral(x):
+                    return np.cumsum(x)*t[1]
+                q = integral(i) - EPS0*5e-5*u   # without the charge of the cell itself
+                # u = L*q" + R*q' + q/C, integrated twice
+                left = (values.get('L', 0)*q + values.get('R', 0)*integral(q)
+                        + integral(integral(q))/values.get('C', np.inf))
+                right = integral(integral(u))
+                error = np.abs(left - right).max()/np.abs(right).max()
+                self.assertLess(error, .02, f'{engine}, {values}')
 
 
 class Test_AddLumpedPort(unittest.TestCase):
