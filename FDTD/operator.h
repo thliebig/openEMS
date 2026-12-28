@@ -478,7 +478,7 @@ protected:
 	void GetNodeBox(int posX, int posY, int posZ, double boundBox[6]) const;
 };
 
-//! The primitives near each node, for loops over the mesh with x outermost: sorted once per x line only
+//! The primitives near each node, for loops over the mesh with x outermost: sorted once per x line only. One object per thread
 class PrimitiveLookup
 {
 public:
