@@ -151,6 +151,11 @@ to what a user notices, in a few lines; the details belong in the commit.
 - An error during the setup or the run, e.g. out of memory or an unknown
   `--engine`, no longer terminates the process: openEMS ends with an error
   message, Python raises a `RuntimeError`.
+- Frequency-domain dumps, probes, SAR and far-field boxes could have a wrong
+  amplitude and phase, from somewhat below the highest excited frequency on: at
+  the frequency of a sine between 0 and 2 times the field, depending on the
+  place. They are sampled more often now, so the results of other
+  frequency-domain boxes can change slightly, too.
 - `--no-simulation` made `RunOpenEMS()` end in an error, although the setup had
   worked: openEMS now exits with 0.
 - Simulations with more than about 1.4 billion mesh nodes corrupted memory,

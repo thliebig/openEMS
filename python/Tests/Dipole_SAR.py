@@ -45,15 +45,14 @@ from openEMS.sar_utils import readSAR
 # ── Reference values ─────────────────────────────────────────────────────────
 # Peak SAR in W/kg at 1 W accepted antenna input power.
 # Set to None until calibrated; None entries skip that value check.
-# Calibrated with the SAR recording sampled at the Nyquist rate (the default; the
-# CSPropDumpBox 'over_sampling' argument can raise this per dump box, which converges
-# these values to about 2 % lower at OverSampling 4, and further at 8/16).
+# Calibrated with the default sampling of the SAR recording; with 'over_sampling' 4 to 16
+# of the dump box the values are the same within 0.01 %.
 EXPECTED_PEAK_SAR = {
-    'm0g_SIMPLE':       5.39541,
-    'm1g_SIMPLE':       4.75962,
-    'm1g_IEEE_62704':   4.75962,
-    'm10g_IEEE_62704':  3.72749,
-    'm10g_SIMPLE_ar20': 3.72749,
+    'm0g_SIMPLE':       5.2611,
+    'm1g_SIMPLE':       4.7082,
+    'm1g_IEEE_62704':   4.7082,
+    'm10g_IEEE_62704':  3.72074,
+    'm10g_SIMPLE_ar20': 3.72074,
 }
 PEAK_SAR_RTOL    = 0.01    # 1 % tolerance
 EXPECTED_MASS_KG = 0.2801  # phantom mass; None to skip

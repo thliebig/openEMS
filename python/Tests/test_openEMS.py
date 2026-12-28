@@ -866,6 +866,69 @@ class Test_PrimitiveLookup(unittest.TestCase):
             self.assertTrue(files[False][name] == files[True][name], name)
 
 
+_FD_SAMPLING_SCRIPT = """
+import sys
+import numpy as np
+from CSXCAD import ContinuousStructure
+from openEMS.openEMS import openEMS
+f_max = 3e9
+fdtd = openEMS(NrTS=2000, EndCriteria=0, TimeStep=4e-12)
+if sys.argv[2] == 'sine':
+    fdtd.SetSinusExcite(f_max)
+    freq = [1]
+else:
+    fdtd.SetGaussExcite(0, f_max)
+    freq = [0.9]
+fdtd.SetBoundaryCond(['PEC', 'PEC', 'PMC', 'PMC', 'PML_8', 'PML_8'])
+csx = ContinuousStructure()
+fdtd.SetCSX(csx)
+grid = csx.GetGrid()
+grid.SetDeltaUnit(1e-3)
+grid.SetLines('x', [0, 2.5, 5])
+grid.SetLines('y', [0, 2.5, 5])
+grid.SetLines('z', np.arange(0, 121, 2.5))
+csx.AddExcitation('ex', 0, [1, 0, 0]).AddBox([0, 0, 25], [5, 5, 25])
+def probe(name, z, freq, factor=None):
+    p = csx.AddProbe(name, 0, frequency=np.array(freq)*f_max, over_sampling=factor)
+    p.AddBox([0, 2.5, z], [5, 2.5, z])
+for z in (40, 50, 65):
+    probe('z%d' % z, z, freq)
+    probe('ref%d' % z, z, freq, 4)
+probe('low_first', 40, [0.3, 1])
+probe('high_first', 40, [1, 0.3])
+probe('low', 40, [0.04], 1)
+probe('above', 40, [1.5], 2)
+probe('far_above', 40, [3.7])
+probe('every', 40, [0.1], 100)
+csx.AddDump('dump', dump_type=10, file_type=1, frequency=[f_max]).AddBox([0, 0, 40], [5, 5, 60])
+fdtd.Run(sys.argv[1], verbose=2)
+"""
+
+
+class Test_FDSampling(unittest.TestCase):
+    def run_line(self, signal):
+        # the largest error of the probes close to the highest excited frequency, and what openEMS prints
+        with tempfile.TemporaryDirectory() as tmp:
+            sim = os.path.join(tmp, 'sim')
+            out = subprocess.run([sys.executable, '-c', _FD_SAMPLING_SCRIPT, sim, signal], stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, universal_newlines=True, check=True, cwd=tmp).stdout
+            volt = {name: np.loadtxt(os.path.join(sim, name + '_FD'), comments='%')[1:] @ [1, 1j]
+                    for name in ('z40', 'ref40', 'z50', 'ref50', 'z65', 'ref65')}
+        return max(abs(volt['z' + z] / volt['ref' + z] - 1) for z in ('40', '50', '65')), out
+
+    def test_sine(self):
+        error, _ = self.run_line('sine')
+        self.assertLess(error, 0.02)
+
+    def test_pulse(self):
+        error, out = self.run_line('pulse')
+        self.assertLess(error, 0.01)
+        # 41 timesteps per Nyquist interval, a time domain sample every 10 of them
+        every = dict(re.findall(r"'(\w+)': .*frequency-domain accumulation every (\d+) timestep\(s\)$", out, re.M))
+        self.assertEqual(every, {'z40': '20', 'z50': '20', 'z65': '20', 'low_first': '20', 'high_first': '20',
+                                 'low': '40', 'above': '13', 'dump': '20'})   # the others: as the time domain
+
+
 _GPU_ENGINE_SCRIPT = """
 import sys
 from CSXCAD import ContinuousStructure

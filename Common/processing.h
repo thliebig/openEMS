@@ -69,8 +69,10 @@ public:
 	void AddStep(unsigned int step);
 	void AddSteps(std::vector<unsigned int> steps);
 
-	//! Sample the frequency domain data \a factor times per Nyquist interval (call before AddFrequency())
+	//! At least \a factor samples of the frequency domain data per Nyquist interval (call before AddFrequency())
 	void SetFDOverSampling(unsigned int factor);
+	//! Record the frequency domain data at \a freq, sampled at the rate \a freq + 2*f_max or more,
+	//! f_max being the highest excited frequency (call after SetProcessInterval())
 	void AddFrequency(double freq);
 	void AddFrequency(std::vector<double> *freqs);
 
@@ -148,10 +150,8 @@ protected:
 	std::vector<double> m_FD_Samples;
 	//! Number of samples already processed
 	unsigned int m_FD_SampleCount;
-	//! Sampling interval of the FD_Samples: the Nyquist interval of the highest frequency / m_FD_OverSampling
+	//! Sampling interval of the FD_Samples in timesteps, see AddFrequency()
 	unsigned int m_FD_Interval;
-	//! Nyquist interval of the FD_Samples
-	unsigned int m_FD_Nyquist;
 	//! Samples per Nyquist interval, see SetFDOverSampling()
 	unsigned int m_FD_OverSampling;
 
