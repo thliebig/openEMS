@@ -115,6 +115,8 @@ bool Operator_Ext_Excitation::BuildExtension()
 
 	Reset();
 	ContinuousStructure* CSX = m_Op->GetGeometryCSX();
+	// only conductors with a loss ask for the sources
+	const bool isSheetUsed = CSX->GetQtyPropertyType(CSProperties::CONDUCTINGSHEET)>0;
 
 	unsigned int pos[3];
 	double amp=0;
@@ -168,7 +170,8 @@ bool Operator_Ext_Excitation::BuildExtension()
 						continue;
 
 					const bool taken = m_Op->IsSourceTaken(n,pos);
-					CSProperties* prop = CSX->GetPropertyByCoordPriority(volt_coord, vPrims, !taken);
+					CSPrimitives* prim = NULL;
+					CSProperties* prop = CSX->GetPropertyByCoordPriority(volt_coord, vPrims, !taken, &prim);
 					if (prop && !taken)
 					{
 						elec = prop->ToExcitation();
@@ -187,6 +190,8 @@ bool Operator_Ext_Excitation::BuildExtension()
 								volt_vIndex[0].push_back(pos[0]);
 								volt_vIndex[1].push_back(pos[1]);
 								volt_vIndex[2].push_back(pos[2]);
+								if (isSheetUsed)
+									m_Op->m_SourceEdges[3*m_Op->GetECIndex(pos)+n] = prim->GetPriority();
 							}
 							if (elec->GetExcitType()==1) //hard excite
 							{
@@ -281,6 +286,8 @@ bool Operator_Ext_Excitation::BuildExtension()
 									volt_vIndex[0].push_back(pos[0]);
 									volt_vIndex[1].push_back(pos[1]);
 									volt_vIndex[2].push_back(pos[2]);
+									if (isSheetUsed)
+										m_Op->m_SourceEdges[3*m_Op->GetECIndex(pos)+n] = prim->GetPriority();
 								}
 								if (elec->GetExcitType()==1) //hard excite
 								{
@@ -302,6 +309,16 @@ bool Operator_Ext_Excitation::BuildExtension()
 	setupCurrentExcitation( curr_vIndex, curr_vExcit, curr_vDelay, curr_vDir );
 
 	return true;
+}
+
+void Operator_Ext_Excitation::RemoveVoltages(const std::unordered_set<size_t>& edges)
+{
+	for (size_t i=0; i<Volt_Count; ++i)
+	{
+		const unsigned int pos[3] = {Volt_index[0][i], Volt_index[1][i], Volt_index[2][i]};
+		if (edges.count(3*m_Op->GetECIndex(pos)+Volt_dir[i])>0)
+			Volt_amp[i] = 0;
+	}
 }
 
 void Operator_Ext_Excitation::setupVoltageExcitation(

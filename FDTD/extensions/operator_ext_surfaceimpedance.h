@@ -98,6 +98,8 @@ protected:
 	typedef std::unordered_map<size_t, SurfaceSnap::Surface> Wires;
 	//! The edges of the conductors that are only a line in this mesh, by 3*Operator::GetECIndex()+n
 	Wires FindWires(const SurfaceSnap& snap) const;
+	//! Whether a soft E-field source is drawn on the metal at the edge, or beside it with a higher priority: the edge is PEC
+	bool IsFed(int n, const unsigned int pos[3], const std::vector<SurfaceSnap::Surface>& surfaces) const;
 	//! What the edge gets: false if it is in no conductor, no contributions if it is PEC
 	bool GetContributions(const SurfaceSnap& snap, const Wires& wires, int n, const unsigned int pos[3], std::vector<Contribution>& contrib) const;
 	//! No loss there: in a PML, on a border of the mesh and on the axis of a cylindrical mesh

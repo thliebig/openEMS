@@ -16,6 +16,7 @@
 */
 
 #include "operator_ext_surfaceimpedance.h"
+#include "operator_ext_excitation.h"
 #include "tools/constants.h"
 #include "tools/useful.h"
 
@@ -104,6 +105,21 @@ Operator_Ext_SurfaceImpedance::Wires Operator_Ext_SurfaceImpedance::FindWires(co
 	return wires;
 }
 
+// a soft source on a conductor gives the voltage of the edge, the metal has none
+bool Operator_Ext_SurfaceImpedance::IsFed(int n, const unsigned int pos[3], const std::vector<SurfaceSnap::Surface>& surfaces) const
+{
+	const auto source = m_Op->GetSourceEdges().find(3*m_Op->GetECIndex(pos)+n);
+	if (source==m_Op->GetSourceEdges().end())
+		return false;
+	unsigned int edge[3] = {pos[0], pos[1], pos[2]};
+	double coord[3];
+	m_Op->GetYeeCoords(n, edge, coord, false);
+	const CSProperties::PropertyType solid = (CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL);
+	CSProperties* drawn = m_Op->GetGeometryCSX()->GetPropertyByCoordPriority(coord, solid);
+	return (drawn && (drawn->GetType() & CSProperties::METAL)) || std::all_of(surfaces.begin(), surfaces.end(),
+			[&](const SurfaceSnap::Surface& s) {return source->second>s.prim->GetPriority();});
+}
+
 bool Operator_Ext_SurfaceImpedance::GetContributions(const SurfaceSnap& snap, const Wires& wires, int n, const unsigned int pos[3], std::vector<Contribution>& contrib) const
 {
 	auto wire = wires.find(3*m_Op->GetECIndex(pos)+n);
@@ -118,7 +134,7 @@ bool Operator_Ext_SurfaceImpedance::GetContributions(const SurfaceSnap& snap, co
 		surfaces.push_back(wire->second);
 
 	const double delta = m_Op->GetGridDelta(), length = m_Op->GetEdgeLength(n, pos)/delta;
-	if ((m_f_max<=0) || (length<=0) || IsBorder(n, pos))
+	if ((m_f_max<=0) || (length<=0) || IsBorder(n, pos) || IsFed(n, pos, surfaces))
 		return true;
 	for (const SurfaceSnap::Surface& s : surfaces)
 	{
@@ -262,6 +278,8 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 		std::vector<Node> nodes;
 		unsigned int numPEC[3] = {0, 0, 0};
 		std::set<CSPrimitives*> small;
+		std::vector<SurfaceSnap::Edge> fed;     // PEC with a soft source
+		std::unordered_set<size_t> taken;       // the conductor wins over the source
 	};
 	std::vector<Line> lines(numLines[0]);
 	std::atomic<size_t> numH(0);
@@ -299,12 +317,20 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 						if (conductor)
 							line.small.insert(prim);
 					}
+					const size_t key = 3*m_Op->GetECIndex(pos)+n;
+					const bool source = m_Op->GetSourceEdges().count(key)>0;
 					if (!node.contrib[n].empty())
+					{
 						surface = true;
+						if (source)
+							line.taken.insert(key);
+					}
 					else if (conductor)
 					{
 						m_Op->SetPEC(n, pos);
 						++line.numPEC[n];
+						if (source)
+							line.fed.push_back(SurfaceSnap::Edge{n, {pos[0], pos[1], pos[2]}});
 					}
 				}
 				if (surface)
@@ -315,8 +341,19 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 	m_numH = numH;
 	std::vector<Node> nodes;
 	std::set<CSPrimitives*> small;
+	std::unordered_set<size_t> taken;
+	// a material around the conductor was built with the coefficients that change here
+	std::vector<Operator_Ext_Dispersive*> materials;
+	for (size_t i=0; i<m_Op->GetNumberOfExtentions(); ++i)
+		if (auto* ext = dynamic_cast<Operator_Ext_Dispersive*>(m_Op->GetExtension(i)))
+			if (ext!=this)
+				materials.push_back(ext);
 	for (Line& line : lines)
 	{
+		taken.insert(line.taken.begin(), line.taken.end());
+		for (const SurfaceSnap::Edge& e : line.fed)
+			for (Operator_Ext_Dispersive* ext : materials)
+				ext->ClearEdge(e.n, e.pos);
 		std::move(line.nodes.begin(), line.nodes.end(), std::back_inserter(nodes));
 		small.insert(line.small.begin(), line.small.end());
 		for (int n=0; n<3; ++n)
@@ -331,6 +368,12 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 		prim->SetPrimitiveUsed(true);
 		cerr << "Operator_Ext_SurfaceImpedance: Warning: the conductor \"" << prim->GetProperty()->GetName() << "\" (primitive ID: " << prim->GetID()
 			 << ") is too small for the mesh, fallback to PEC!" << endl;
+	}
+	if (!taken.empty())
+	{
+		m_Op->GetExcitationExtension()->RemoveVoltages(taken);
+		if (g_settings.GetVerboseLevel()>0)
+			cout << "Operator_Ext_SurfaceImpedance: the conductors take " << taken.size() << " edges of a source next to them" << endl;
 	}
 	if (nodes.empty())
 		return false;
@@ -361,12 +404,6 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 		cout << "Operator_Ext_SurfaceImpedance: " << fits.size() << " fits up to " << m_f_max/1e9 << " GHz, max. error Re(Zs) " << error[0]*100
 			 << " %, Im(Zs) " << error[1]*100 << " %" << endl;
 
-	// a material around the conductor was built with the coefficients that SetBranches() changes
-	std::vector<Operator_Ext_Dispersive*> materials;
-	for (size_t i=0; i<m_Op->GetNumberOfExtentions(); ++i)
-		if (auto* ext = dynamic_cast<Operator_Ext_Dispersive*>(m_Op->GetExtension(i)))
-			if (ext!=this)
-				materials.push_back(ext);
 	AllocateBranches(nodes);
 	for (size_t i=0; i<nodes.size(); ++i)
 		for (int n=0; n<3; ++n)
