@@ -354,6 +354,13 @@ protected:
 	int m_TimeStepVar;
 	double m_TimeStepFactor;
 	virtual double CalcTimestep();
+	//! Calculate the circuit values and the largest stable timestep for them, 0 if there is no geometry
+	/*!
+	  \param forced_dT the timestep that the user asks for, 0 if none; a multi-grid may reduce it
+	  */
+	virtual double CalcMaxTimestep(double& forced_dT);
+	//! Build the coefficients, boundaries and extensions for the timestep dT
+	virtual void BuildOperator();
 	double opt_dT;
 	bool m_InvaildTimestep;
 	std::string m_Used_TS_Name;
