@@ -162,6 +162,11 @@ to what a user notices, in a few lines; the details belong in the commit.
   a PMC wall, mostly at the upper end of the mesh, gave wrong fields, up to more
   than 100 % off: the wall did not work next to them. The same for a hard
   magnetic source (`exc_type=3`) next to one.
+- A conducting sheet was metal without loss in its first cell at a lower wall of
+  the mesh, beside a Mur boundary, and where a PML was left out because the mesh
+  has too few lines.
+- A conducting sheet had too much resistance in r near the axis of a
+  cylindrical mesh.
 - A conducting sheet with other metal on it had too much resistance in the
   cells beside that metal.
 - Lumped elements inside a lossy or dispersive material or on a conducting

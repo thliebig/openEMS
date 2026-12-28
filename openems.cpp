@@ -444,15 +444,12 @@ bool openEMS::SetupBoundaryConditions()
 		FDTD_Op->SetBCSize(n, 0);
 		if (m_BC_type[n]==2) //Mur-ABC
 		{
-			FDTD_Op->SetBCSize(n, 1);
 			Operator_Ext_Mur_ABC* op_ext_mur = new Operator_Ext_Mur_ABC(FDTD_Op);
 			op_ext_mur->SetDirection(n/2,n%2);
 			if (m_Mur_v_ph[n]>0)
 				op_ext_mur->SetPhaseVelocity(m_Mur_v_ph[n]);
 			FDTD_Op->AddExtension(op_ext_mur);
 		}
-		if (m_BC_type[n]==3)
-			FDTD_Op->SetBCSize(n, m_PML_size[n]);
 	}
 
 

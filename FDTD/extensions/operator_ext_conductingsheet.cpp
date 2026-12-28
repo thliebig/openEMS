@@ -91,10 +91,9 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 				const std::vector<CSPrimitives*>& vPrims = lookup.Near(pos);
 				b_pos_on = false;
 				disable_pos = false;
-				// disable conducting sheet model inside the boundary conditions, especially inside a pml
+				// disable conducting sheet model inside a pml
 				for (int m=0;m<3;++m)
-					// the first line of a closed mesh is not a border
-					if (((pos[m]<=(unsigned int)m_Op->GetBCSize(2*m)) && !m_Op->GetClosedMeshLines(m, first, last)) || (pos[m]>=(numLines[m]-m_Op->GetBCSize(2*m+1)-1)))
+					if (((m_Op->GetBCSize(2*m)>0) && (pos[m]<=(unsigned int)m_Op->GetBCSize(2*m))) || (pos[m]>=(numLines[m]-m_Op->GetBCSize(2*m+1)-1)))
 						disable_pos = true;
 
 				for (int n=0; n<3; ++n)
@@ -268,7 +267,8 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 			v_ext_ADE[1][n][i]=0;
 			if (t_dir>=0)
 			{
-				wtl = m_Op->GetEdgeLength(n,pos)/m_Op->GetNodeWidth(t_dir,pos);
+				// the width at the middle of the edge, for a radial one not that at its first node
+				wtl = m_Op->GetEdgeLength(n,pos)/((n==0) ? m_Op->GetEdgeLength(t_dir,pos,true) : m_Op->GetNodeWidth(t_dir,pos));
 				factor = isSheet(n, t_dir, tpos) ? 1 : 2;
 				if ((tpos[t_dir]==0) && m_Op->GetClosedMeshLines(t_dir, first, last))
 					tpos[t_dir] = last;   // the same line
@@ -291,7 +291,11 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 				Lmin = L1;
 				if (L2<L1)
 					Lmin = L2;
-				const double ec[4] = {dT*dT/4.0*(16.0/Lmin + 1/L1 + 1/L2), G, 0, 0};
+				// not below what the edge needs without the sheet: its capacitance keeps the timestep stable
+				FDTD_FLOAT C_edge, G_edge;
+				m_Op->GetECPair(0, n, pos, C_edge, G_edge);
+				const double C_branches = dT*dT/4.0*(1/L1 + 1/L2);
+				const double ec[4] = {std::max<double>(dT*dT/4.0*16.0/Lmin, C_edge) + C_branches, G, 0, 0};
 				m_Op->SetEC(n, pos, (1u<<Operator::EC_CAP) | (1u<<Operator::EC_CON), ec);
 				m_Op->Calc_ECVoltagePos(n,pos);
 

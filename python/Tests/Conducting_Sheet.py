@@ -34,6 +34,13 @@
  Half of a symmetric model with a PMC wall across the sheet gives the same voltage as
  all of it. Within 1e-4.
 
+ Sheets up to the walls of a box, a cylinder and a sub-grid, sources beside them: all
+ voltages along a sheet are the same as with a layer of one cell with the same
+ conductance, within 2 % of the largest (11 Ohm/sq of 0.3 mm up to 1 GHz; a seamless film
+ of 385 Ohm/sq up to 40 GHz). A sheet that runs into PMLs is metal only inside of them:
+ no voltage between them is below 1 % of the largest, and the fields die out, as they do
+ with a plain thin film across a box into PMLs.
+
  Tested with
   - python 3.13
   - openEMS v0.0.37+
@@ -203,6 +210,107 @@ err = np.max(np.abs(half - full)) / np.max(np.abs(full))
 print(f'half a model with a PMC wall: {err:.1e}')
 assert err < 1e-4, f'FAIL [PMC wall]: the voltage is {err:.1e} off, expected < 1e-4'
 print('PASS [PMC wall]')
+
+
+### Sheets up to the walls
+# conductivity (S/m), thickness (m), seamless, max. frequency (Hz)
+SHEET = (300,   0.3e-3, False, 1e9)
+FILM  = (1.3e5, 20e-9,  True,  40e9)
+
+
+def run_walls(Sim_Path, mesh, bc, start, stop, sheet, layer=False, inside=None, **kw):
+    """ Run a sheet, or a layer of the same conductance, from the mesh node start to stop and return
+        the voltages along its borders. mesh: first line, step and number of cells per direction;
+        inside: the nodes between the PMLs, if there are any. """
+    sigma, thickness, seamless, f_max = sheet
+    FDTD = openEMS(NrTS=15000, EndCriteria=0, **kw)
+    FDTD.SetGaussExcite(0.55*f_max, 0.45*f_max)
+    FDTD.SetBoundaryCond(bc)
+
+    CSX = ContinuousStructure(CoordSystem=kw.get('CoordSystem', 0))
+    FDTD.SetCSX(CSX)
+    CSX.GetGrid().SetDeltaUnit(unit)
+    first, step, cells = np.array(mesh).T
+    for n in range(3):
+        CSX.GetGrid().AddLine(n, first[n] + step[n]*np.arange(cells[n] + 1))
+
+    start, stop = np.array(start), np.array(stop)
+    ny = np.argmin(stop - start)   # normal to the sheet
+    beside = 1*(np.arange(3) == ny)
+    if layer:
+        film = CSX.AddMaterial('film', kappa=sigma*thickness/unit)
+        film.AddBox(first + step*(start - 0.4*beside), first + step*(stop + 0.4*beside), priority=5)
+    else:
+        film = CSX.AddConductingSheet('film', conductivity=sigma, thickness=thickness, seamless=seamless)
+        film.AddBox(first + step*start, first + step*stop, priority=5)
+
+    nr = 0
+    start, stop = np.array(inside or (start, stop))
+    for n in ((ny + 1) % 3, (ny + 2) % 3):   # both directions along the sheet
+        other = 3 - ny - n
+        edge  = (1 + (n == 1))*(np.arange(3) == n)   # the sub-grid of a multi-grid has every second alpha line only
+        pos   = start + 2*(1 - beside)
+        exc   = CSX.AddExcitation(f'source{n}', exc_type=0, exc_val=1.0*(np.arange(3) == n))
+        exc.AddBox(first + step*(pos + beside), first + step*(pos + beside + edge))
+        for pos[n] in (start[n], stop[n] - edge[n]):
+            for pos[other] in (start[other], start[other] + 2, stop[other]):
+                if n == 1 and (first + step*pos)[0] == 0:   # no voltage at a wall and no length at r=0
+                    continue
+                CSX.AddProbe(f'ut{nr}', p_type=0).AddBox(first + step*pos, first + step*(pos + edge))
+                nr += 1
+
+    FDTD.Run(Sim_Path, cleanup=True)
+    return np.array([np.loadtxt(os.path.join(Sim_Path, f'ut{n}'), comments='%')[:, 1] for n in range(nr)])
+
+
+PEC      = ['PEC']*2
+cyl      = dict(CoordSystem=1)
+sub_grid = dict(CoordSystem=1, MultiGrid=[8.5])
+Sim_Path = os.path.join(tempfile.gettempdir(), 'CondSheet_Walls')
+
+models = [('film, PML left out and Mur', [(0, 1, 5), (0, 1, 7), (0, 1, 6)],
+              ['PML_8']*2 + ['MUR']*2 + PEC, [0, 0, 3], [5, 7, 3], FILM, {}),   # too few lines for a PML
+          ('sheet across a wedge', [(0, 1, 11), (0, np.pi/32, 16), (0, 1, 6)],   # narrow cells at r=0
+              PEC*3, [0, 0, 3], [11, 16, 3], SHEET, cyl),
+          ('tube in a sub-grid', [(2, 1, 11), (0, np.pi/8, 16), (0, 1, 6)],
+              PEC*3, [3, 0, 0], [3, 16, 6], SHEET, sub_grid)]
+for name, mesh, bc, start, stop, sheet, kw in models:
+    u, u_layer = [run_walls(Sim_Path, mesh, bc, start, stop, sheet, layer, **kw) for layer in (False, True)]
+    diff = 100*np.max(np.abs(u - u_layer)) / np.max(np.abs(u_layer))
+    print(f'{name}: the voltages differ from those of a layer by {diff:.2f} % of the largest')
+    assert diff < 2, f'FAIL [{name}]: the voltages differ from those of a layer by {diff:.2f} %, expected < 2 %'
+
+models = [('sheet into PMLs', [(0, 1, 14), (0, 1, 14), (0, 1, 6)], ['PML_1', 'PML_3', 'PML_4', 'PEC'] + PEC,
+              [0, 0, 3], [14, 14, 3], ([2, 5, 3], [10, 10, 3]), {}),
+          ('tube into PMLs', [(2, 1, 11), (0, np.pi/8, 16), (0, 1, 18)], PEC*2 + ['PML_4', 'PML_6'],
+              [3, 0, 0], [3, 16, 18], ([3, 0, 5], [3, 16, 11]), sub_grid)]
+for name, mesh, bc, start, stop, inside, kw in models:
+    u = np.abs(run_walls(Sim_Path, mesh, bc, start, stop, SHEET, inside=inside, **kw))
+    least, end = [100*v/np.max(u) for v in (np.min(np.max(u, axis=1)), np.max(u[:, -(u.shape[1]//10):]))]
+    print(f'{name}: the smallest voltage is {least:.2f} % of the largest, {end:.2f} % are left at the end')
+    assert least > 1, f'FAIL [{name}]: the smallest voltage is {least:.2f} % of the largest, expected > 1 %'
+    assert end < 1, f'FAIL [{name}]: {end:.2f} % of the largest voltage left at the end, expected < 1 %'
+
+# a plain thin film into PMLs: the fields die out, also with the small cells along its normal
+FDTD = openEMS(NrTS=50000, EndCriteria=0)
+FDTD.SetGaussExcite(20e9, 20e9, dc_free=True)
+FDTD.SetBoundaryCond(['PML_8']*2 + ['PEC']*4)
+CSX = ContinuousStructure()
+FDTD.SetCSX(CSX)
+mesh = CSX.GetGrid()
+mesh.SetDeltaUnit(unit)
+mesh.AddLine('x', np.arange(23))
+mesh.AddLine('y', np.arange(23))
+mesh.AddLine('z', 0.2*np.arange(11))
+CSX.AddConductingSheet('film', conductivity=FILM[0], thickness=FILM[1]).AddBox([0, 0, 1], [22, 22, 1])
+CSX.AddExcitation('source', exc_type=0, exc_val=[1, 1, 1]).AddBox([10, 10, 0.8], [11, 11, 1])
+CSX.AddProbe('ut_film', p_type=0).AddBox([11, 11, 1], [12, 11, 1])   # along the film
+CSX.AddProbe('ut_wall', p_type=0).AddBox([11, 11, 0], [11, 11, 1])   # from the wall to it
+FDTD.Run(Sim_Path, cleanup=True)
+u = np.abs([np.loadtxt(os.path.join(Sim_Path, n), comments='%')[:, 1] for n in ('ut_film', 'ut_wall')])
+end = 100*np.max(u[:, -(u.shape[1]//10):]) / np.max(u)
+print(f'thin film into PMLs: {end:.2f} % of the largest voltage are left at the end')
+assert end < 1, f'FAIL [thin film into PMLs]: {end:.2f} % of the largest voltage left at the end, expected < 1 %'
 
 print('PASS')
 
