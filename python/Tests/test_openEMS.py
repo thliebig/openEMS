@@ -573,6 +573,21 @@ class Test_Run(unittest.TestCase):
                 self.assertEqual(len(h['Mesh/alpha']), lines)
                 self.assertEqual(bool(h['Mesh'].attrs['closed_alpha']), closed)
 
+    def test_flat_dump_lines(self):
+        # the faces of a NF2FF box between the mesh lines have to meet at their edges,
+        # other dumps contain their box
+        csx = self.fdtd.GetCSX()
+        csx.AddExcitation('exc', exc_type=0, exc_val=[0, 0, 1]).AddBox([0, 0, -2], [0, 0, 2])
+        self.fdtd.CreateNF2FFBox('nf2ff', [-23, -23, -3], [17, 17, 2], directions=[True]*6)
+        csx.AddDump('volume', dump_mode=1, file_type=1).AddBox([-23, -23, -3], [23, 23, 3])
+        csx.AddDump('cells', dump_mode=2, file_type=1).AddBox([-20, -20, 0], [20, 20, 0])
+        self.fdtd.Run('sim', verbose=0)
+        faces = [(f'nf2ff_E_{n}', [20, 20, 2.5]) for n in range(6)]
+        for name, lines in faces + [('volume', [30, 30, 5]), ('cells', [25, 25, 1.25])]:
+            with self.subTest(name), h5py.File(name + '.h5', 'r') as h:
+                first, last = zip(*[h['Mesh'][axis][:][[0, -1]]*1e3 for axis in 'xyz'])
+                np.testing.assert_allclose(np.abs([first, last]), [lines, lines], rtol=1e-6)
+
     def test_option_of_one_run_only(self):
         # an option is off again in the next run, also of the same object
         csx = self.fdtd.GetCSX()
