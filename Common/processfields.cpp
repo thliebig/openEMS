@@ -194,6 +194,10 @@ void ProcessFields::SetDumpMode(Engine_Interface_Base::InterpolationType mode)
 
 void ProcessFields::DefineStartStopCoord(double* dstart, double* dstop)
 {
+	// a flat box is put on the closest mesh line, so its edges end at the closest ones, too:
+	// otherwise the faces of a closed surface (e.g. a NF2FF box) would not meet at their edges
+	if (!m_dualMesh && ((dstart[0]==dstop[0]) || (dstart[1]==dstop[1]) || (dstart[2]==dstop[2])))
+		m_SnapMethod = 0;
 	Processing::DefineStartStopCoord(dstart,dstop);
 
 	// normalize order of start and stop

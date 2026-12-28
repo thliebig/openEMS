@@ -261,6 +261,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   mesh missed one alpha cell: with 32 alpha lines the radiated power was up to
   5 % and the directivity 0.15 dB too low. Fields recorded by an older version
   still give the old result.
+- The far field (NF2FF) of a box with its sides between the mesh lines was
+  wrong, the directivity of a short dipole up to 1.8 dB too high with cells of
+  1/15 wavelength: the faces of the box did not meet at its edges. A flat field
+  dump on the nodes of the mesh now ends at the mesh lines closest to its sides.
 - A waveguide port around the whole axis of a closed cylindrical mesh missed two
   alpha lines: its power was too low, with 32 alpha lines by about 6 %.
 - A current probe around the whole axis of a closed cylindrical mesh missed one
