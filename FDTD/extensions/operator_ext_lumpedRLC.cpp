@@ -172,7 +172,10 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 			R = 0.0;
 		}
 		else if (!std::isnan(R) && R == 0.0 && lumpedType == CSPropLumpedElement::PARALLEL)
-			cerr	<< "Operator_Ext_LumpedRLC::BuildExtension(): Warning: R = 0 in a parallel circuit would be a short circuit; use AddMetal() for an intentional short. Treating as absent (open). ID: "
+			// without an L Operator::Calc_LumpedElements() makes it a PEC
+			cerr	<< "Operator_Ext_LumpedRLC::BuildExtension(): Warning: R = 0 in a parallel circuit "
+					<< ((L > 0.0) ? "would be a short circuit; use AddMetal() for an intentional short. Treating as absent (open)."
+					              : "is a short circuit; use AddMetal() for an intentional short.") << " ID: "
 					<< cs_RLC_props->GetID() << " @ Property: " << cs_RLC_props->GetName() << endl;
 
 		if (L < 0.0)
