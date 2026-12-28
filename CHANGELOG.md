@@ -54,9 +54,9 @@ to what a user notices, in a few lines; the details belong in the commit.
 - `ConductingSheet` models the loss of solid conductors too, and with
   `Roughness` (Python `roughness`, the rms height in m, below 0.1 mm) that of
   a rough surface, also on a flat trace. The `Thickness` counts for a conductor
-  that does not fill a cell, so a trace can be flat or drawn with any
-  thickness; draw a rough body up to the top of its roughness, four times the
-  rms height above the mean surface.
+  that does not fill a cell, so a trace can be flat or drawn up to half a cell
+  thick; draw a rough body up to the top of its roughness, four times the rms
+  height above the mean surface.
 
 ### Changed
 
