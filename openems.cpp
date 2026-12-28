@@ -636,8 +636,8 @@ void openEMS::SetupProcessing()
 				if (pb->GetProbeType()==11)
 					proc->SetDualTime(true);
 				// an explicit per-box override applies to both TD and FD; absent that, TD keeps the
-				// global OverSampling default while FD defaults to 1 (plain Nyquist rate) so existing
-				// simulations keep their FD/SAR results and performance unless they opt in
+				// global OverSampling default while FD is sampled as often as its frequency needs,
+				// see Processing::AddFrequency()
 				unsigned int probeOverSampling = (pb->GetOverSampling()>=0) ? (unsigned int)pb->GetOverSampling() : m_OverSampling;
 				unsigned int probeFDOverSampling = (pb->GetOverSampling()>=0) ? (unsigned int)pb->GetOverSampling() : 1;
 				proc->SetProcessInterval(Nyquist/probeOverSampling);
@@ -659,8 +659,7 @@ void openEMS::SetupProcessing()
 					cout << "openEMS::SetupProcessing: probe '" << proc->GetName() << "': time-domain sampling every "
 						 << proc->GetProcessInterval() << " timestep(s) (Nyquist/" << Nyquist/proc->GetProcessInterval() << ")";
 					if ((pb->CountFDSamples()>0) && (proc->GetFDInterval()!=proc->GetProcessInterval()))
-						cout << ", frequency-domain accumulation every " << proc->GetFDInterval() << " timestep(s) (Nyquist/"
-							 << Nyquist/proc->GetFDInterval() << ")";
+						cout << ", frequency-domain accumulation every " << proc->GetFDInterval() << " timestep(s)";
 					cout << endl;
 				}
 				PA->AddProcessing(proc);
@@ -714,8 +713,8 @@ void openEMS::SetupProcessing()
 					{
 						ProcField->SetEnable(Enable_Dumps);
 						// an explicit per-box override applies to both TD and FD; absent that, TD keeps the
-						// global OverSampling default while FD defaults to 1 (plain Nyquist rate) so existing
-						// simulations keep their FD/SAR results and performance unless they opt in
+						// global OverSampling default while FD is sampled as often as its frequency needs,
+						// see Processing::AddFrequency()
 						unsigned int dumpOverSampling = (db->GetOverSampling()>=0) ? (unsigned int)db->GetOverSampling() : m_OverSampling;
 						unsigned int dumpFDOverSampling = (db->GetOverSampling()>=0) ? (unsigned int)db->GetOverSampling() : 1;
 						ProcField->SetProcessInterval(Nyquist/dumpOverSampling);
@@ -778,8 +777,7 @@ void openEMS::SetupProcessing()
 							cout << "openEMS::SetupProcessing: dump '" << ProcField->GetName() << "': ";
 							// FD/SAR dumps only ever accumulate on the FD interval; ProcessInterval is not used for those
 							if (db->CountFDSamples()>0)
-								cout << "frequency-domain accumulation every " << ProcField->GetFDInterval() << " timestep(s) (Nyquist/"
-									 << Nyquist/ProcField->GetFDInterval() << ")";
+								cout << "frequency-domain accumulation every " << ProcField->GetFDInterval() << " timestep(s)";
 							else
 								cout << "time-domain sampling every " << ProcField->GetProcessInterval() << " timestep(s) (Nyquist/"
 									 << Nyquist/ProcField->GetProcessInterval() << ")";

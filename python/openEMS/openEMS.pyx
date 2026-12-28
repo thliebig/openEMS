@@ -57,8 +57,9 @@ cdef class openEMS:
     :param EndCriteria:    end criteria, e.g. 1e-5, simulations stops if energy has decayed by this value (<1e-4 is recommended, default=1e-6), 0: none, run all timesteps
     :param MaxTime:        max. real time in seconds to simulate
     :param OverSampling:   nyquist oversampling of the time domain dumps and probes (default 4).
-                            Frequency-domain dumps/probes accumulate at the plain Nyquist rate
-                            unless a box sets its own ``over_sampling`` (CSXCAD AddDump/AddProbe).
+                            Frequency-domain dumps/probes at a frequency f are sampled at the rate
+                            f + 2*f_max or more, f_max being the highest excited frequency. A box can
+                            ask for more with its own ``over_sampling`` (CSXCAD AddDump/AddProbe).
     :param CoordSystem:    choose coordinate system (0 Cartesian, 1 Cylindrical)
     :param MultiGrid:      define a cylindrical sub-grid radius
     :param TimeStep:       force to use a given timestep (dangerous!)
@@ -143,9 +144,10 @@ cdef class openEMS:
         """ SetOverSampling(val)
 
         Set the sampling of the time domain dumps and probes as a multiple of
-        the Nyquist rate (default 4). Frequency-domain dumps/probes accumulate
-        at the plain Nyquist rate unless a box sets its own ``over_sampling``
-        via CSXCAD's AddDump/AddProbe.
+        the Nyquist rate (default 4). Frequency-domain dumps/probes at a
+        frequency f are sampled at the rate f + 2*f_max or more, f_max being the
+        highest excited frequency. A box can ask for more with its own
+        ``over_sampling`` via CSXCAD's AddDump/AddProbe.
         """
         self.thisptr.SetOverSampling(val)
 

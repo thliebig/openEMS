@@ -11,9 +11,10 @@ function FDTD = InitFDTD(varargin)
 % - MaxTime:        max. simulated time in seconds (physical time, not
 %                   wall-clock); typically nanoseconds for RF
 % - OverSampling:   nyquist oversampling of the time domain dumps and probes
-%                   (default 4). Frequency-domain dumps/probes accumulate at
-%                   the plain Nyquist rate unless a box sets its own
-%                   'OverSampling' via CSXCAD's AddDump/AddProbe.
+%                   (default 4). Frequency-domain dumps/probes at a frequency
+%                   f are sampled at the rate f + 2*f_max or more, f_max being
+%                   the highest excited frequency. A box can ask for more
+%                   with its own 'OverSampling' via CSXCAD's AddDump/AddProbe.
 % - CoordSystem:    choose coordinate system (0 Cartesian, 1 Cylindrical)
 % - MultiGrid:      define a cylindrical sub-grid radius
 % - TimeStep:       force to use a given timestep (dangerous!)

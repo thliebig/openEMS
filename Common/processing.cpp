@@ -35,7 +35,6 @@ Processing::Processing(Engine_Interface_Base* eng_if)
 	ProcessInterval=0;
 	m_FD_SampleCount=0;
 	m_FD_Interval=0;
-	m_FD_Nyquist=0;
 	m_FD_OverSampling=1;
 	m_weight=1;
 	m_Flush = false;
@@ -163,13 +162,16 @@ void Processing::AddFrequency(double freq)
 		cerr << "Processing::AddFrequency: Warning: Requested frequency " << freq << " is higher than maximum excited frequency..." << endl;
 	}
 
-	if (m_FD_Nyquist==0)
-		m_FD_Nyquist = Op->GetNumberOfNyquistTimesteps();
-	if (m_FD_Nyquist>nyquistTS)
-		m_FD_Nyquist = nyquistTS;
-	// sampled at the Nyquist rate, the spectrum just above the highest excited frequency
-	// aliases onto the upper band edge
-	m_FD_Interval = std::max(1u, m_FD_Nyquist/m_FD_OverSampling);
+	// The box at f also sees what is excited at fs-f, fs being the sampling rate: with
+	// fs = f + 2*f_max this is at twice the highest excited frequency, where nothing is left
+	const unsigned int excNyquistTS = Op->GetNumberOfNyquistTimesteps();
+	unsigned int interval = 1/(freq*Op->GetTimestep() + 1.0/excNyquistTS);
+	// more samples if the OverSampling of the box asks for them
+	interval = std::max(1u, std::min(interval, std::min(excNyquistTS, nyquistTS)/m_FD_OverSampling));
+	// on the grid of the time domain samples: no further stops of the engine
+	if (interval>ProcessInterval)
+		interval -= interval%ProcessInterval;
+	m_FD_Interval = m_FD_Interval ? std::min(m_FD_Interval, interval) : interval;
 
 	m_FD_Samples.push_back(freq);
 }
@@ -177,8 +179,6 @@ void Processing::AddFrequency(double freq)
 void Processing::SetFDOverSampling(unsigned int factor)
 {
 	m_FD_OverSampling = std::max(1u, factor);
-	if (m_FD_Nyquist)
-		m_FD_Interval = std::max(1u, m_FD_Nyquist/m_FD_OverSampling);
 }
 
 void Processing::AddFrequency(vector<double> *freqs)
