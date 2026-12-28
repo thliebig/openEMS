@@ -129,6 +129,10 @@ bool Operator_Ext_UPML::Create_UPML(Operator* op, const int ui_BC[6], const unsi
 		}
 	}
 
+	//only the pml that is really there
+	for (int n=0; n<6; ++n)
+		if (BC[n]==3)
+			op->SetBCSize(n, size[n]);
 
 	Operator_Ext_UPML* op_ext_upml=NULL;
 	unsigned int start[3]={0 ,0 ,0};
