@@ -154,6 +154,12 @@ to what a user notices, in a few lines; the details belong in the commit.
   -20 dB. It now reflects as little as a material without dispersion.
 - Conducting sheets inside the sub-grid of a cylindrical multi-grid could be
   without loss, by chance.
+- The grids of a cylindrical multi-grid used different timesteps with a
+  `TimeStepFactor`, and with a sinusoidal excitation of some frequencies. The
+  fields were wrong.
+- A cylindrical multi-grid whose outer grid has the smallest timestep could
+  leave out poles of a Debye material that this timestep allows, and conducting
+  sheets that become metal, e.g. inside a PML or with zero conductivity.
 - A conducting sheet across the first alpha line of a closed cylindrical mesh
   had no loss there.
 - A conducting sheet on the axis of a closed cylindrical mesh, e.g. a thin wire,

@@ -245,7 +245,7 @@ void Operator_CylinderMultiGrid::FillMissingDataStorage()
 		if (m_ECTable->Size()>m_ECTableLimit)
 		{
 			ECTableToDense();
-			if (m_ECCoeffs==NULL)   // as CalcECOperator(): the coefficients have them already, the dumps need the material only
+			if (m_ECCoeffs==NULL)   // as BuildOperator(): the coefficients have them already, the dumps need the material only
 				FreeEC();
 		}
 		return;
@@ -285,32 +285,32 @@ bool Operator_CylinderMultiGrid::GetCellCenterMaterialAvgCoord(const int pos[3],
 	return true;
 }
 
-int Operator_CylinderMultiGrid::CalcECOperator( DebugFlags debugFlags )
+// the smallest timestep of all grids: they have to run with the same one
+double Operator_CylinderMultiGrid::CalcMaxTimestep(double& forced_dT)
 {
-	int retCode=0;
-	if (dT)
-		m_InnerOp->SetTimestep(dT);
-
-	//calc inner child first
-	m_InnerOp->CalcECOperator();
-
-	dT = m_InnerOp->GetTimestep();
-
-	retCode = Operator_Cylinder::CalcECOperator( debugFlags );
-	if (GetTimestepValid()==false)
+	const double inner_dT = m_InnerOp->CalcMaxTimestep(forced_dT);
+	const double outer_dT = Operator_Cylinder::CalcMaxTimestep(forced_dT);
+	if (outer_dT<forced_dT)
 	{
-		cerr << "Operator_CylinderMultiGrid::CalcECOperator(): Warning, timestep invalid... resetting..." << endl;
-		dT = opt_dT;
-		m_InnerOp->SetTimestep(dT);
-		m_InnerOp->CalcECOperator();
-		retCode = Operator_Cylinder::CalcECOperator( debugFlags );
+		cerr << "Operator_CylinderMultiGrid::CalcMaxTimestep: Warning, forced timestep: " << forced_dT
+		     << "s is larger than calculated timestep: " << outer_dT << "s! Resetting..." << endl;
+		forced_dT = outer_dT;
 	}
+	return std::min(inner_dT, outer_dT);
+}
+
+// every grid once, with the final timestep
+void Operator_CylinderMultiGrid::BuildOperator()
+{
+	//calc inner child first
+	m_InnerOp->SetTimestep(dT);
+	m_InnerOp->BuildOperator();
+	Operator_Cylinder::BuildOperator();
 
 	SetupInterpolation();
 
 	//the data storage will only be filled up to m_Split_Pos-1, fill the remaining area here...
 	FillMissingDataStorage();
-	return retCode;
 }
 
 void Operator_CylinderMultiGrid::DumpPEC2File( std::string filename, unsigned int *range)

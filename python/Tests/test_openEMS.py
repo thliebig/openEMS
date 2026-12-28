@@ -706,6 +706,74 @@ class Test_Run(unittest.TestCase):
         for n in range(3):
             np.testing.assert_array_equal(csx.GetGrid().GetLines(n), lines[n])
 
+    def test_one_timestep_in_all_grids(self):
+        def run(fine=8.4, f0=None, NrTS=300, **options):
+            fdtd = openEMS(NrTS=NrTS, EndCriteria=0, CoordSystem=1, **options)
+            if f0:
+                fdtd.SetSinusExcite(f0)
+            else:
+                fdtd.SetGaussExcite(20e9, 19e9)
+            fdtd.SetBoundaryCond(['PEC'] * 6)
+            csx = ContinuousStructure(CoordSystem=1)
+            fdtd.SetCSX(csx)
+            grid = csx.GetGrid()
+            grid.SetDeltaUnit(1e-3)
+            grid.SetLines('r', sorted([*range(2, 16), fine]))   # the smallest cells limit the timestep
+            grid.SetLines('a', np.linspace(0, 2*np.pi, 17))
+            grid.SetLines('z', np.arange(9))
+            csx.AddExcitation('exc', 0, [1, 1, 1]).AddBox([3, 0, 2], [14, 2*np.pi, 3])
+            # with a pole that needs at least 3 timesteps: the inner grids alone would allow larger ones
+            debye = CSPropDebyeMaterial(csx.GetParameterSet(), order=1, epsilon=2)
+            debye.SetDispersiveMaterialProperty(0, eps_delta=4, eps_relax=4.4e-12)
+            csx.AddProperty(debye)
+            debye.AddBox([2, 0, 4], [15, 2*np.pi, 6])
+            # without conductivity it is metal
+            csx.AddConductingSheet('sheet', conductivity=0, thickness=1e-5).AddBox([4, 0, 5], [12, 2*np.pi, 5])
+            csx.AddDump('Et', dump_type=0, file_type=1).AddBox([2, 0, 0], [15, 2*np.pi, 8])
+            fdtd.Run('sim', verbose=0)
+            with h5py.File('Et.h5', 'r') as h:
+                step, field = list(h['FieldData/TD'].items())[-1]
+                return field[...], field.attrs['time'][0]/int(step)
+        # Without a dependence on alpha the fields of a multi-grid are those of a single grid. The sine gets
+        # 54 timesteps per period, but 55 if a period/54 is rounded once more: period/(period/54) > 54
+        dts = []
+        for options in dict(TimeStepFactor=0.5), dict(f0=13.1e9), dict(TimeStep=1):
+            multi, dt = run(MultiGrid=[6, 10], **options)
+            options.update(TimeStep=dt*(1 + 1e-6), TimeStepFactor=1)
+            single, _ = run(**options)
+            np.testing.assert_allclose(multi, single, atol=1e-3*np.abs(single).max())
+            dts.append(dt)
+        self.assertAlmostEqual(2*dts[0]/dts[2], 1, 5)   # 1 s is reduced to the limit of the grid in the middle
+        # now the innermost grid has the smallest cells: above its limit the fields overflow
+        limit = run(2.4, MultiGrid=[6, 10])[1]
+        # a forced timestep above it is only warned about, or reduced to the limit of the other grids
+        for forced, low, high in (1.01*limit, 1.00999, 1.01001), (1, 1.1, 2):
+            dt = run(2.4, NrTS=10, MultiGrid=[6, 10], TimeStep=forced)[1]
+            self.assertTrue(low < dt/limit < high, dt/limit)
+
+    def test_statistics_of_a_multi_grid(self):
+        # every grid has the same timestep, without a limit in brackets as none was forced, and its own PEC dump
+        csx = ContinuousStructure(CoordSystem=1)
+        for n, lines in enumerate((np.arange(2, 16), np.linspace(0, 2*np.pi, 17), np.arange(5))):
+            csx.GetGrid().SetLines(n, lines)
+        csx.GetGrid().SetDeltaUnit(1e-3)
+        fdtd = openEMS(NrTS=10, CoordSystem=1, MultiGrid=[8], TimeStepFactor=0.5)
+        fdtd.SetGaussExcite(1e9, 1e9)
+        fdtd.SetCSX(csx)
+        stdout = os.dup(1)
+        with tempfile.TemporaryFile() as log:
+            os.dup2(log.fileno(), 1)
+            try:
+                fdtd.Run(self.tmp.name, setup_only=True, debug_PEC=True, verbose=1)
+            finally:
+                os.dup2(stdout, 1)
+                os.close(stdout)
+            log.seek(0)
+            times = re.findall(rb'Timestep \(s\)\s*: (.*)', log.read())
+        self.assertEqual(times, times[:1]*2)
+        self.assertNotIn(b'(', times[0])
+        self.assertEqual({path.name for path in Path().glob('PEC_dump*')}, {'PEC_dump_S0.vtp', 'PEC_dump_S1.vtp'})
+
     def test_max_time(self):
         # a time, so another number of timesteps on every mesh, and at most NrTS
         fdtd = openEMS(NrTS=100, EndCriteria=0, MaxTime=200e-12)

@@ -161,6 +161,7 @@ void Operator::Init()
 
 	m_Exc = 0;
 	m_TimeStepFactor = 1;
+	opt_dT = 0;
 	for (int n=0; n<6; ++n)
 		m_BC_Size[n] = 0;
 	SetMaterialAvgMethod(QuarterCell);
@@ -918,7 +919,7 @@ void Operator::FreeCoeffs()
 
 void Operator::InitDataStorage()
 {
-	// those of a build before (a multi-grid builds again with another timestep)
+	// those of a build before
 	delete m_epsR_ptr; m_epsR_ptr = NULL;
 	delete m_kappa_ptr; m_kappa_ptr = NULL;
 	delete m_mueR_ptr; m_mueR_ptr = NULL;
@@ -1203,21 +1204,30 @@ void Operator::SetEC(int n, const unsigned int pos[3], unsigned int mask, const 
 		ECTableToDense();
 }
 
-int Operator::CalcECOperator( DebugFlags debugFlags )
+// the circuit values and the largest stable timestep for them, 0 if there is no geometry
+double Operator::CalcMaxTimestep(double& /*forced_dT*/)
 {
-	m_DebugFlags = debugFlags;
 	Init_EC();
 	InitDataStorage();
 
 	if (Calc_EC()==0)
+		return 0;
+
+	CalcTimestep();
+	return dT;
+}
+
+int Operator::CalcECOperator( DebugFlags debugFlags )
+{
+	m_DebugFlags = debugFlags;
+	double save_dT = dT;
+	dT = CalcMaxTimestep(save_dT);
+	if (dT==0)
 		return -1;
 
 	m_InvaildTimestep = false;
-	opt_dT = 0;
-	if (dT>0)
+	if (save_dT>0)
 	{
-		double save_dT = dT;
-		CalcTimestep();
 		opt_dT = dT;
 		if (dT<save_dT)
 		{
@@ -1227,8 +1237,6 @@ int Operator::CalcECOperator( DebugFlags debugFlags )
 
 		dT = save_dT;
 	}
-	else
-		CalcTimestep();
 
 	dT*=m_TimeStepFactor;
 
@@ -1242,6 +1250,13 @@ int Operator::CalcECOperator( DebugFlags debugFlags )
 
 	m_Exc->Reset(dT);
 
+	BuildOperator();
+	return 0;
+}
+
+// the coefficients, boundaries and extensions for the timestep dT
+void Operator::BuildOperator()
+{
 	InitOperator();
 
 	if (m_ECCoeffs==NULL)   // else computed from the circuit values when read
@@ -1289,11 +1304,11 @@ int Operator::CalcECOperator( DebugFlags debugFlags )
 			++it;
 	}
 
-	if (debugFlags & debugMaterial)
+	if (m_DebugFlags & debugMaterial)
 		DumpMaterial2File( "material_dump" );
-	if (debugFlags & debugOperator)
+	if (m_DebugFlags & debugOperator)
 		DumpOperator2File( "operator_dump" );
-	if (debugFlags & debugPEC)
+	if (m_DebugFlags & debugPEC)
 		DumpPEC2File( "PEC_dump" );
 
 	if (m_ECTable && (g_settings.GetVerboseLevel()>0))
@@ -1304,8 +1319,6 @@ int Operator::CalcECOperator( DebugFlags debugFlags )
 		FreeEC();
 
 	m_Coeffs->Finalize();
-
-	return 0;
 }
 
 void Operator::ApplyElectricBC(bool* dirs)
