@@ -626,6 +626,42 @@ class Test_Run(unittest.TestCase):
             with self.subTest(point=point):
                 self.assertAlmostEqual(line/further, 1, delta=0.02)
 
+    def test_soft_source_on_a_conductor(self):
+        # it gives the same voltage as on seamless metal: drawn on it, or beside it with a higher priority
+        shapes = {'on a strip': (0, 1, 4), 'beside a body': (10, 9, 12), 'with the same priority': (10, 8, 12),
+                  'a curve beside a body': (10, 9, 6), 'a curve with the same priority': (10, 8, 6)}
+
+        def voltages(name, add_conductor):
+            csx = _make_csx_with_grid()
+            self.fdtd.SetCSX(csx)
+            conductor = add_conductor(csx)
+            source = csx.AddExcitation('source', exc_type=0, exc_val=[0, 0, 1])
+            water = CSPropDebyeMaterial(csx.GetParameterSet(), order=1, epsilon=2, name='water')
+            water.SetDispersiveMaterialProperty(0, eps_delta=70, eps_relax=1e-10)
+            csx.AddProperty(water)
+            for k, (shape, (beside, prio, w)) in enumerate(shapes.items()):
+                x, y, h = 30-30*(k % 3), 40*(k//3)-20, 6 if beside else 0
+                conductor.AddBox([x-w, y-h, -5], [x+w, y, 5], priority=5)
+                conductor.AddBox([x-w, y, -5], [x+w, y+h, 5], priority=8)
+                if w>6:
+                    water.AddBox([x+6, y-10, -5], [x+14, y+10, 5], priority=9)
+                x += beside
+                if 'curve' in shape:
+                    source.AddCurve([[x, x], [y, y], [0, 2.5]], priority=prio)
+                else:
+                    source.AddBox([x-1, y-1, 0], [x+1, y+1, 2.5], priority=prio)
+                csx.AddProbe('u{}'.format(k), p_type=0).AddBox([x, y, 0], [x, y, 2.5])
+            self.fdtd.Run(os.path.join(self.tmp.name, name), verbose=0)
+            return [np.loadtxt('u{}'.format(k), comments='%')[:, 1] for k in range(len(shapes))]
+        self.fdtd.SetNumberOfTimeSteps(200)
+        metal = voltages('metal', lambda csx: csx.AddMetal('c', seamless=True))
+        for roughness in (0, 1e-6):
+            copper = voltages('copper', lambda csx: csx.AddConductingSheet('c', conductivity=5.8e7, thickness=35e-6, roughness=roughness, seamless=True))
+            for shape, u, expected in zip(shapes, copper, metal):
+                with self.subTest(shape, roughness=roughness):
+                    np.testing.assert_allclose(u, expected, atol=0.01*np.abs(metal[0]).max())
+        self.assertGreater(np.abs(metal[1]).max(), 2*np.abs(metal[2]).max())
+
     def test_unstable_run(self):
         # a run whose fields overflow ends early and with an error, but its results are written
         self.fdtd.SetNumberOfTimeSteps(1000)

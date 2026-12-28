@@ -265,6 +265,8 @@ public:
 	bool IsLumpedEdge(int n, const unsigned int pos[3]) const {return m_LumpedEdges.count(3*GetECIndex(pos) + n)>0;}
 	//! Whether seamless metal took the edge \a n at the node \a pos from a soft E-field source next to it: no source there
 	bool IsSourceTaken(int n, const unsigned int pos[3]) const {return (m_SourceTaken.count(3*GetECIndex(pos) + n)>0) && !IsLumpedEdge(n,pos);}
+	//! The E-field sources by edge (3*GetECIndex()+n) with their priority, once the excitation extension is built
+	const std::unordered_map<size_t,int>& GetSourceEdges() const {return m_SourceEdges;}
 
 protected:
 	//! Give the edge \a n at the node \a pos to a lumped element with the capacitance \a C and the conductance \a G
@@ -331,6 +333,7 @@ protected:
 	  */
 	void CalcPEC_Sources();
 	std::unordered_set<size_t> m_SourceTaken;           //!< these edges (3*GetECIndex()+n)
+	std::unordered_map<size_t,int> m_SourceEdges;
 	std::unordered_map<size_t,int> m_SnapLineEdges;     //!< while CalcPEC() runs: the edges of thin seamless metal and its priority
 	bool m_SeamlessMetal = false;
 	//! for the mesh of this operator

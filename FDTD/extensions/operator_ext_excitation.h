@@ -53,6 +53,9 @@ public:
 	virtual void Init();
 	virtual void Reset();
 
+	//! No voltages on these edges (3*Operator::GetECIndex()+n), after BuildExtension()
+	void RemoveVoltages(const std::unordered_set<size_t>& edges);
+
 	size_t GetVoltCount() const {return Volt_Count;}
 	size_t GetVoltCount(int ny) const {return Volt_Count_Dir[ny];}
 
