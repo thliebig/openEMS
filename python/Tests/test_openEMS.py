@@ -375,7 +375,7 @@ class Test_LumpedRLC(unittest.TestCase):
         """ In cells of 50 um (timestep 0.1 ps) the voltage and the current of lumped elements
         fit their circuits """
         elements = (dict(R=.5, L=4e-10, C=1e-9), dict(C=3e-9), dict(R=.1, L=1e-13, C=2e-14),
-                    dict(R=200, C=1e-12), dict(L=3e-5), dict(L=4e-10, LEtype=0))
+                    dict(R=200, C=1e-12), dict(L=3e-5), dict(L=4e-10, LEtype=0), dict(R=0))
         for engine in ('cpu', 'gpu-reference'):
             fdtd = openEMS(NrTS=10000, EndCriteria=0)
             fdtd.SetGaussExcite(6e9, 6e9)
@@ -404,6 +404,9 @@ class Test_LumpedRLC(unittest.TestCase):
                 finally:
                     os.chdir(cwd)
             for values, ((t, u), (_, i)) in zip(elements, signals):
+                if values == dict(R=0):   # a short
+                    self.assertLess(np.abs(u).max(), 1e-6*np.abs(signals[0][0][1]).max(), engine)
+                    continue
                 def integral(x):
                     return np.cumsum(x)*t[1]
                 q = integral(i) - EPS0*5e-5*u   # without the charge of the cell itself

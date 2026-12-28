@@ -189,6 +189,11 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 		if (!(this->IsLElumpedRLC(cs_RLC_props)))
 			continue;
 
+		const bool isShort = (lumpedType == CSPropLumpedElement::SERIES) && !(R > 0.0) && !(L > 0.0) && !(C > 0.0);
+		if (isShort)
+			cerr	<< "Operator_Ext_LumpedRLC::BuildExtension(): Warning: A series circuit without R, L and C is a short circuit; use AddMetal() for an intentional short. ID: "
+					<< cs_RLC_props->GetID() << " @ Property: " << cs_RLC_props->GetName() << endl;
+
 		if ((dir < 0) || (dir > 2))
 		{
 			cerr << "Operator_Ext_LumpedRLC::BuildExtension(): Warning: Lumped Element direction is invalid! skipping. "
@@ -338,6 +343,14 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 
 								case CSPropLumpedElement::SERIES:
 								{
+									if (isShort)	// a PEC edge, not an element of this extension
+									{
+										m_Op->SetVV(dir,pos[0],pos[1],pos[2], 0 );
+										m_Op->SetVI(dir,pos[0],pos[1],pos[2], 0 );
+										++(m_Op->m_Nr_PEC[dir]);
+										continue;
+									}
+
 									FDTD_FLOAT Cd = m_Op->SetLumpedEdge(dir, pos, 0, 0);
 
 									// Check if the natural grid capacitance is too small
