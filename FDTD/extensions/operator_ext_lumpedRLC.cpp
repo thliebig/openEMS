@@ -96,8 +96,6 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 {
 	double 	dT = m_Op->GetTimestep();
 
-	double	fMax = 	m_Op->GetExcitationSignal()->GetMaxFreq();
-
 	std::vector<CSProperties*> cs_props;
 
 	int 			dir;
@@ -274,7 +272,6 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 				const double Zc = (dC == 0.0) ? 0.0 : dT/(2.0*dC);
 				const double b0 = 2.0*dL/dT + dR + Zc;
 
-				double Zmin, Zcd_min;
 				bool smallC = false;
 
 				// In the various positions, update the capacitors and "inverse" resistors
@@ -288,27 +285,9 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 						{
 							case CSPropLumpedElement::PARALLEL:
 							{
-								// Use the explicit capacitor if set; otherwise fall back to the
-								// natural grid capacitance, adjusting upward if it is too small
-								// to keep the ADE stable relative to R and L.
-								double dC_cell;
-								const double G = (R >= 0) ? dG : -1;
-								if (dC > 0)
-								{
-									dC_cell = m_Op->SetLumpedEdge(dir, pos, dC, G);
-									smallC |= dC_cell > dC*(1+1e-6);
-								}
-								else
-								{
-									dC_cell = m_Op->SetLumpedEdge(dir, pos, 0, G);
-									Zmin    = std::max(dR, 2*PI*fMax*dL);
-									Zcd_min = 1.0/(2.0*PI*fMax*dC_cell);
-									if (Zcd_min < LUMPED_RLC_Z_FACT*Zmin)
-									{
-										dC_cell = 1.0/(2*PI*fMax*Zmin*LUMPED_RLC_Z_FACT);
-										m_Op->SetLumpedEdge(dir, pos, dC_cell, G);
-									}
-								}
+								// the capacitance of the cell if there is no capacitor, or a smaller one
+								const double dC_cell = m_Op->SetLumpedEdge(dir, pos, dC, (R >= 0) ? dG : -1);
+								smallC |= (dC > 0) && (dC_cell > dC*(1+1e-6));
 
 								v_i2v.push_back((dT/dC_cell)/(1.0 + dT*dG/(2.0*dC_cell)));
 
@@ -335,22 +314,7 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 									continue;
 								}
 
-								FDTD_FLOAT Cd = m_Op->SetLumpedEdge(dir, pos, 0, 0);
-
-								// Check if the natural grid capacitance is too small
-								// relative to the series impedance at fMax.
-								if (dC)
-									Zmin = sqrt(pow(dR,2) + pow(2*PI*fMax*dL - 1.0/(dC*2*PI*fMax),2));
-								else
-									Zmin = sqrt(pow(dR,2) + pow(2*PI*fMax*dL,2));
-
-								Zcd_min = 1.0/(2.0*PI*fMax*Cd);
-
-								if (Zcd_min < LUMPED_RLC_Z_FACT*Zmin)
-								{
-									Cd = 1.0/(2*PI*fMax*Zmin*LUMPED_RLC_Z_FACT);
-									m_Op->SetLumpedEdge(dir, pos, Cd, 0);
-								}
+								const FDTD_FLOAT Cd = m_Op->SetLumpedEdge(dir, pos, 0, 0);
 
 								// No contribution from parallel inductor or capacitor update
 								v_ilv.push_back(0.0);
