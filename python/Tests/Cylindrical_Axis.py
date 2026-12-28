@@ -112,7 +112,7 @@ for prop, pole in ((None, None),
 
 
 def port_voltage(first_line):
-    """ The voltage of a lumped port next to a series RL, both across alpha = pi, on an alpha mesh from first_line on """
+    """ Voltage and current of a lumped port in z, a contour around its lines, the current of a port in alpha and the voltage of a series RL, all across alpha = pi, on an alpha mesh from first_line on """
     FDTD = openEMS(CoordSystem=1, NrTS=3000, EndCriteria=0)
     FDTD.SetGaussExcite(10e9, 8e9)
     FDTD.SetBoundaryCond(['PEC'] * 6)
@@ -125,14 +125,21 @@ def port_voltage(first_line):
     mesh.SetLines('z', np.arange(11))
     a1, a2 = 7*np.pi/8, 9*np.pi/8
     FDTD.AddLumpedPort(1, 50, [8, a1, 4], [8, a2, 6], 'z', excite=1)
+    FDTD.AddLumpedPort(2, 50, [13, 3*np.pi/4, 5], [13, a2, 5], 'y')   # its center in the last alpha cell
     CSX.AddLumpedElement('RL', ny='r', caps=True, R=50, L=1e-9, LEtype=1).AddBox([10, a1, 5], [12, a2, 5])
+    CSX.AddProbe('it', p_type=1, norm_dir=2).AddBox([7.5, 13*np.pi/16, 5], [8.5, 19*np.pi/16, 5])   # ends in the middle of cells
     CSX.AddProbe('ut', p_type=0).AddBox([8, np.pi, 4], [8, np.pi, 6])
     CSX.AddProbe('ul', p_type=0).AddBox([10, np.pi, 5], [12, np.pi, 5])
     FDTD.Run(Sim_Path, cleanup=True)
-    return [np.loadtxt(os.path.join(Sim_Path, p), comments='%')[:, 1] for p in ('ut', 'ul')]
+    return [np.loadtxt(os.path.join(Sim_Path, p), comments='%')[:, 1] for p in ('ut', 'port_it_1', 'it', 'port_it_2', 'ul')]
 
 
-for name, beside, on in zip(('port', 'series RL'), port_voltage(0), port_voltage(-np.pi)):
+res = port_voltage(0), port_voltage(-np.pi)
+for _, it, contour, *_ in res:
+    err = np.max(np.abs(contour - it)) / np.max(np.abs(it))
+    print(f'  current of a lumped port against a contour around its lines: {err:.1e}')
+    assert err < 1e-5, f'FAIL: a port does not have the current around its lines: {err:.1e}, expected < 1e-5'
+for name, beside, on in zip(('port, voltage', 'port, current', 'port, contour', 'alpha port, current', 'series RL'), *res):
     err = np.max(np.abs(on - beside)) / np.max(np.abs(beside))
     print(f'  lumped {name}: seam on it against beside it: {err:.1e}')
     assert err < 1e-5, f'FAIL: a lumped element depends on where the alpha mesh starts: {err:.1e}, expected < 1e-5'

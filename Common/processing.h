@@ -167,9 +167,11 @@ protected:
 	//! dimension of the snapped box
 	int m_Dimension;
 
-	//! define/store snapped start/stop coords as mesh index
+	//! define/store snapped start/stop coords as mesh index; the box of a voltage or current may go on past the last line of a closed mesh
 	unsigned int start[3];
 	unsigned int stop[3];
+	//! The coordinate of a snapped start or stop
+	double GetSnappedCoord(int n, unsigned int pos, bool dualMesh) const;
 
 	//! Whether the box goes once around in the closed direction \a ny of the mesh (alpha of a closed cylindrical mesh). It has no border there, and the first line is not repeated at the end.
 	bool IsClosed(int ny) const;

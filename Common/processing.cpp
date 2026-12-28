@@ -206,6 +206,14 @@ bool Processing::IsClosed(int ny) const
 	return Op->GetClosedMeshLines(ny, first, last) && (start[ny]==first) && (stop[ny]==last-1);
 }
 
+double Processing::GetSnappedCoord(int n, unsigned int pos, bool dualMesh) const
+{
+	unsigned int first, last;
+	if (Op->GetClosedMeshLines(n, first, last) && (pos>=last))
+		return Op->GetDiscLine(n, pos-last, dualMesh) + Op->GetDiscLine(n, last) - Op->GetDiscLine(n, first);
+	return Op->GetDiscLine(n, pos, dualMesh);
+}
+
 void Processing::ShowSnappedCoords()
 {
 	cerr << m_Name << ": snapped ";
@@ -213,10 +221,10 @@ void Processing::ShowSnappedCoords()
 		cerr << "dual";
 	else
 		cerr << "primary";
-	cerr << " coords: (" << Op->GetDiscLine( 0, start[0], m_dualMesh ) << ","
-		 << Op->GetDiscLine( 1, start[1], m_dualMesh ) << "," << Op->GetDiscLine( 2, start[2], m_dualMesh ) << ") -> ("
-		 << Op->GetDiscLine( 0, stop[0], m_dualMesh ) << ","<< Op->GetDiscLine( 1, stop[1], m_dualMesh ) << ","
-		 << Op->GetDiscLine( 2, stop[2], m_dualMesh ) << ")";
+	cerr << " coords: (" << GetSnappedCoord( 0, start[0], m_dualMesh ) << ","
+		 << GetSnappedCoord( 1, start[1], m_dualMesh ) << "," << GetSnappedCoord( 2, start[2], m_dualMesh ) << ") -> ("
+		 << GetSnappedCoord( 0, stop[0], m_dualMesh ) << ","<< GetSnappedCoord( 1, stop[1], m_dualMesh ) << ","
+		 << GetSnappedCoord( 2, stop[2], m_dualMesh ) << ")";
 	cerr << "   [" << start[0] << "," << start[1] << "," << start[2] << "] -> ["
 		 << stop[0] << "," << stop[1] << "," << stop[2] << "]" << endl;
 }
@@ -275,8 +283,8 @@ void Processing::DumpBox2File( string vtkfilenameprefix, bool dualMesh ) const
 	double s1[3], s2[3];
 	for (int i=0; i<3; i++)
 	{
-		s1[i] = min(Op->GetDiscLine(i,start[i],dualMesh),Op->GetDiscLine(i,stop[i],dualMesh));
-		s2[i] = max(Op->GetDiscLine(i,start[i],dualMesh),Op->GetDiscLine(i,stop[i],dualMesh));
+		s1[i] = min(GetSnappedCoord(i,start[i],dualMesh),GetSnappedCoord(i,stop[i],dualMesh));
+		s2[i] = max(GetSnappedCoord(i,start[i],dualMesh),GetSnappedCoord(i,stop[i],dualMesh));
 	}
 
 	// fix degenerate box/plane -> line (paraview display problem)

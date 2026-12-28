@@ -105,6 +105,13 @@ public:
 	  */
 	virtual int SnapBox2Mesh(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop, bool dualMesh=false, bool fullMesh=false, int SnapMethod=0, bool* bStartIn=NULL, bool* bStopIn=NULL) const =0;
 
+	//! The mesh lines of a lumped element in direction \a ny, or of a probe of the current in this direction
+	/*!
+	  Across \a ny a line stands for the range between the two dual lines next to it, and a box has the lines whose range it reaches into. In a closed direction \a uiStop goes on past the last line.
+	  \return the dimension of the snapped box, see SnapBox2Mesh()
+	  */
+	virtual int SnapLumpedBox(const double* start, const double* stop, int ny, unsigned int* uiStart, unsigned int* uiStop) const =0;
+
 	//! Snap a range to the lines of a direction \a ny in which the mesh is closed, see GetClosedMeshLines()
 	/*!
 	  \param[out] uiStart the snapped lower end

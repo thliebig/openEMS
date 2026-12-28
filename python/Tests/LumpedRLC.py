@@ -21,12 +21,16 @@ Test cases
 5. Parallel RC   (L = NaN)         — absent inductor, handled by base FDTD (not the extension)
 6. Series   RC   (L = NaN)         — absent inductor, RC series impedance via extension with dL=0
 7. Series   RL in a microstrip gap — the fields must not grow again long after the pulse (#241)
+8. Lumped ports of exactly one cell width, on a mesh with rounded coordinates; a current
+   probe that ends far outside the mesh
 
 Pass criteria
 -------------
 Resonant cases : f_res within 5 % of f0, |Z| at resonance within 15 % of R
 Non-resonant   : |Z_measured − Z_analytic| / |Z_analytic| < 10 % at spot freqs
 Long run       : port voltage in the last quarter of 30000 timesteps < 1e-4 of its peak
+Port width     : voltage / current of the port within 1 % of its R; the current does not depend
+                 on how far the box of a probe reaches outside the mesh, within 1e-5
 
 (c) 2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 """
@@ -301,6 +305,40 @@ u_msl = run_msl_rl(os.path.join(tempfile.gettempdir(), 'LRLC_msl_rl'))
 late = u_msl[3*len(u_msl)//4:].max() / u_msl.max()
 assert late < 1e-4, 'FAIL [Series RL long run]: the port voltage grows again, {:.1e} of its peak in the last quarter'.format(late)
 print('  PASS [Series RL long run]: last quarter {:.1e} of the peak'.format(late))
+
+# ---------------------------------------------------------------------------
+# Test 8: Ports that begin and end in the middle between two mesh lines: the
+#         lumped R and the current probe must take the same line, for any
+#         rounding of the coordinates. A probe box may end anywhere outside.
+# ---------------------------------------------------------------------------
+def run_narrow_ports(Sim_Path):
+    d = 0.1
+    FDTD = openEMS(NrTS=20000, EndCriteria=1e-5)
+    FDTD.SetGaussExcite(10e9, 9e9)
+    FDTD.SetBoundaryCond(['MUR'] * 6)
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(unit)
+    for ny in 'xyz':
+        mesh.SetLines(ny, np.arange(25)*d)
+    CSX.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([12*d, 12*d, 10*d], [12*d, 12*d, 12*d])
+    lines = np.arange(3, 22, 3)
+    ports = [FDTD.AddLumpedPort(n, 50, [k*d - d/2, 6*d, 10*d], [k*d + d/2, 6*d, 12*d], 'z') for n, k in enumerate(lines)]
+    for name, far in (('i_near', 3), ('i_far', 1e7)):
+        CSX.AddProbe(name, p_type=1, norm_dir=2).AddBox([13*d, -far, 11*d], [far, far, 11*d])
+    FDTD.Run(Sim_Path, cleanup=True)
+    for port in ports:
+        port.CalcPort(Sim_Path, np.array([1e9]))
+    i_near, i_far = [np.loadtxt(os.path.join(Sim_Path, name), comments='%')[:, 1] for name in ('i_near', 'i_far')]
+    return [abs(port.uf_tot[0]/port.if_tot[0]) for port in ports], np.max(np.abs(i_far - i_near)) / np.max(np.abs(i_near))
+
+print('Test 8: Lumped ports of one cell width ...')
+R_port, err_far = run_narrow_ports(os.path.join(tempfile.gettempdir(), 'LumpedRLC_Port'))
+print('  R = ' + ', '.join('{:.2f}'.format(R) for R in R_port) + ' Ohm (50)')
+assert np.max(np.abs(np.array(R_port)/50 - 1)) < 0.01, 'FAIL [Port width]: a port of 50 Ohm has {} Ohm'.format(R_port)
+assert err_far < 1e-5, 'FAIL [Port width]: the current of a box that ends far outside the mesh is {:.0f} % off'.format(100*err_far)
+print('  PASS [Port width]')
 
 print('\nAll lumped RLC tests PASSED')
 

@@ -204,9 +204,16 @@ to what a user notices, in a few lines; the details belong in the commit.
   alpha lines: its power was too low, with 32 alpha lines by about 6 %.
 - A current probe around the whole axis of a closed cylindrical mesh missed one
   alpha cell: with 32 alpha lines the current was 3 % too low.
+- A field dump in a plane of constant alpha was up to one cell off between the
+  last and the first alpha line of a closed cylindrical mesh.
 - A probe or field dump from alpha = 0 to 360 degrees covered only half of the
-  circle on a closed mesh from -180 to 180 degrees. A smaller box that crosses
-  the first alpha line is still cut off there, now with a warning.
+  circle on a closed mesh from -180 to 180 degrees. A smaller field dump that
+  crosses the first alpha line is still cut off there, now with a warning.
+- Current probes, also those of a lumped port, were wrong at the first alpha
+  line of a closed cylindrical mesh: zero or cut off.
+- A lumped element or port that begins exactly in the middle between two mesh
+  lines took one line too many: a port of one cell width and 50 Ohm acted like
+  99 Ohm. The current probe of a port narrower than a cell could be zero.
 - A local absorbing sheet at the edge of the mesh that faces outwards read
   outside the fields, often with a crash. It is skipped with a warning.
 - A dispersive material (Drude, Lorentz, Debye) across the first alpha line of

@@ -57,13 +57,13 @@ void ProcessIntegral::InitProcess()
 	time(&rawTime);
 	file << "% time-domain " << GetProcessingName() << " by openEMS " << GIT_VERSION << " @" << ctime(&rawTime);
 	file << "% start-coordinates: ("
-	<< Op->GetDiscLine(0,start[0])*Op->GetGridDelta() << ","
-	<< Op->GetDiscLine(1,start[1])*Op->GetGridDelta() << ","
-	<< Op->GetDiscLine(2,start[2])*Op->GetGridDelta() << ") m -> [" << start[0] << "," << start[1] << "," << start[2] << "]" << endl;
+	<< GetSnappedCoord(0,start[0],false)*Op->GetGridDelta() << ","
+	<< GetSnappedCoord(1,start[1],false)*Op->GetGridDelta() << ","
+	<< GetSnappedCoord(2,start[2],false)*Op->GetGridDelta() << ") m -> [" << start[0] << "," << start[1] << "," << start[2] << "]" << endl;
 	file << "% stop-coordinates: ("
-	<< Op->GetDiscLine(0,stop[0])*Op->GetGridDelta() << ","
-	<< Op->GetDiscLine(1,stop[1])*Op->GetGridDelta() << ","
-	<< Op->GetDiscLine(2,stop[2])*Op->GetGridDelta() << ") m -> [" << stop[0] << "," << stop[1] << "," << stop[2] << "]" << endl;
+	<< GetSnappedCoord(0,stop[0],false)*Op->GetGridDelta() << ","
+	<< GetSnappedCoord(1,stop[1],false)*Op->GetGridDelta() << ","
+	<< GetSnappedCoord(2,stop[2],false)*Op->GetGridDelta() << ") m -> [" << stop[0] << "," << stop[1] << "," << stop[2] << "]" << endl;
 	file << "% t/s";
 	for (int n=0;n<GetNumberOfIntegrals();++n)
 	{
@@ -103,13 +103,13 @@ void ProcessIntegral::Dump_FD_Data(double factor, string filename)
 	time(&rawTime);
 	file << "% frequency-domain " << GetProcessingName() << " by openEMS " << GIT_VERSION << " @" << ctime(&rawTime);
 	file << "% start-coordinates: ("
-	<< Op->GetDiscLine(0,start[0])*Op->GetGridDelta() << ","
-	<< Op->GetDiscLine(1,start[1])*Op->GetGridDelta() << ","
-	<< Op->GetDiscLine(2,start[2])*Op->GetGridDelta() << ") m -> [" << start[0] << "," << start[1] << "," << start[2] << "]" << endl;
+	<< GetSnappedCoord(0,start[0],false)*Op->GetGridDelta() << ","
+	<< GetSnappedCoord(1,start[1],false)*Op->GetGridDelta() << ","
+	<< GetSnappedCoord(2,start[2],false)*Op->GetGridDelta() << ") m -> [" << start[0] << "," << start[1] << "," << start[2] << "]" << endl;
 	file << "% stop-coordinates: ("
-	<< Op->GetDiscLine(0,stop[0])*Op->GetGridDelta() << ","
-	<< Op->GetDiscLine(1,stop[1])*Op->GetGridDelta() << ","
-	<< Op->GetDiscLine(2,stop[2])*Op->GetGridDelta() << ") m -> [" << stop[0] << "," << stop[1] << "," << stop[2] << "]" << endl;
+	<< GetSnappedCoord(0,stop[0],false)*Op->GetGridDelta() << ","
+	<< GetSnappedCoord(1,stop[1],false)*Op->GetGridDelta() << ","
+	<< GetSnappedCoord(2,stop[2],false)*Op->GetGridDelta() << ") m -> [" << stop[0] << "," << stop[1] << "," << stop[2] << "]" << endl;
 	file << "% f/Hz";
 	for (int n=0;n<GetNumberOfIntegrals();++n)
 	{

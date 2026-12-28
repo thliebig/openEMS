@@ -18,6 +18,7 @@
 #include "tools/global.h"
 #include "processcurrent.h"
 #include "FDTD/engine_interface_fdtd.h"
+#include <algorithm>
 #include <iomanip>
 
 using std::cerr;
@@ -41,10 +42,19 @@ std::string ProcessCurrent::GetIntegralName(int row) const
 
 void ProcessCurrent::DefineStartStopCoord(double* dstart, double* dstop)
 {
-	ProcessIntegral::DefineStartStopCoord(dstart, dstop);
+	unsigned int first, last;
+	const bool closed = Op->GetClosedMeshLines(1, first, last) && (m_normDir!=1) && ((m_normDir>=0) || (fabs(dstop[1]-dstart[1])>1e-6));
+	const double alpha = Op->GetDiscLine(1, 0);
+	double l_start[3] = {dstart[0], closed ? alpha : dstart[1], dstart[2]};
+	double l_stop[3] = {dstop[0], closed ? alpha : dstop[1], dstop[2]};
+	ProcessIntegral::DefineStartStopCoord(l_start, l_stop);
+	if (m_Dimension<0)
+		return;
 
 	if ((m_normDir<0) || (m_normDir>2))
 	{
+		if (closed)
+			++m_Dimension;
 		if (m_Dimension!=2)
 		{
 			cerr << "ProcessCurrent::DefineStartStopCoord(): Warning Current Integration Box \"" << m_filename << "\" is not a surface (found dimension: " << m_Dimension << ") nor has it set a valid normal direction! --> disabled" << endl;
@@ -54,27 +64,8 @@ void ProcessCurrent::DefineStartStopCoord(double* dstart, double* dstop)
 
 		for (int n=0; n<3; ++n)
 		{
-			if (stop[n] == start[n])
+			if ((stop[n] == start[n]) && !(closed && (n==1)))
 				m_normDir = n;
-		}
-	}
-	else
-	{
-		//expand dimension to 2 if possible
-		m_Dimension = 0;
-		for (int n=0; n<3; ++n)
-		{
-			if (n==m_normDir)
-				continue;
-			if (dstart[n]==dstop[n])
-			{
-				if ((Op->GetDiscLine( n, start[n], true ) > dstart[n]) && (start[n]>0))
-					--start[n];
-				if ((Op->GetDiscLine( n, start[n], true ) < dstart[n]) && (stop[n]<Op->GetNumberOfLines(n)-1))
-					++stop[n];
-			}
-			if (stop[n] > start[n])
-				++m_Dimension;
 		}
 	}
 
@@ -85,11 +76,33 @@ void ProcessCurrent::DefineStartStopCoord(double* dstart, double* dstop)
 		return;
 	}
 
-	if ((m_normDir<0) || (m_normDir>2))
+	// around the lines a lumped element in this box has: from the dual line below the first one to that above the last
+	// one, in a closed direction on past the last line of the mesh
+	unsigned int lower[3], upper[3];
+	if (Op->SnapLumpedBox(dstart, dstop, m_normDir, lower, upper)<0)
 	{
-		cerr << "ProcessCurrent::DefineStartStopCoord(): Warning Current Integration Box \"" << m_filename << "\" has an invalid normal direction --> disabled" << endl;
+		cerr << "ProcessCurrent::DefineStartStopCoord(): Warning Current Integration Box \"" << m_filename << "\" is outside the field domain --> disabled" << endl;
 		SetEnable(false);
 		return;
+	}
+	if (closed)
+	{
+		upper[1] = std::min(upper[1], lower[1]+last-1);
+		if (lower[1]==0)
+		{
+			lower[1] += last;
+			upper[1] += last;
+		}
+	}
+	m_Dimension = 0;
+	for (int n=0; n<3; ++n)
+	{
+		if (n==m_normDir)
+			continue;
+		start[n] = std::max(lower[n], 1u)-1;
+		stop[n] = upper[n];
+		if (stop[n] > start[n])
+			++m_Dimension;
 	}
 }
 
@@ -103,29 +116,32 @@ double ProcessCurrent::CalcIntegral()
 	{
 		const Engine* Eng = EI_FDTD->GetFDTDEngine();
 
-		// a box all around a closed mesh has no ends in y (alpha): no currents along them, but the y-current of every line
-		const bool closed = IsClosed(1);
-		const unsigned int startY = closed ? start[1] : start[1]+1;
+		// y (alpha) may go on past the last line of a closed mesh. All around it there are no ends, and no currents along them.
+		unsigned int first, turn;
+		if (!Op->GetClosedMeshLines(1, first, turn))
+			turn = Op->GetNumberOfLines(1, true);
+		const bool ends = (stop[1]-start[1]<turn);
+		const unsigned int startY = start[1]%turn, stopY = stop[1]%turn;
 
 		switch (m_normDir)
 		{
 		case 0:
 			//y-current
 			if (m_stop_inside[0] && m_start_inside[2])
-				for (unsigned int i=startY; i<=stop[1]; ++i)
-					current+=Eng->GetCurr(1,stop[0],i,start[2]);
+				for (unsigned int i=start[1]+1; i<=stop[1]; ++i)
+					current+=Eng->GetCurr(1,stop[0],i%turn,start[2]);
 			//z-current
-			if (m_stop_inside[0] && m_stop_inside[1] && !closed)
+			if (m_stop_inside[0] && m_stop_inside[1] && ends)
 				for (unsigned int i=start[2]+1; i<=stop[2]; ++i)
-					current+=Eng->GetCurr(2,stop[0],stop[1],i);
+					current+=Eng->GetCurr(2,stop[0],stopY,i);
 			//y-current
 			if (m_start_inside[0] && m_stop_inside[2])
-				for (unsigned int i=startY; i<=stop[1]; ++i)
-					current-=Eng->GetCurr(1,start[0],i,stop[2]);
+				for (unsigned int i=start[1]+1; i<=stop[1]; ++i)
+					current-=Eng->GetCurr(1,start[0],i%turn,stop[2]);
 			//z-current
-			if (m_start_inside[0] && m_start_inside[1] && !closed)
+			if (m_start_inside[0] && m_start_inside[1] && ends)
 				for (unsigned int i=start[2]+1; i<=stop[2]; ++i)
-					current-=Eng->GetCurr(2,start[0],start[1],i);
+					current-=Eng->GetCurr(2,start[0],startY,i);
 			break;
 		case 1:
 			//z-current
@@ -147,21 +163,21 @@ double ProcessCurrent::CalcIntegral()
 			break;
 		case 2:
 			//x-current
-			if (m_start_inside[1] && m_start_inside[2] && !closed)
+			if (m_start_inside[1] && m_start_inside[2] && ends)
 				for (unsigned int i=start[0]+1; i<=stop[0]; ++i)
-					current+=Eng->GetCurr(0,i,start[1],start[2]);
+					current+=Eng->GetCurr(0,i,startY,start[2]);
 			//y-current
 			if (m_stop_inside[0] && m_start_inside[2])
-				for (unsigned int i=startY; i<=stop[1]; ++i)
-					current+=Eng->GetCurr(1,stop[0],i,start[2]);
+				for (unsigned int i=start[1]+1; i<=stop[1]; ++i)
+					current+=Eng->GetCurr(1,stop[0],i%turn,start[2]);
 			//x-current
-			if (m_stop_inside[1] && m_stop_inside[2] && !closed)
+			if (m_stop_inside[1] && m_stop_inside[2] && ends)
 				for (unsigned int i=start[0]+1; i<=stop[0]; ++i)
-					current-=Eng->GetCurr(0,i,stop[1],stop[2]);
+					current-=Eng->GetCurr(0,i,stopY,stop[2]);
 			//y-current
 			if (m_start_inside[0] && m_stop_inside[2])
-				for (unsigned int i=startY; i<=stop[1]; ++i)
-					current-=Eng->GetCurr(1,start[0],i,stop[2]);
+				for (unsigned int i=start[1]+1; i<=stop[1]; ++i)
+					current-=Eng->GetCurr(1,start[0],i%turn,stop[2]);
 			break;
 		default:
 			//this cannot happen...

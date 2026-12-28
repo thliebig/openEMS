@@ -1772,9 +1772,24 @@ double Operator::SetLumpedEdge(int n, const unsigned int pos[3], double C, doubl
 	return GetEC(EC_CAP, n, pos);
 }
 
-int Operator::SnapLumpedBox(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop) const
+int Operator::SnapLumpedBox(const double* start, const double* stop, int ny, unsigned int* uiStart, unsigned int* uiStop) const
 {
-	return SnapBox2Mesh(start, stop, uiStart, uiStop, false, true);
+	int dim = Operator::SnapBox2Mesh(start, stop, uiStart, uiStop, false, true);
+	if (dim<0)
+		return dim;
+	for (int n=0; n<3; ++n)
+	{
+		if ((n==ny) || (uiStop[n]==uiStart[n]))
+			continue;
+		// a box that only touches the range of a line does not have it, whatever the rounding; an end may be far outside
+		const double tol = 1e-6*std::min(fabs(stop[n]-start[n]), discLines[n][numLines[n]-1]-discLines[n][0]);
+		bool inside;
+		uiStart[n] = SnapToMeshLine(n, std::min(start[n],stop[n])+tol, inside, false, true);
+		uiStop[n] = SnapToMeshLine(n, std::max(start[n],stop[n])-tol, inside, false, true);
+		if (uiStop[n]==uiStart[n])
+			--dim;
+	}
+	return dim;
 }
 
 int Operator::GetLumpedEdges(CSPrimBox* box, int n, std::vector<std::vector<LumpedEdge>>& planes, std::vector<LumpedEdge>& caps) const
@@ -1783,7 +1798,7 @@ int Operator::GetLumpedEdges(CSPrimBox* box, int n, std::vector<std::vector<Lump
 	caps.clear();
 	unsigned int start[3], stop[3];
 	// snap to the native coordinate system
-	const int dim = SnapLumpedBox(box->GetStartCoord()->GetCoords(m_MeshType), box->GetStopCoord()->GetCoords(m_MeshType), start, stop);
+	const int dim = SnapLumpedBox(box->GetStartCoord()->GetCoords(m_MeshType), box->GetStopCoord()->GetCoords(m_MeshType), n, start, stop);
 	if (dim<=0)
 		return dim;
 

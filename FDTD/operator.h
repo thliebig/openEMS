@@ -196,6 +196,7 @@ public:
 
 	//! Snap a given box to the FDTD mesh
 	virtual int SnapBox2Mesh(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop, bool dualMesh=false, bool fullMesh=false, int SnapMethod=0, bool* bStartIn=NULL, bool* bStopIn=NULL) const;
+	virtual int SnapLumpedBox(const double* start, const double* stop, int ny, unsigned int* uiStart, unsigned int* uiStop) const;
 
 	//! Snap a given line to the operator mesh
 	/*!
@@ -403,8 +404,6 @@ protected:
 	  \return the dimension of the snapped box, see SnapBox2Mesh()
 	  */
 	int GetLumpedEdges(CSPrimBox* box, int n, std::vector<std::vector<LumpedEdge>>& planes, std::vector<LumpedEdge>& caps) const;
-	//! Snap the box of a lumped element to the mesh; across the end of a closed mesh \a uiStop goes on past its last line
-	virtual int SnapLumpedBox(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop) const;
 
 	//! Condition to determine if this is a lumped RC, to invoke Calc_LumpedElements
 	virtual bool IsLEparRC(const CSPropLumpedElement* const p_prop);

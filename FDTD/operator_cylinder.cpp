@@ -390,6 +390,17 @@ int Operator_Cylinder::SnapBox2Mesh(const double* start, const double* stop, uns
 	double a_min = GetDiscLine(1,0);
 	double a_max = GetDiscLine(1,GetNumberOfLines(1,fullMesh)-1);
 
+	if (CC_closedAlpha && !fullMesh && (start[1]==stop[1]))
+	{
+		// no size in alpha: it has a line, also past the last one
+		const double l_start[3] = {start[0], a_min, start[2]};
+		const double l_stop[3]  = {stop[0] , a_min, stop[2] };
+		const int dim = Operator::SnapBox2Mesh(l_start, l_stop, uiStart, uiStop, dualMesh, fullMesh, SnapMethod, bStartIn, bStopIn);
+		bool inside;
+		uiStart[1] = uiStop[1] = SnapToMeshLine(1, start[1], inside, dualMesh);
+		return dim;
+	}
+
 	double a_size = stop[1] - start[1];
 	double a_center = FitToAlphaRange(0.5*(stop[1]+start[1]));
 	double a_start = a_center-a_size/2;
@@ -420,17 +431,19 @@ int Operator_Cylinder::SnapBox2Mesh(const double* start, const double* stop, uns
 	return Operator::SnapBox2Mesh(l_start, l_stop, uiStart, uiStop, dualMesh, fullMesh, SnapMethod, bStartIn, bStopIn);
 }
 
-int Operator_Cylinder::SnapLumpedBox(const double* start, const double* stop, unsigned int* uiStart, unsigned int* uiStop) const
+int Operator_Cylinder::SnapLumpedBox(const double* start, const double* stop, int ny, unsigned int* uiStart, unsigned int* uiStop) const
 {
 	const double a_min = discLines[1][0], a_max = discLines[1][numLines[1]-1];
 	double l_start[3] = {start[0], a_min, start[2]};
 	double l_stop[3]  = {stop[0] , a_min, stop[2] };
 	if (CC_closedAlpha)
 	{
-		const int dim = Operator::SnapBox2Mesh(l_start, l_stop, uiStart, uiStop, false, true);
+		const int dim = Operator::SnapLumpedBox(l_start, l_stop, ny, uiStart, uiStop);
 		if (dim<0)
 			return dim;
-		SnapClosedRange(1, start[1], stop[1], uiStart[1], uiStop[1]);
+		const double size = fabs(stop[1]-start[1]);
+		const double tol = ((ny!=1) && (size<2*PI-1e-6)) ? 1e-6*size : 0;   // see Operator::SnapLumpedBox()
+		SnapClosedRange(1, std::min(start[1],stop[1])+tol, std::max(start[1],stop[1])-tol, uiStart[1], uiStop[1]);
 		return dim + (uiStop[1]>uiStart[1]);
 	}
 
@@ -452,7 +465,7 @@ int Operator_Cylinder::SnapLumpedBox(const double* start, const double* stop, un
 	}
 	l_start[1] = a_start;
 	l_stop[1] = a_stop;
-	return Operator::SnapBox2Mesh(l_start, l_stop, uiStart, uiStop, false, true);
+	return Operator::SnapLumpedBox(l_start, l_stop, ny, uiStart, uiStop);
 }
 
 bool Operator_Cylinder::CalcPEC()
