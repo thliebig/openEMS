@@ -216,14 +216,7 @@ void Operator_Ext_SurfaceImpedance::SetBranches(size_t i, int n, const unsigned 
 	m_Op->GetECPair(0, n, pos, C0, G0);
 	const double ec[4] = {C0 + dT*dT/4.0*sumInvL, G0 + G, 0, 0};
 	m_Op->SetEC(n, pos, (1u<<Operator::EC_CAP) | (1u<<Operator::EC_CON), ec);
-	// the coefficients of the current stay as they are, with the boundary conditions
-	const FDTD_FLOAT ii = m_Op->GetII(n,pos[0],pos[1],pos[2]), iv = m_Op->GetIV(n,pos[0],pos[1],pos[2]);
-	unsigned int p[3] = {pos[0], pos[1], pos[2]};
-	m_Op->Calc_ECOperatorPos(n, p);
-	if (m_Op->GetII(n,pos[0],pos[1],pos[2])!=ii)
-		m_Op->SetII(n,pos[0],pos[1],pos[2], ii);
-	if (m_Op->GetIV(n,pos[0],pos[1],pos[2])!=iv)
-		m_Op->SetIV(n,pos[0],pos[1],pos[2], iv);
+	m_Op->Calc_ECVoltagePos(n, pos);
 
 	for (int o=0; o<m_Order; ++o)
 	{

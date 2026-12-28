@@ -603,6 +603,30 @@ class Test_Run(unittest.TestCase):
         self.fdtd.Run('sim', verbose=0)
         self.assertGreater(tiny*np.float32(2), 0)
 
+    def test_hard_magnetic_source(self):
+        # the field of the source is its signal, also where an extension has changed the edge at the same node
+        def source(name, add=None):
+            csx = ContinuousStructure()
+            csx.GetGrid().SetDeltaUnit(1e-3)
+            for ny in 'xyz':
+                csx.GetGrid().AddLine(ny, np.arange(9))
+            self.fdtd.SetCSX(csx)
+            csx.AddExcitation('source', exc_type=3, exc_val=[0, 0, 1]).AddBox([4.4, 4.4, 3.9], [4.6, 4.6, 4.1])
+            csx.AddDump('Ht', dump_type=1, dump_mode=0, file_type=1).AddBox([4.5, 4.5, 4.5], [4.5, 4.5, 4.5])
+            if add:
+                add(csx)
+            self.fdtd.Run(os.path.join(self.tmp.name, name), verbose=0)
+            with h5py.File('Ht.h5', 'r') as h:
+                return np.array([h['FieldData/TD'][k][2].item() for k in sorted(h['FieldData/TD'])])
+        self.fdtd.SetGaussExcite(10e9, 9e9)
+        self.fdtd.SetNumberOfTimeSteps(100)
+        signal = source('alone')
+        self.assertAlmostEqual(np.abs(signal).max(), 1, delta=0.05)   # the dump is at the source
+        for name, add in (('element', lambda csx: csx.AddLumpedElement('e', ny='z', caps=False, R=50, L=1e-9, LEtype=1).AddBox([4, 4, 4], [4, 4, 5])),
+                          ('sheet', lambda csx: csx.AddConductingSheet('c', conductivity=1e4, thickness=1e-5).AddBox([2, 4, 2], [7, 4, 7]))):
+            with self.subTest(name):
+                np.testing.assert_allclose(source(name, add), signal, atol=1e-6)
+
     def test_mur_boundaries_that_meet(self):
         # where two Mur walls meet, E along the shared line must be close to E one cell further
         # on the wall

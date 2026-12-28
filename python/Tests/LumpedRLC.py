@@ -23,6 +23,7 @@ Test cases
 7. Series   RL in a microstrip gap — the fields must not grow again long after the pulse (#241)
 8. Lumped ports of exactly one cell width, on a mesh with rounded coordinates; a current
    probe that ends far outside the mesh
+9. Series   RL beside a PMC wall at the upper end of y — the mirror image of one at the lower end
 
 Pass criteria
 -------------
@@ -31,6 +32,7 @@ Non-resonant   : |Z_measured − Z_analytic| / |Z_analytic| < 10 % at spot freqs
 Long run       : port voltage in the last quarter of 30000 timesteps < 1e-4 of its peak
 Port width     : voltage / current of the port within 1 % of its R; the current does not depend
                  on how far the box of a probe reaches outside the mesh, within 1e-5
+PMC wall       : voltages of the element and its mirror image differ by less than 0.1 % of the peak
 
 (c) 2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 """
@@ -339,6 +341,34 @@ print('  R = ' + ', '.join('{:.2f}'.format(R) for R in R_port) + ' Ohm (50)')
 assert np.max(np.abs(np.array(R_port)/50 - 1)) < 0.01, 'FAIL [Port width]: a port of 50 Ohm has {} Ohm'.format(R_port)
 assert err_far < 1e-5, 'FAIL [Port width]: the current of a box that ends far outside the mesh is {:.0f} % off'.format(100*err_far)
 print('  PASS [Port width]')
+
+# ---------------------------------------------------------------------------
+# Test 9: Series RL on the mesh line next to a PMC wall: the wall has no hole
+#         behind the element, at the upper end of y as at the lower one.
+# ---------------------------------------------------------------------------
+def run_pmc(Sim_Path, upper):
+    FDTD = openEMS(NrTS=1000, EndCriteria=0)
+    FDTD.SetGaussExcite(15e9, 14e9)
+    FDTD.SetBoundaryCond(['PEC', 'PEC', 'PEC', 'PMC', 'PEC', 'PEC'] if upper else ['PEC', 'PEC', 'PMC', 'PEC', 'PEC', 'PEC'])
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    CSX.GetGrid().SetDeltaUnit(unit)
+    for n in 'xyz':
+        CSX.GetGrid().AddLine(n, np.arange(10))
+    y = lambda line: line if upper else 9 - line
+    element = CSX.AddLumpedElement('ser_rl', ny='z', caps=False, R=50, L=1e-9, LEtype=1)
+    element.AddBox([4, y(8), 4], [4, y(8), 5])
+    element.AddBox([2, y(9), 4], [2, y(9), 5])   # on the wall itself: without effect
+    CSX.AddExcitation('source', exc_type=0, exc_val=[0, 0, 1]).AddBox([3, y(6), 3], [3, y(6), 4])
+    CSX.AddProbe('ut', p_type=0).AddBox([4, y(8), 4], [4, y(8), 5])
+    FDTD.Run(Sim_Path, cleanup=True)
+    return np.loadtxt(os.path.join(Sim_Path, 'ut'), comments='%')[:, 1]
+
+print('Test 9: Series RL beside a PMC wall ...')
+u_upper, u_lower = [run_pmc(os.path.join(tempfile.gettempdir(), 'LRLC_pmc'), upper) for upper in (True, False)]
+err = np.max(np.abs(u_upper - u_lower)) / np.max(np.abs(u_lower))
+assert err < 1e-3, 'FAIL [Series RL beside a PMC wall]: the voltage differs by {:.1f} % from that of the mirror image'.format(100*err)
+print('  PASS [Series RL beside a PMC wall]: difference to the mirror image {:.1e}'.format(err))
 
 print('\nAll lumped RLC tests PASSED')
 

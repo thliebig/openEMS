@@ -45,9 +45,10 @@ public:
 	//! Build the extension, once the operator has its coefficients
 	/*!
 		An extension reads the operator's circuit values with Operator::GetEC() and changes those of a node
-		with Operator::SetEC(), all values of an edge in one call; it must call Operator::Calc_ECOperatorPos()
-		for the node afterwards, or Operator::FreezeCoeffs() before to keep its coefficients: the CPU and GPU
-		engines compute the coefficients from the circuit values when read.
+		with Operator::SetEC(), all values of an edge in one call; it must call Operator::Calc_ECVoltagePos()
+		for the edge afterwards, or Operator::FreezeCoeffs() before to keep its coefficients: the CPU and GPU
+		engines compute the coefficients from the circuit values when read. Operator::Calc_ECOperatorPos()
+		would undo the magnetic boundary conditions.
 	*/
 	virtual bool BuildExtension() {return true;}
 

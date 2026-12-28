@@ -319,7 +319,7 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 								v_uq.push_back(0.0);
 								v_xq.push_back(1.0);
 
-								m_Op->Calc_ECOperatorPos(dir,pos);
+								m_Op->Calc_ECVoltagePos(dir,pos);
 
 								v_dir.push_back(dir);
 
@@ -364,7 +364,7 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 								v_uq.push_back(Zc/b0);
 								v_xq.push_back((dR + Zc)/b0);
 
-								m_Op->Calc_ECOperatorPos(dir,pos);
+								m_Op->Calc_ECVoltagePos(dir,pos);
 
 								v_dir.push_back(dir);
 

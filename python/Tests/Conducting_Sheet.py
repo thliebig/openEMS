@@ -31,6 +31,9 @@
  PEC wall, against the same strip of PEC: 25 Ohm. Metal across 2 mm of it shorts
  5 Ohm, whatever has the higher priority. Within 2 %.
 
+ Half of a symmetric model with a PMC wall across the sheet gives the same voltage as
+ all of it. Within 1e-4.
+
  Tested with
   - python 3.13
   - openEMS v0.0.37+
@@ -171,6 +174,35 @@ assert abs(R_strip[0]/25 - 1) < 0.02, f'FAIL [Strip]: {R_strip[0]:.2f} Ohm, expe
 for name, R in zip(('metal', 'body'), R_short):
     assert abs(R/5 - 1) < 0.02, f'FAIL [Strip]: the {name} shorts {R:.2f} Ohm, expected 5 Ohm +/- 2 %'
 print('PASS [Strip]')
+
+
+### Half of a symmetric model, with a PMC wall
+def run_symmetric(half):
+    """ The voltage below a sheet at x < 0, symmetric to x = 0; the PMC wall is in the middle of the last cell """
+    FDTD = openEMS(NrTS=3000, EndCriteria=0)
+    FDTD.SetGaussExcite(10e9, 9e9)
+    FDTD.SetBoundaryCond(['PEC', 'PMC' if half else 'PEC'] + ['PEC']*4)
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(unit)
+    mesh.AddLine('x', np.arange(0, 11 if half else 20) - 9.5)
+    mesh.AddLine('y', np.arange(0, 13))
+    mesh.AddLine('z', np.arange(0, 9))
+    CSX.AddConductingSheet('sheet', conductivity=1e4, thickness=1e-5).AddBox([-3.5, 0, 4], [3.5, 8, 4])
+    for s in (-1, 1)[:1 if half else 2]:
+        CSX.AddExcitation(f'src{s}', exc_type=0, exc_val=[0, 0, 1]).AddBox([2.5*s, 4, 0], [2.5*s, 4, 4])
+    CSX.AddProbe('u_sheet', p_type=0).AddBox([-0.5, 6, 0], [-0.5, 6, 4])
+    Sim_Path = os.path.join(tempfile.gettempdir(), 'CondSheet_Symmetric')
+    FDTD.Run(Sim_Path, cleanup=True)
+    return np.loadtxt(os.path.join(Sim_Path, 'u_sheet'), comments='%')[:, 1]
+
+
+full, half = run_symmetric(False), run_symmetric(True)
+err = np.max(np.abs(half - full)) / np.max(np.abs(full))
+print(f'half a model with a PMC wall: {err:.1e}')
+assert err < 1e-4, f'FAIL [PMC wall]: the voltage is {err:.1e} off, expected < 1e-4'
+print('PASS [PMC wall]')
 
 print('PASS')
 

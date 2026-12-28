@@ -293,7 +293,7 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 					Lmin = L2;
 				const double ec[4] = {dT*dT/4.0*(16.0/Lmin + 1/L1 + 1/L2), G, 0, 0};
 				m_Op->SetEC(n, pos, (1u<<Operator::EC_CAP) | (1u<<Operator::EC_CON), ec);
-				m_Op->Calc_ECOperatorPos(n,pos);
+				m_Op->Calc_ECVoltagePos(n,pos);
 
 				v_int_ADE[0][n][i]=(2.0*L1-dT*R1)/(2.0*L1+dT*R1);
 				v_ext_ADE[0][n][i]=dT/(L1+dT*R1/2.0)*m_Op->GetVI(n,pos[0],pos[1],pos[2]);

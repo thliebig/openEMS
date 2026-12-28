@@ -117,6 +117,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   had no loss there.
 - A conducting sheet on the axis of a closed cylindrical mesh, e.g. a thin wire,
   had no effect there. It is metal now, without loss.
+- A conducting sheet or a lumped RLC element (series, or parallel with an L) at
+  a PMC wall, mostly at the upper end of the mesh, gave wrong fields, up to more
+  than 100 % off: the wall did not work next to them. The same for a hard
+  magnetic source (`exc_type=3`) next to one.
 - A conducting sheet with other metal on it had too much resistance in the
   cells beside that metal.
 - Lumped elements inside a lossy or dispersive material or on a conducting

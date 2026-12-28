@@ -1100,6 +1100,17 @@ void Operator::Calc_ECOperatorPos(int n, unsigned int* pos)
 	SetIV(n,pos[0],pos[1],pos[2], curl);
 }
 
+void Operator::Calc_ECVoltagePos(int n, const unsigned int pos[3])
+{
+	const FDTD_FLOAT ii = GetII(n,pos[0],pos[1],pos[2]), iv = GetIV(n,pos[0],pos[1],pos[2]);
+	unsigned int p[3] = {pos[0], pos[1], pos[2]};
+	Calc_ECOperatorPos(n, p);
+	if (GetII(n,pos[0],pos[1],pos[2])!=ii)
+		SetII(n,pos[0],pos[1],pos[2], ii);
+	if (GetIV(n,pos[0],pos[1],pos[2])!=iv)
+		SetIV(n,pos[0],pos[1],pos[2], iv);
+}
+
 void Operator::GetECGeometry(int n, bool dual, const unsigned int pos[3], double& area, double& delta) const
 {
 	delta = GetEdgeLength(n, pos, dual);
