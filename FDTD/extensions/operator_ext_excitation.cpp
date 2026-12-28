@@ -23,6 +23,8 @@
 #include "CSPrimCurve.h"
 #include "CSPropExcitation.h"
 
+#include <set>
+
 using std::cout;
 using std::cerr;
 using std::endl;
@@ -249,6 +251,7 @@ bool Operator_Ext_Excitation::BuildExtension()
 			CSPrimCurve* curv = prim->ToCurve();
 			if (curv)
 			{
+				std::set<size_t> edges;
 				for (size_t i=1; i<curv->GetNumberOfPoints(); ++i)
 				{
 					curv->GetPoint(i-1,p1,m_Op->m_MeshType);
@@ -262,10 +265,12 @@ bool Operator_Ext_Excitation::BuildExtension()
 						pos[0] = path.posPath[0].at(t);
 						pos[1] = path.posPath[1].at(t);
 						pos[2] = path.posPath[2].at(t);
+						if (!edges.insert(3*m_Op->GetECIndex(pos)+n).second)
+							continue;    // two legs of a curve can share an edge at their corner
 						m_Op->GetYeeCoords(n,pos,volt_coord,false);
 						if (elec!=NULL)
 						{
-							if ((elec->GetActiveDir(n)) && (pos[n]<numLines[n]-1) && !m_Op->IsSourceTaken(n,pos) && ( (elec->GetExcitType()==0) || (elec->GetExcitType()==1) ))
+							if (elec->GetEnabled() && (elec->GetActiveDir(n)) && (pos[n]<numLines[n]-1) && !m_Op->IsSourceTaken(n,pos) && ( (elec->GetExcitType()==0) || (elec->GetExcitType()==1) ))
 							{
 								amp = elec->GetWeightedExcitation(n,volt_coord)*m_Op->GetEdgeLength(n,pos);
 								if (amp!=0)

@@ -183,7 +183,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   radius. The same for a source along a curve.
 - On a Cartesian mesh a metal curve (a thin wire) or a source along a curve could
   have a gap, mostly where the cells differ in size, e.g. on a graded mesh. Such
-  a source could also excite the same edge twice at its end.
+  a source could also excite the same edge twice, at its end or at a corner.
+- A source along a curve was also excited if it was disabled.
 - The far field (NF2FF) of a box around the whole axis of a closed cylindrical
   mesh missed one alpha cell: with 32 alpha lines the radiated power was up to
   5 % and the directivity 0.15 dB too low. Fields recorded by an older version

@@ -638,24 +638,31 @@ static void TestSource()
 			check(count(curve[k], 4, 4, 2*k, true)==4*k, std::string("source on a curve next to a ") + names[kind]);
 		}
 	}
-	// every curve of a source counts, each edge once
+	// every curve of a source counts, each edge once, but none of a disabled source
+	const std::vector<std::vector<std::array<double,3> > > curves = {
+		{{{-3, 0, -2}}, {{-3, 0, 2}}},
+		{{{8, 0, 6}}, {{-5, 0, 6}}, {{8, 7.4, 6}}},      // both legs run along the same edge at the corner
+		{{{3, 0, 10}}, {{3, 0, 14}}},                    // ends outside of the mesh
+		{{{0, -5, -2}}, {{0, -5, 2}}}};                  // of the disabled source
 	Model some;
-	CSPropExcitation* source = new CSPropExcitation(some.csx.GetParameterSet());
-	some.csx.AddProperty(source);
-	source->SetExcitType(0);
-	for (int n=0; n<3; ++n)
-		source->SetExcitation(1, n);
-	double curves[3][2][3] = {{{-3, 0, -2}, {-3, 0, 2}}, {{-3.51, 3.604, 5.937}, {6.466, 9.506, -4.696}},
-							  {{3, 0, 10}, {3, 0, 14}}};      // the last one ends outside of the mesh
-	for (auto& p : curves)
+	CSPropExcitation* sources[2];
+	for (CSPropExcitation*& source : sources)
 	{
-		CSPrimCurve* curve = new CSPrimCurve(some.csx.GetParameterSet(), source);
-		curve->AddPoint(p[0]);
-		curve->AddPoint(p[1]);
+		some.csx.AddProperty(source = new CSPropExcitation(some.csx.GetParameterSet()));
+		source->SetExcitType(0);
+		for (int n=0; n<3; ++n)
+			source->SetExcitation(1, n);
+	}
+	sources[1]->SetEnabled(false);
+	for (size_t k=0; k<curves.size(); ++k)
+	{
+		CSPrimCurve* curve = new CSPrimCurve(some.csx.GetParameterSet(), sources[k<3 ? 0 : 1]);
+		for (std::array<double,3> p : curves[k])
+			curve->AddPoint(p.data());
 	}
 	Excitation exc;
 	std::unique_ptr<Operator> op = Setup(some, exc, false);
-	check(op && op->GetExcitationExtension() && (op->GetExcitationExtension()->GetVoltCount()==4+27+2), "a source of three curves");
+	check(op && op->GetExcitationExtension() && (op->GetExcitationExtension()->GetVoltCount()==4+32+2), "sources along curves");
 	// drawn on the metal (the planes 5 and 6) it stays, only the plane 4 is taken
 	Model on, border;
 	on.Box(on.metal, 10, 4.4, 8, -6, 6, -6, 6);
