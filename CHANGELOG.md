@@ -162,6 +162,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - A delayed excitation injected its first sample before the delay.
 - Lumped RLC elements (series, or parallel with an L and no C) could turn the
   fields into NaN at random with any excitation but the Gaussian pulse (#255).
+- A series lumped RLC element in small mesh cells, e.g. a decoupling capacitor on
+  a finely meshed board, had a wrong impedance or made the fields grow.
 - A sine excitation could miss its frequency slightly and never reach the
   steady state.
 - Python: a second `Run()` in the same script printed the timestep and other

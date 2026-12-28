@@ -68,20 +68,19 @@ protected:
 	FDTD_FLOAT		*v_RLC_i2v;
 
 	// Series circuit coefficients
-	// Vd[n] = Y - share*Y, Y = V + vv1*Vd[n-1] + vv2*Vd[n-2] + vj1*J[n-1] + vj2*J[n-2], V the engine's update,
-	// share = x/(1 + x) with x = jv0*dT/(2 Cd). Not the factor 1/(1 + x): (1 + x) times it must be 1, or the
-	// element gains or loses energy every timestep, and near 1 a float misses that by up to 3e-8
+	// The states are the voltage U of the capacitor and X = 2L/dT*J of the inductor. With the
+	// engine's update V, D = Vd[n-1] - 2*U[n-1] and W = D + 2*X[n-1], the element
+	// (b0 = 2L/dT + R + dT/2C) and its mesh cell (k = dT/2Cd) share the voltage V + W like two
+	// resistors in series:
+	//   q     = b0/(b0 + k)*(V + W) = Vd[n] + W,   V - Vd[n] = k/(b0 + k)*(V + W)
+	//   U[n]  = U[n-1] + uq*q
+	//   X[n]  = X[n-1] + d - xq*q,   d = Vd[n] + D = q - 2*X[n-1]
+	// Only the smaller share is calculated with its factor: share is k/(b0 + k), or -b0/(b0 + k)
+	// for b0 < k. As a difference of two large voltages it would be lost in a float.
+	// 0 <= uq <= xq <= 1, after rounding, too: always the factors of a circuit without a source
 	FDTD_FLOAT		*v_RLC_share;
-	FDTD_FLOAT		*v_RLC_vv1;
-	FDTD_FLOAT		*v_RLC_vv2;
-	FDTD_FLOAT		*v_RLC_vj1;
-	FDTD_FLOAT		*v_RLC_vj2;
-	// J[n] = jv0*Vd[n] + jv1*Vd[n-1] + jv2*Vd[n-2] + jj1*J[n-1] + jj2*J[n-2]
-	FDTD_FLOAT		*v_RLC_jv0;
-	FDTD_FLOAT		*v_RLC_jv1;
-	FDTD_FLOAT		*v_RLC_jv2;
-	FDTD_FLOAT		*v_RLC_jj1;
-	FDTD_FLOAT		*v_RLC_jj2;
+	FDTD_FLOAT		*v_RLC_uq;
+	FDTD_FLOAT		*v_RLC_xq;
 
 	// Additional containers
 	int				*v_RLC_dir;

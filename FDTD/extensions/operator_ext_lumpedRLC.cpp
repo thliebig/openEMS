@@ -42,15 +42,8 @@ Operator_Ext_LumpedRLC::Operator_Ext_LumpedRLC(Operator* op) : Operator_Extensio
 
 	// Series circuit coefficients
 	v_RLC_share	= NULL;
-	v_RLC_vv1	= NULL;
-	v_RLC_vv2	= NULL;
-	v_RLC_vj1	= NULL;
-	v_RLC_vj2	= NULL;
-	v_RLC_jv0	= NULL;
-	v_RLC_jv1	= NULL;
-	v_RLC_jv2	= NULL;
-	v_RLC_jj1	= NULL;
-	v_RLC_jj2	= NULL;
+	v_RLC_uq	= NULL;
+	v_RLC_xq	= NULL;
 
 	// Additional containers
 	v_RLC_dir = NULL;
@@ -63,8 +56,7 @@ Operator_Ext_LumpedRLC::Operator_Ext_LumpedRLC(Operator* op, Operator_Ext_Lumped
 {
 	RLC_count = 0;
 	v_RLC_ilv = NULL; v_RLC_i2v = NULL;
-	v_RLC_share = NULL; v_RLC_vv1 = NULL; v_RLC_vv2 = NULL; v_RLC_vj1 = NULL; v_RLC_vj2 = NULL;
-	v_RLC_jv0 = NULL; v_RLC_jv1 = NULL; v_RLC_jv2 = NULL; v_RLC_jj1 = NULL; v_RLC_jj2 = NULL;
+	v_RLC_share = NULL; v_RLC_uq = NULL; v_RLC_xq = NULL;
 	v_RLC_dir = NULL;
 	v_RLC_pos = NULL;
 }
@@ -79,15 +71,8 @@ Operator_Ext_LumpedRLC::~Operator_Ext_LumpedRLC()
 
 		// Series circuit coefficients
 		delete[] v_RLC_share;
-		delete[] v_RLC_vv1;
-		delete[] v_RLC_vv2;
-		delete[] v_RLC_vj1;
-		delete[] v_RLC_vj2;
-		delete[] v_RLC_jv0;
-		delete[] v_RLC_jv1;
-		delete[] v_RLC_jv2;
-		delete[] v_RLC_jj1;
-		delete[] v_RLC_jj2;
+		delete[] v_RLC_uq;
+		delete[] v_RLC_xq;
 
 		// Additional containers
 		delete[] v_RLC_dir;
@@ -126,15 +111,8 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 	std::vector<double>	v_i2v;
 
 	std::vector<double>	v_share;
-	std::vector<double>	v_vv1;
-	std::vector<double>	v_vv2;
-	std::vector<double>	v_vj1;
-	std::vector<double>	v_vj2;
-	std::vector<double>	v_jv0;
-	std::vector<double>	v_jv1;
-	std::vector<double>	v_jv2;
-	std::vector<double>	v_jj1;
-	std::vector<double>	v_jj2;
+	std::vector<double>	v_uq;
+	std::vector<double>	v_xq;
 
 	// Lumped RLC parameters
 	double R, L, C;
@@ -149,15 +127,8 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 	v_i2v.clear();
 
 	v_share.clear();
-	v_vv1.clear();
-	v_vv2.clear();
-	v_vj1.clear();
-	v_vj2.clear();
-	v_jv0.clear();
-	v_jv1.clear();
-	v_jv2.clear();
-	v_jj1.clear();
-	v_jj2.clear();
+	v_uq.clear();
+	v_xq.clear();
 
 	// Obtain from CSX (continuous structure) all the lumped RLC properties
 	// Properties are material properties, not the objects themselves
@@ -305,37 +276,12 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 						dG = (std::isnan(R) || R == 0.0) ? 0.0 : (1.0/R)*Ncells_0/Npar,
 						dC = std::isnan(C) ? 0.0 : C*Ncells_0/Npar;
 
-				// Series ADE, the current J of the element (trapezoidal rule):
-				//   J[n] = jv0*Vd[n] + jv1*Vd[n-1] + jv2*Vd[n-2] + jj1*J[n-1] + jj2*J[n-2]
-				// computed only for SERIES to avoid a division by zero when dC == 0.
-				double jv0 = 0.0, jv1 = 0.0, jv2 = 0.0, jj1 = 0.0, jj2 = 0.0;
-				if (lumpedType == CSPropLumpedElement::SERIES)
-				{
-					if (dC == 0.0)
-					{
-						// RL: (2L/dT + R)*J[n] - (2L/dT - R)*J[n-1] = Vd[n] + Vd[n-1]. Not the
-						// difference of two timesteps of it (the RLC form below with C -> inf):
-						// that has a second root at z = 1, which the float coefficients and
-						// their rounding errors turn into a slow growth of the fields, with any
-						// R > 0 into an exponential one (#241).
-						const double b0 = 2.0*dL/dT + dR;
-						jv0 = 1.0/b0;
-						jv1 = 1.0/b0;
-						jj1 = (2.0*dL/dT - dR)/b0;
-					}
-					else
-					{
-						// RLC: b0*J[n] + b1*J[n-1] + b2*J[n-2] = Vd[n] - Vd[n-2]
-						const double b0 = 2.0*dL/dT + dR + dT/(2.0*dC);
-						const double b1 = dT/dC - 4.0*dL/dT;
-						const double b2 = 2.0*dL/dT - dR + dT/(2.0*dC);
-						jv0 = 1.0/b0;
-						jv2 = -1.0/b0;
-						jj1 = -b1/b0;
-						jj2 = -b2/b0;
-					}
-				}
-
+				// Series ADE, the current J of the element and the voltage U of its capacitor
+				// (trapezoidal rule):
+				//   (2L/dT + R + dT/2C)*(J[n] + J[n-1]) = Vd[n] + Vd[n-1] - 2*U[n-1] + 4L/dT*J[n-1]
+				//   U[n] - U[n-1] = dT/2C*(J[n] + J[n-1])
+				const double Zc = (dC == 0.0) ? 0.0 : dT/(2.0*dC);
+				const double b0 = 2.0*dL/dT + dR + Zc;
 
 				double Zmin, Zcd_min;
 				bool smallC = false;
@@ -380,15 +326,8 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 									v_ilv.push_back((L > 0) ? dT/dL : 0.0);
 
 									v_share.push_back(0.0);
-									v_vv1.push_back(0.0);
-									v_vv2.push_back(0.0);
-									v_vj1.push_back(0.0);
-									v_vj2.push_back(0.0);
-									v_jv0.push_back(0.0);
-									v_jv1.push_back(0.0);
-									v_jv2.push_back(0.0);
-									v_jj1.push_back(0.0);
-									v_jj2.push_back(0.0);
+									v_uq.push_back(0.0);
+									v_xq.push_back(1.0);
 
 									m_Op->Calc_ECOperatorPos(dir,pos);
 
@@ -424,16 +363,9 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 									// node takes Cd*(Vd[n]-Vd[n-1])/dT = I - (J[n]+J[n-1])/2, with
 									// J[n] from above
 									const double k = 0.5*dT/Cd;
-									v_share.push_back(k*jv0/(1.0 + k*jv0));
-									v_vv1.push_back(-k*jv1);
-									v_vv2.push_back(-k*jv2);
-									v_vj1.push_back(-k*(jj1 + 1.0));
-									v_vj2.push_back(-k*jj2);
-									v_jv0.push_back(jv0);
-									v_jv1.push_back(jv1);
-									v_jv2.push_back(jv2);
-									v_jj1.push_back(jj1);
-									v_jj2.push_back(jj2);
+									v_share.push_back(((b0 < k) ? -b0 : k)/(b0 + k));
+									v_uq.push_back(Zc/b0);
+									v_xq.push_back((dR + Zc)/b0);
 
 									m_Op->Calc_ECOperatorPos(dir,pos);
 
@@ -516,15 +448,8 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 
 		// Series circuit coefficients
 		v_RLC_share = new FDTD_FLOAT[RLC_count];
-		v_RLC_vv1 = new FDTD_FLOAT[RLC_count];
-		v_RLC_vv2 = new FDTD_FLOAT[RLC_count];
-		v_RLC_vj1 = new FDTD_FLOAT[RLC_count];
-		v_RLC_vj2 = new FDTD_FLOAT[RLC_count];
-		v_RLC_jv0 = new FDTD_FLOAT[RLC_count];
-		v_RLC_jv1 = new FDTD_FLOAT[RLC_count];
-		v_RLC_jv2 = new FDTD_FLOAT[RLC_count];
-		v_RLC_jj1 = new FDTD_FLOAT[RLC_count];
-		v_RLC_jj2 = new FDTD_FLOAT[RLC_count];
+		v_RLC_uq = new FDTD_FLOAT[RLC_count];
+		v_RLC_xq = new FDTD_FLOAT[RLC_count];
 
 		v_RLC_pos = new unsigned int*[3];
 		for (unsigned int dIdx = 0 ; dIdx < 3 ; ++dIdx)
@@ -537,15 +462,8 @@ bool Operator_Ext_LumpedRLC::BuildExtension()
 		COPY_V2A(v_i2v, v_RLC_i2v);
 
 		COPY_V2A(v_share,v_RLC_share);
-		COPY_V2A(v_vv1,v_RLC_vv1);
-		COPY_V2A(v_vv2,v_RLC_vv2);
-		COPY_V2A(v_vj1,v_RLC_vj1);
-		COPY_V2A(v_vj2,v_RLC_vj2);
-		COPY_V2A(v_jv0,v_RLC_jv0);
-		COPY_V2A(v_jv1,v_RLC_jv1);
-		COPY_V2A(v_jv2,v_RLC_jv2);
-		COPY_V2A(v_jj1,v_RLC_jj1);
-		COPY_V2A(v_jj2,v_RLC_jj2);
+		COPY_V2A(v_uq,v_RLC_uq);
+		COPY_V2A(v_xq,v_RLC_xq);
 
 		for (unsigned int dIdx = 0 ; dIdx < 3 ; ++dIdx)
 			COPY_V2A(v_pos[dIdx],v_RLC_pos[dIdx]);

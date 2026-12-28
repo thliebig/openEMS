@@ -28,9 +28,10 @@ Engine_Ext_LumpedRLC::Engine_Ext_LumpedRLC(Operator_Ext_LumpedRLC* op_ext_RLC) :
 	m_Op_Ext_RLC = op_ext_RLC;
 	m_Index.SetList(op_ext_RLC->RLC_count, op_ext_RLC->v_RLC_pos);
 
-	v_Vdn		= new FDTD_FLOAT*[3];
-	v_Jn		= new FDTD_FLOAT*[3];
+	v_Vdn		= new FDTD_FLOAT*[2];
 	v_Il		= NULL;
+	v_U			= NULL;
+	v_X			= NULL;
 
 	// No additional allocations are required if there are no actual lumped elements.
 	if (!(m_Op_Ext_RLC->RLC_count))
@@ -38,21 +39,13 @@ Engine_Ext_LumpedRLC::Engine_Ext_LumpedRLC(Operator_Ext_LumpedRLC* op_ext_RLC) :
 
 	// Initialize ADE containers for currents and voltages
 	v_Il		= new FDTD_FLOAT[m_Op_Ext_RLC->RLC_count];
+	v_U			= new FDTD_FLOAT[m_Op_Ext_RLC->RLC_count];
+	v_X			= new FDTD_FLOAT[m_Op_Ext_RLC->RLC_count];
+	v_Vdn[0]	= new FDTD_FLOAT[m_Op_Ext_RLC->RLC_count];
+	v_Vdn[1]	= new FDTD_FLOAT[m_Op_Ext_RLC->RLC_count];
 
 	for (size_t posIdx = 0 ; posIdx < m_Op_Ext_RLC->RLC_count ; ++posIdx)
-		v_Il[posIdx] 	= 0.0;
-
-	for (unsigned int k = 0 ; k < 3 ; k++)
-	{
-		v_Vdn[k] = new FDTD_FLOAT[m_Op_Ext_RLC->RLC_count];
-		v_Jn[k] = new FDTD_FLOAT[m_Op_Ext_RLC->RLC_count];
-
-		for (size_t posIdx = 0 ; posIdx < m_Op_Ext_RLC->RLC_count ; ++posIdx)
-		{
-			v_Jn[k][posIdx] = 0.0;
-			v_Vdn[k][posIdx] = 0.0;
-		}
-	}
+		v_Il[posIdx] = v_U[posIdx] = v_X[posIdx] = v_Vdn[0][posIdx] = v_Vdn[1][posIdx] = 0.0;
 
 }
 
@@ -62,21 +55,20 @@ Engine_Ext_LumpedRLC::~Engine_Ext_LumpedRLC()
 	if (m_Op_Ext_RLC->RLC_count)
 	{
 		delete[] v_Il;
+		delete[] v_U;
+		delete[] v_X;
 
-		for (unsigned int k = 0 ; k < 3 ; k++)
-		{
-			delete[] v_Vdn[k];
-			delete[] v_Jn[k];
-		}
+		delete[] v_Vdn[0];
+		delete[] v_Vdn[1];
 	}
 
 	delete[] v_Vdn;
-	delete[] v_Jn;
 
 	v_Il	= NULL;
+	v_U		= NULL;
+	v_X		= NULL;
 
 	v_Vdn	= NULL;
-	v_Jn	= NULL;
 
 	m_Op_Ext_RLC = NULL;
 
@@ -88,14 +80,13 @@ void Engine_Ext_LumpedRLC::PrepareBoxes(const unsigned int numLines[3])
 	m_Index.Build(numLines);
 }
 
-// The rings hold timesteps ts, ts-1, ts-2 at [ts%3], [(ts+2)%3], [(ts+1)%3]: what the
-// rotation of three pointers per timestep did, but independent of the calls, so the
+// The ring holds timesteps ts and ts-1 at [ts%2] and [(ts+1)%2]: independent of the calls, so the
 // elements can run per box of a blocked plan.
 void Engine_Ext_LumpedRLC::DoPreVoltageUpdatesImpl(unsigned int ts, const Engine_Box* box)
 {
 	if (!m_Op_Ext_RLC->RLC_count)
 		return;
-	const FDTD_FLOAT* Vd1 = v_Vdn[(ts+2)%3];
+	const FDTD_FLOAT* Vd1 = v_Vdn[(ts+1)%2];
 
 	// In pre-process, only update the parallel inductor current:
 	m_Index.ForEach(box, [&](size_t pIdx) {
@@ -121,12 +112,8 @@ void Engine_Ext_LumpedRLC::Apply2VoltagesImpl(EngType* eng, unsigned int ts, con
 
 	unsigned int **pos = m_Op_Ext_RLC->v_RLC_pos;
 	int *dir = m_Op_Ext_RLC->v_RLC_dir;
-	FDTD_FLOAT* Vd0 = v_Vdn[ts%3];
-	const FDTD_FLOAT* Vd1 = v_Vdn[(ts+2)%3];
-	const FDTD_FLOAT* Vd2 = v_Vdn[(ts+1)%3];
-	FDTD_FLOAT* J0 = v_Jn[ts%3];
-	const FDTD_FLOAT* J1 = v_Jn[(ts+2)%3];
-	const FDTD_FLOAT* J2 = v_Jn[(ts+1)%3];
+	FDTD_FLOAT* Vd0 = v_Vdn[ts%2];
+	const FDTD_FLOAT* Vd1 = v_Vdn[(ts+1)%2];
 	const Operator_Ext_LumpedRLC* op = m_Op_Ext_RLC;
 
 	// Read engine calculated node voltage
@@ -134,20 +121,32 @@ void Engine_Ext_LumpedRLC::Apply2VoltagesImpl(EngType* eng, unsigned int ts, con
 		Vd0[pIdx] = eng->EngType::GetVolt(dir[pIdx],pos[0][pIdx],pos[1][pIdx],pos[2][pIdx]);
 	});
 
-	// Post process: Calculate node voltage with respect to the lumped RLC auxilliary quantity, J
+	// Post process: Calculate node voltage with respect to the lumped RLC auxilliary quantities, U and X
 	m_Index.ForEach(box, [&](size_t pIdx)
 	{
-		// Calculate updated node voltage, with series and parallel additions
-		const FDTD_FLOAT Y = Vd0[pIdx] - v_Il[pIdx]					// Addition for Parallel inductor
-						+ (op->v_RLC_vv1[pIdx])*Vd1[pIdx]
-						+ (op->v_RLC_vv2[pIdx])*Vd2[pIdx]
-						+ (op->v_RLC_vj1[pIdx])*J1[pIdx]
-						+ (op->v_RLC_vj2[pIdx])*J2[pIdx];
-		Vd0[pIdx] = Y - (op->v_RLC_share[pIdx])*Y;
+		const FDTD_FLOAT share = op->v_RLC_share[pIdx];
+		const FDTD_FLOAT V = Vd0[pIdx] - v_Il[pIdx];				// Addition for Parallel inductor
+		const FDTD_FLOAT D = Vd1[pIdx] - 2*v_U[pIdx];
+		const FDTD_FLOAT W = D + 2*v_X[pIdx];
+		FDTD_FLOAT d, q;
 
-		// Update J[0]
-		J0[pIdx] =	(op->v_RLC_jv0[pIdx])*Vd0[pIdx] + (op->v_RLC_jv1[pIdx])*Vd1[pIdx] + (op->v_RLC_jv2[pIdx])*Vd2[pIdx]
-					+ (op->v_RLC_jj1[pIdx])*J1[pIdx] + (op->v_RLC_jj2[pIdx])*J2[pIdx];
+		// Calculate updated node voltage, from the smaller one of the two shares
+		if (share < 0)
+		{
+			q = -share*(V + W);
+			d = q - 2*v_X[pIdx];
+			Vd0[pIdx] = q - W;
+		}
+		else
+		{
+			Vd0[pIdx] = V - share*(V + W);
+			d = Vd0[pIdx] + D;
+			q = d + 2*v_X[pIdx];
+		}
+
+		// Update the series capacitor and inductor
+		v_U[pIdx] += (op->v_RLC_uq[pIdx])*q;
+		v_X[pIdx] += d - (op->v_RLC_xq[pIdx])*q;
 	});
 
 	// Update node voltage
