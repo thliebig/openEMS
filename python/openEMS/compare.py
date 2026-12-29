@@ -33,10 +33,16 @@ import sys
 import argparse
 
 import numpy as np
+
+from typing import TYPE_CHECKING, Optional, Sequence, List, Tuple
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
+    from openEMS._types import PathLike
 import h5py
 
 
-def deviation(a, b, peak=None):
+def deviation(a: 'npt.ArrayLike', b: 'npt.ArrayLike', peak: Optional[float]=None) -> float:
     """Maximum deviation of `b` from `a`, relative to `peak`.
 
     `peak` defaults to the peak absolute value of `a`.  Returns 0 for identical
@@ -168,7 +174,7 @@ def _compare(path_a, path_b):
     return result
 
 
-def compare_sim_results(path_a, path_b):
+def compare_sim_results(path_a: 'PathLike', path_b: 'PathLike') -> List[Tuple[str, float]]:
     """Compare all probe files and field dumps of two simulation folders.
 
     Probe and port files (the files without an extension, time and frequency
@@ -196,7 +202,7 @@ def compare_sim_results(path_a, path_b):
     return [(name, dev) for _, name, dev in _compare(path_a, path_b)]
 
 
-def main(argv=None):
+def main(argv: Optional[Sequence[str]]=None) -> int:
     parser = argparse.ArgumentParser(prog='python -m openEMS.compare',
                                      description='Compare the probe files and field dumps of two openEMS runs.')
     parser.add_argument('path_a', help='reference simulation folder')

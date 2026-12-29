@@ -1,7 +1,7 @@
 [build-system]
 requires = [
     "setuptools",
-    "cython",
+    "cython >= 3.0",
     # CSXCAD is dynamically added, see below
 ]
 

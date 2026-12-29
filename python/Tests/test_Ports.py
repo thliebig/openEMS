@@ -167,6 +167,12 @@ class Test_CalcPort_Results(unittest.TestCase):
     RESULTS = ('uf_tot', 'if_tot', 'uf_inc', 'uf_ref', 'if_inc', 'if_ref', 'ut_tot', 'it_tot',
                'u_time', 'i_time', 'u_data', 'i_data', 'P_inc', 'P_ref', 'P_acc')
 
+    def test_before_calc_port(self):
+        port = LumpedPort(_make_csx(), 1, 50, [0, 0, -1], [0, 0, 1], 'z')
+        with self.assertRaisesRegex(AttributeError, "no 'uf_inc', call CalcPort"):
+            port.uf_inc
+        self.assertFalse(hasattr(port, 'beta'))    # a lumped port never has one
+
     def test_line_ports(self):
         line = dict(start=[0, -3, 0], stop=[100, 3, 0], prop_dir='x', excite=1)
         makers = {

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-# cython: language_level=3
+# cython: language_level=3, embedsignature=True, embedsignature.format=python, annotation_typing=False
 #
 # Copyright (C) 2015,20016 Thorsten Liebig (Thorsten.Liebig@gmx.de)
 #
@@ -74,7 +74,7 @@ cdef class openEMS:
     :param SeamlessMetal:  set to True to mesh metal without gaps, see :meth:`SetSeamlessMetal`.
     """
     @staticmethod
-    def WelcomeScreen():
+    def WelcomeScreen() -> None:
         """
         Show the openEMS welcome screen.
         """
@@ -88,9 +88,15 @@ cdef class openEMS:
         # __init__(), which checks them
         openEMS.__init__(self, **{name: kw[name] for name in _SETTINGS if name in kw})
 
-    def __init__(self, *, NrTS=None, EndCriteria=None, MaxTime=None, OverSampling=None,
-                 CoordSystem=None, MultiGrid=None, TimeStep=None, TimeStepFactor=None,
-                 TimeStepMethod=None, CellConstantMaterial=None, SeamlessMetal=None):
+    def __init__(self, *, NrTS: float | None=None, EndCriteria: float | None=None,
+                 MaxTime: float | None=None, OverSampling: int | None=None,
+                 CoordSystem: CoordSystemType | None=None, MultiGrid: Lines | None=None,
+                 TimeStep: float | None=None, TimeStepFactor: float | None=None,
+                 TimeStepMethod: int | None=None, CellConstantMaterial: bool | int | None=None,
+                 SeamlessMetal: bool | int | None=None) -> None:
+        """
+        Create a simulation; the arguments are described at :class:`openEMS`.
+        """
         if NrTS is not None:
             self.SetNumberOfTimeSteps(NrTS)
         if EndCriteria is not None:
@@ -118,28 +124,25 @@ cdef class openEMS:
         # deletes the C++ structure too, which invalidates its wrapper for us
         del self.thisptr
 
-    def Reset(self):
+    def Reset(self) -> None:
         # Reset destroys the structure, which invalidates its wrapper
         self.__CSX = None
         self.thisptr.Reset()
 
-    def SetNumberOfTimeSteps(self, val):
-        """ SetNumberOfTimeSteps(val)
-
+    def SetNumberOfTimeSteps(self, val: float) -> None:
+        """
         Set the number of timesteps. E.g. 5e4 (default is 1e9)
         """
         self.thisptr.SetNumberOfTimeSteps(val)
 
-    def SetEndCriteria(self, val):
-        """ SetEndCriteria(val)
-
+    def SetEndCriteria(self, val: float) -> None:
+        """
         Set the end criteria value. E.g. 1e-6 for -60dB, 0 for none (run all timesteps)
         """
         self.thisptr.SetEndCriteria(val)
 
-    def SetOverSampling(self, val):
-        """ SetOverSampling(val)
-
+    def SetOverSampling(self, val: int) -> None:
+        """
         Set the sampling of the time domain dumps and probes as a multiple of
         the Nyquist rate (default 4). Frequency-domain dumps/probes at a
         frequency f are sampled at the rate f + 2*f_max or more, f_max being the
@@ -148,9 +151,8 @@ cdef class openEMS:
         """
         self.thisptr.SetOverSampling(val)
 
-    def SetCellConstantMaterial(self, val):
-        """ SetCellConstantMaterial(val)
-
+    def SetCellConstantMaterial(self, val: bool | int) -> None:
+        """
         Set cell material averaging to assume constant material inside each primary cell. (Advanced option)
 
         By default the material of a Yee cell is probed at four quarter-cell
@@ -169,9 +171,8 @@ cdef class openEMS:
         """
         self.thisptr.SetCellConstantMaterial(val)
 
-    def SetSeamlessMetal(self, val):
-        """ SetSeamlessMetal(val)
-
+    def SetSeamlessMetal(self, val: bool | int) -> None:
+        """
         Mesh metal without gaps: each surface goes to the nearest mesh
         planes, and what is connected stays connected. A sheet stays open at
         its rim, a solid is closed. By default an edge of the mesh is metal if
@@ -194,9 +195,8 @@ cdef class openEMS:
         """
         self.thisptr.SetSeamlessMetal(val)
 
-    def SetCoordSystem(self, val):
-        """ SetCoordSystem(val)
-
+    def SetCoordSystem(self, val: CoordSystemType) -> None:
+        """
         Set the coordinate system. 0 --> Cartesian (default), 1 --> cylindrical
         """
         if not (val==0 or val==1):
@@ -206,9 +206,8 @@ cdef class openEMS:
         elif val==1:
             self.thisptr.SetCylinderCoords(True)
 
-    def SetMultiGrid(self, radii):
-        """ SetMultiGrid(radii)
-
+    def SetMultiGrid(self, radii: Lines) -> None:
+        """
         Define radii at which a cylindrical multi grid should be defined.
 
         :param radii: array like, multigrid radii
@@ -223,9 +222,8 @@ cdef class openEMS:
         grid_str = ','.join(['{}'.format(x) for x in radii])
         self.thisptr.SetupCylinderMultiGrid(grid_str.encode('UTF-8'))
 
-    def SetCylinderCoords(self):
-        """ SetCylinderCoords()
-
+    def SetCylinderCoords(self) -> None:
+        """
         Enable use of cylindircal coordinates.
 
         See Also
@@ -234,9 +232,8 @@ cdef class openEMS:
         """
         self.thisptr.SetCylinderCoords(True)
 
-    def SetTimeStepMethod(self, val):
-        """ SetTimeStepMethod(val)
-
+    def SetTimeStepMethod(self, val: int) -> None:
+        """
         Set the time step calculation method. (Advanced option)
 
         Options:
@@ -248,9 +245,8 @@ cdef class openEMS:
         """
         self.thisptr.SetTimeStepMethod(val)
 
-    def SetTimeStep(self, val):
-        """ SetTimeStep(val)
-
+    def SetTimeStep(self, val: float) -> None:
+        """
         Set/force the timestep. (Advanced option)
 
         It is highly recommended to not use this method! You may use the
@@ -258,18 +254,16 @@ cdef class openEMS:
         """
         self.thisptr.SetTimeStep(val)
 
-    def SetTimeStepFactor(self, val):
-        """ SetTimeStepFactor(val)
-
+    def SetTimeStepFactor(self, val: float) -> None:
+        """
         Set a time step factor (>0..1) to increase FDTD stability.
 
         :param val: float -- >0..1
         """
         self.thisptr.SetTimeStepFactor(val)
 
-    def SetMaxTime(self, val):
-        """ SetMaxTime(val)
-
+    def SetMaxTime(self, val: float) -> None:
+        """
         Set the maximum simulated time, i.e. the physical time the fields are
         propagated for. This is not a wall-clock limit: openEMS divides it by
         the timestep and uses the result as a cap on the number of timesteps.
@@ -282,9 +276,8 @@ cdef class openEMS:
         """
         self.thisptr.SetMaxTime(val)
 
-    def SetGaussExcite(self, f0, fc, dc_free=False):
-        """ SetGaussExcite(f0, fc, dc_free=False)
-
+    def SetGaussExcite(self, f0: float, fc: float, dc_free: bool | int=False) -> None:
+        """
         Set a Gaussian pulse as excitation signal.
 
         :param f0: float -- Center frequency in Hz.
@@ -296,36 +289,32 @@ cdef class openEMS:
         """
         self.thisptr.SetGaussExcite(f0, fc, dc_free)
 
-    def SetSinusExcite(self, f0):
-        """ SetSinusExcite(f0)
-
+    def SetSinusExcite(self, f0: float) -> None:
+        """
         Set a sinusoidal signal as excitation signal.
 
         :param f0: float -- frequency in Hz.
         """
         self.thisptr.SetSinusExcite(f0)
 
-    def SetDiracExcite(self, f_max):
-        """ SetDiracExcite(f_max)
-
+    def SetDiracExcite(self, f_max: float) -> None:
+        """
         Set a dirac pulse as excitation signal.
 
         :param f_max: float -- maximum simulated frequency in Hz.
         """
         self.thisptr.SetDiracExcite(f_max)
 
-    def SetStepExcite(self, f_max):
-        """ SetStepExcite(f_max)
-
+    def SetStepExcite(self, f_max: float) -> None:
+        """
         Set a step function as excitation signal.
 
         :param f_max: float -- maximum simulated frequency in Hz.
         """
         self.thisptr.SetStepExcite(f_max)
 
-    def SetCustomExcite(self, _str, f0, fmax):
-        """ SetCustomExcite(_str, f0, fmax)
-
+    def SetCustomExcite(self, _str: str, f0: float, fmax: float) -> None:
+        """
         Set a custom function as excitation signal. The custom function is supplied as a string which gets
         parsed using `Function Parser for C++ <http://warp.povusers.org/FunctionParser/fparser.html>`_.
 
@@ -335,9 +324,8 @@ cdef class openEMS:
         """
         self.thisptr.SetCustomExcite(_str.encode('UTF-8'), f0, fmax)
 
-    def SetBoundaryCond(self, BC):
-        """ SetBoundaryCond(BC)
-
+    def SetBoundaryCond(self, BC: BoundaryConds) -> None:
+        """
         Set the boundary conditions for all six FDTD directions.
 
         Options:
@@ -362,8 +350,9 @@ cdef class openEMS:
                 raise ValueError("SetBoundaryCond: {} is {!r}, needs 'PEC', 'PMC', 'MUR', 'PML_8' (or another number of "
                                  "cells) or 0..3".format(('xmin', 'xmax', 'ymin', 'ymax', 'zmin', 'zmax')[n], bc))
 
-    def AddLumpedPort(self, port_nr, R, start, stop, p_dir, excite=0, *,
-                      priority=0, PortNamePrefix='', delay=0, edges2grid=None):
+    def AddLumpedPort(self, port_nr: int, R: float, start: Vec3, stop: Vec3, p_dir: Direction,
+                      excite: float=0, *, priority: int=0, PortNamePrefix: str='', delay: float=0,
+                      edges2grid: str | None=None) -> LumpedPort:
         """
         Add a lumped port with the given values and location.
 
@@ -383,8 +372,8 @@ cdef class openEMS:
                     grid.AddLine(n, stop[n])
         return port
 
-    def AddCurvePort(self, port_nr, R, start, stop, excite=0, *,
-                     priority=0, PortNamePrefix='', delay=0):
+    def AddCurvePort(self, port_nr: int, R: float, start: Vec3, stop: Vec3, excite: float=0, *,
+                     priority: int=0, PortNamePrefix: str='', delay: float=0) -> CurvePort:
         """
         Add a curve (wire) port.
 
@@ -397,9 +386,12 @@ cdef class openEMS:
         return ports.CurvePort(self.__CSX, port_nr, R, start, stop, excite, priority=priority,
                                PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddWaveGuidePort(self, port_nr, start, stop, p_dir, E_func=None, H_func=None, kc=0.0, excite=0,
-                         excite_type=0, E_file=None, H_file=None, *,
-                         local_origin=None, priority=0, PortNamePrefix='', delay=0):
+    def AddWaveGuidePort(self, port_nr: int, start: Vec3, stop: Vec3, p_dir: Direction,
+                         E_func: ModeFunction | None=None, H_func: ModeFunction | None=None,
+                         kc: float=0.0, excite: float=0, excite_type: int=0,
+                         E_file: str | None=None, H_file: str | None=None, *,
+                         local_origin: Vec3 | str | None=None, priority: int=0,
+                         PortNamePrefix: str='', delay: float=0) -> WaveguidePort:
         """
         Add a arbitrary waveguide port.
 
@@ -413,8 +405,10 @@ cdef class openEMS:
                                    excite_type, E_file, H_file, local_origin=local_origin, priority=priority,
                                    PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddRectWaveGuidePort(self, port_nr, start, stop, p_dir, a, b, mode_name, excite=0, *,
-                             local_origin='corner', excite_type=0, priority=0, PortNamePrefix='', delay=0):
+    def AddRectWaveGuidePort(self, port_nr: int, start: Vec3, stop: Vec3, p_dir: Direction,
+                             a: float, b: float, mode_name: str, excite: float=0, *,
+                             local_origin: Vec3 | str | None='corner', excite_type: int=0,
+                             priority: int=0, PortNamePrefix: str='', delay: float=0) -> RectWGPort:
         """
         Add a rectilinear waveguide port.
 
@@ -428,8 +422,10 @@ cdef class openEMS:
                                 local_origin=local_origin, excite_type=excite_type, priority=priority,
                                 PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddCircWaveGuidePort(self, port_nr, start, stop, exc_dir, radius, mode_name, pol_ang=0, excite=0, *,
-                             local_origin='center', excite_type=0, priority=0, PortNamePrefix='', delay=0):
+    def AddCircWaveGuidePort(self, port_nr: int, start: Vec3, stop: Vec3, exc_dir: Direction,
+                             radius: float, mode_name: str, pol_ang: float=0, excite: float=0, *,
+                             local_origin: Vec3 | str | None='center', excite_type: int=0,
+                             priority: int=0, PortNamePrefix: str='', delay: float=0) -> CircWGPort:
         """
         Add a circular waveguide port.
 
@@ -443,8 +439,11 @@ cdef class openEMS:
                                 local_origin=local_origin, excite_type=excite_type, priority=priority,
                                 PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddCoaxialPort(self, port_nr, pec_prop, mat_prop, start, stop, prop_dir, r_i, r_o, r_os, excite=0, *,
-                       FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+    def AddCoaxialPort(self, port_nr: int, pec_prop: CSProperties, mat_prop: CSProperties | None,
+                       start: Vec3, stop: Vec3, prop_dir: Direction, r_i: float, r_o: float,
+                       r_os: float, excite: float=0, *, FeedShift: float=0,
+                       MeasPlaneShift: float | None=None, Feed_R: float=np.inf, priority: int=0,
+                       PortNamePrefix: str='', delay: float=0) -> CoaxialPort:
         """
         Add a coaxial port.
 
@@ -458,8 +457,10 @@ cdef class openEMS:
                                  r_os, excite, FeedShift=FeedShift, MeasPlaneShift=MeasPlaneShift,
                                  Feed_R=Feed_R, priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddMSLPort(self, port_nr, metal_prop, start, stop, prop_dir, exc_dir, excite=0, *,
-                   FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+    def AddMSLPort(self, port_nr: int, metal_prop: CSProperties, start: Vec3, stop: Vec3,
+                   prop_dir: Direction, exc_dir: Direction, excite: float=0, *, FeedShift: float=0,
+                   MeasPlaneShift: float | None=None, Feed_R: float=np.inf, priority: int=0,
+                   PortNamePrefix: str='', delay: float=0) -> MSLPort:
         """
         Add a microstrip transmission line port.
 
@@ -473,9 +474,11 @@ cdef class openEMS:
                              FeedShift=FeedShift, MeasPlaneShift=MeasPlaneShift, Feed_R=Feed_R,
                              priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddStripLinePort(self, port_nr, metal_prop, start, stop, prop_dir, exc_dir, height, excite=0, *,
-                         FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='',
-                         delay=0):
+    def AddStripLinePort(self, port_nr: int, metal_prop: CSProperties, start: Vec3, stop: Vec3,
+                         prop_dir: Direction, exc_dir: Direction, height: float, excite: float=0, *,
+                         FeedShift: float=0, MeasPlaneShift: float | None=None,
+                         Feed_R: float=np.inf, priority: int=0, PortNamePrefix: str='',
+                         delay: float=0) -> StripLinePort:
         """
         Add a stripline port.
 
@@ -489,8 +492,10 @@ cdef class openEMS:
                                    excite, FeedShift=FeedShift, MeasPlaneShift=MeasPlaneShift, Feed_R=Feed_R,
                                    priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddCPWPort(self, port_nr, metal_prop, start, stop, prop_dir, exc_dir, gap_width, excite=0, *,
-                   FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+    def AddCPWPort(self, port_nr: int, metal_prop: CSProperties, start: Vec3, stop: Vec3,
+                   prop_dir: Direction, exc_dir: Direction, gap_width: float, excite: float=0, *,
+                   FeedShift: float=0, MeasPlaneShift: float | None=None, Feed_R: float=np.inf,
+                   priority: int=0, PortNamePrefix: str='', delay: float=0) -> CPWPort:
         """
         Add a coplanar waveguide port.
 
@@ -504,9 +509,10 @@ cdef class openEMS:
                              excite, FeedShift=FeedShift, MeasPlaneShift=MeasPlaneShift, Feed_R=Feed_R,
                              priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def CreateNF2FFBox(self, name='nf2ff', start=None, stop=None, *,
-                       directions=None, mirror=None, frequency=None,
-                       sub_sampling=None, opt_resolution=None, over_sampling=None):
+    def CreateNF2FFBox(self, name: str='nf2ff', start: Vec3 | None=None, stop: Vec3 | None=None, *,
+                       directions: FaceSwitches | None=None, mirror: FaceMirror | None=None,
+                       frequency: Frequencies | None=None, sub_sampling: Sequence[int] | None=None,
+                       opt_resolution: Vec3 | None=None, over_sampling: int | None=None) -> nf2ff:
         """
         Create a near-field to far-field box.
 
@@ -568,9 +574,8 @@ cdef class openEMS:
                            frequency=frequency, sub_sampling=sub_sampling,
                            opt_resolution=opt_resolution, over_sampling=over_sampling)
 
-    def SetCSX(self, ContinuousStructure CSX):
-        """ SetCSX(CSX)
-
+    def SetCSX(self, ContinuousStructure CSX) -> None:
+        """
         Set the CSXCAD Continuous Structure for CAD data handling.
 
         Notes
@@ -587,7 +592,7 @@ cdef class openEMS:
         # SetCSX claims ownership C++ side, which stops CSX from destroying it too
         self.thisptr.SetCSX(CSX.thisptr)
 
-    def GetCSX(self):
+    def GetCSX(self) -> ContinuousStructure | None:
         cdef _ContinuousStructure* ptr = self.thisptr.GetCSX()
 
         if ptr == NULL:
@@ -601,8 +606,11 @@ cdef class openEMS:
             self.__CSX = ContinuousStructure.fromPtr(ptr)
         return self.__CSX
 
-    def AddEdges2Grid(self, dirs, primitives=None, properties=None, *,
-                      metal_edge_res=None, up_dir=True, down_dir=True, mesh=None):
+    def AddEdges2Grid(self, dirs: str,
+                      primitives: CSPrimitives | Sequence[CSPrimitives] | None=None,
+                      properties: CSProperties | Sequence[CSProperties] | None=None, *,
+                      metal_edge_res: float | None=None, up_dir: bool=True, down_dir: bool=True,
+                      mesh: Sequence[Lines | None] | None=None) -> None:
         """
         Add the edges of the given primitives to the FDTD grid.
 
@@ -613,12 +621,12 @@ cdef class openEMS:
         if csx is None:
             raise Exception('AddEdges2Grid: Unable to access CSX!')
         prim_list = []
-        if primitives is not None and  type(primitives) is not list:
+        if primitives is not None and not isinstance(primitives, (list, tuple)):
             prim_list.append(primitives)
         elif primitives is not None:
             prim_list += primitives
 
-        if properties is not None and  type(properties) is not list:
+        if properties is not None and not isinstance(properties, (list, tuple)):
             prim_list += properties.GetAllPrimitives()
         elif properties is not None:
             for prop in properties:
@@ -701,12 +709,15 @@ cdef class openEMS:
             except Exception:
                 pass
 
-    def Run(self, sim_path, cleanup=False, setup_only=False, *,
-            verbose=None, numThreads=None, engine=None, gpu_device=None,
-            disable_dumps=None, no_memory_check=None, debug_material=None,
-            debug_PEC=None, debug_operator=None, debug_boxes=None, debug_CSX=None,
-            dump_statistics=None, showProbeDiscretization=None, nativeFieldDumps=None,
-            **options):
+    def Run(self, sim_path: PathLike, cleanup: bool | int=False, setup_only: bool | int=False, *,
+            verbose: int | None=None, numThreads: int | None=None, engine: str | None=None,
+            gpu_device: int | None=None, disable_dumps: bool | int | None=None,
+            no_memory_check: bool | int | None=None, debug_material: bool | int | None=None,
+            debug_PEC: bool | int | None=None, debug_operator: bool | int | None=None,
+            debug_boxes: bool | int | None=None, debug_CSX: bool | int | None=None,
+            dump_statistics: bool | int | None=None,
+            showProbeDiscretization: bool | int | None=None,
+            nativeFieldDumps: bool | int | None=None, **options: Any) -> int | None:
         """
         Run the openEMS FDTD simulation.
 
@@ -779,12 +790,11 @@ cdef class openEMS:
         with nogil:
             self.thisptr.RunFDTD()
 
-    def SetAbort(self, val):
+    def SetAbort(self, val: bool | int) -> None:
         self.thisptr.SetAbort(val)
 
-    def RequestFDDump(self):
-        """ RequestFDDump()
-
+    def RequestFDDump(self) -> None:
+        """
         Write the frequency domain field dumps with the results so far, at the
         next timestep a running simulation reaches, e.g. from another thread
         while :func:`Run` runs. They are written again, to the same files, at
@@ -797,16 +807,14 @@ cdef class openEMS:
         """
         self.thisptr.RequestFDDump()
 
-    def FDDumpPending(self):
-        """ FDDumpPending()
-
+    def FDDumpPending(self) -> bool:
+        """
         Whether a dump asked for by :func:`RequestFDDump` is not written yet.
         """
         return self.thisptr.FDDumpPending()
 
-    def Write2XML(self, file):
-        """ Write2XML(file)
-
+    def Write2XML(self, file: str) -> bool:
+        """
         Write the openEMS FDTD setup and CSX data into an \*.xml file.
         Can be run by the standalone openEMS binary.
 
@@ -814,9 +822,8 @@ cdef class openEMS:
         """
         return self.thisptr.Write2XML(file.encode('UTF-8'))
 
-    def ReadFromXML(self, file):
-        """ ReadFromXML(file)
-
+    def ReadFromXML(self, file: str) -> bool:
+        """
         Read the openEMS FDTD setup and CSX data from an \*.xml file.
         Warning: Will call reset before reading the file!
 

@@ -19,6 +19,15 @@ from __future__ import absolute_import
 
 import os
 import numpy as np
+
+from typing import TYPE_CHECKING, Optional, Sequence, Union
+
+from CSXCAD import ContinuousStructure
+from CSXCAD.CSProperties import CSPropDumpBox
+
+if TYPE_CHECKING:
+    from openEMS._types import (Angles, ComplexArray, FaceMirror, FaceSwitches, FloatArray,
+                                Frequencies, Lines, PathLike, Vec3)
 import h5py
 from openEMS import _nf2ff
 from openEMS import utilities
@@ -38,8 +47,27 @@ class nf2ff:
     :param opt_resolution: (3,) float array -- resolution of the recording, in drawing units
     :param over_sampling: int -- sample at this multiple of the Nyquist rate, if that is more than openEMS does
     """
-    def __init__(self, CSX, name, start, stop, *, directions=None, mirror=None, frequency=None,
-                 sub_sampling=None, opt_resolution=None, over_sampling=None):
+    CSX: ContinuousStructure
+    name: str
+    start: 'Vec3'
+    stop: 'Vec3'
+    directions: 'FaceSwitches'
+    mirror: 'FaceMirror'
+    freq: 'Optional[Lines]'         # Hz, of the recording or the last CalcNF2FF()
+    theta: 'Optional[Lines]'        # degrees, of the last CalcNF2FF()
+    phi: 'Optional[Lines]'          # degrees, of the last CalcNF2FF()
+    center: 'Optional[Vec3]'        # m, of the last CalcNF2FF()
+    dump_type: int
+    dump_mode: int
+    e_file: str
+    h_file: str
+    e_dump: CSPropDumpBox
+    h_dump: CSPropDumpBox
+
+    def __init__(self, CSX: ContinuousStructure, name: str, start: 'Vec3', stop: 'Vec3', *,
+                 directions: 'FaceSwitches | None'=None, mirror: 'FaceMirror | None'=None,
+                 frequency: 'Frequencies | None'=None, sub_sampling: Optional[Sequence[int]]=None,
+                 opt_resolution: 'Vec3 | None'=None, over_sampling: Optional[int]=None) -> None:
         self.CSX   = CSX
         self.name  = name
         self.start = start
@@ -73,10 +101,12 @@ class nf2ff:
         self.e_file = '{}_E'.format(self.name)
         self.h_file = '{}_H'.format(self.name)
 
-        dump_opts = dict(sub_sampling=sub_sampling, opt_resolution=opt_resolution,
-                         over_sampling=over_sampling)
-        self.e_dump = CSX.AddDump(self.e_file, dump_type=self.dump_type  , dump_mode=self.dump_mode, file_type=1, **dump_opts)
-        self.h_dump = CSX.AddDump(self.h_file, dump_type=self.dump_type+1, dump_mode=self.dump_mode, file_type=1, **dump_opts)
+        self.e_dump = CSX.AddDump(self.e_file, dump_type=self.dump_type, dump_mode=self.dump_mode, file_type=1,
+                                  sub_sampling=sub_sampling, opt_resolution=opt_resolution,
+                                  over_sampling=over_sampling)
+        self.h_dump = CSX.AddDump(self.h_file, dump_type=self.dump_type+1, dump_mode=self.dump_mode, file_type=1,
+                                  sub_sampling=sub_sampling, opt_resolution=opt_resolution,
+                                  over_sampling=over_sampling)
         if self.freq is not None:
             self.e_dump.SetFrequency(self.freq)
             self.h_dump.SetFrequency(self.freq)
@@ -97,9 +127,10 @@ class nf2ff:
                 self.e_dump.AddBox(l_start, l_stop)
                 self.h_dump.AddBox(l_start, l_stop)
 
-    def CalcNF2FF(self, sim_path, freq, theta, phi, radius=1, center=[0,0,0], outfile=None, read_cached=True, verbose=0):
-        """ CalcNF2FF(sim_path, freq, theta, phi, center=[0,0,0], outfile=None, read_cached=True, verbose=0):
-
+    def CalcNF2FF(self, sim_path: 'PathLike', freq: 'Frequencies', theta: 'Angles', phi: 'Angles',
+                  radius: float=1, center: 'Vec3'=[0,0,0], outfile: Optional[str]=None,
+                  read_cached: Union[bool, int]=True, verbose: int=0) -> 'nf2ff_results':
+        """
         Calculate the far-field after the simulation is done.
 
         :param sim_path: str -- Simulation path
@@ -213,7 +244,24 @@ class nf2ff_results:
     * `E_cplh`  : theta component of electric field over frequency/theta/phi
     * `P_rad`   : radiated power (S) over frequency/theta/phi
     """
-    def __init__(self, fn):
+    fn: 'PathLike'
+    theta: 'FloatArray'
+    phi: 'FloatArray'
+    r: 'FloatArray'
+    freq: 'FloatArray'
+    Dmax: 'FloatArray'
+    Prad: 'FloatArray'
+    center: 'Optional[FloatArray]'
+    mirror: 'Optional[FloatArray]'
+    recorded: Optional[Sequence[bytes]]
+    E_theta: 'list[ComplexArray]'
+    E_phi: 'list[ComplexArray]'
+    E_norm: 'list[FloatArray]'
+    E_cprh: 'list[ComplexArray]'
+    E_cplh: 'list[ComplexArray]'
+    P_rad: 'list[FloatArray]'
+
+    def __init__(self, fn: 'PathLike') -> None:
         self.fn  = fn
         with h5py.File(fn, 'r') as h5_file:
             mesh_grp = h5_file['Mesh']

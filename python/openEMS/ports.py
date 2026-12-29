@@ -19,6 +19,15 @@ from __future__ import absolute_import
 
 import os
 import numpy as np
+
+from typing import TYPE_CHECKING, Optional, Sequence, List, Union
+
+from CSXCAD import ContinuousStructure
+from CSXCAD.CSProperties import CSProperties
+
+if TYPE_CHECKING:
+    from openEMS._types import (ComplexArray, Direction, FloatArray, Frequencies, Impedance,
+                                ModeFunction, PathLike, SignalType, Vec3)
 from CSXCAD.Utilities import CheckNyDir
 from CSXCAD.CSRectGrid import CoordinateSystem
 from CSXCAD.CSProperties import CSPropProbeBox, CSPropDumpBox
@@ -50,7 +59,8 @@ def _load_ui_file(filepath):
 
 
 class UI_data:
-    def __init__(self, fns, path, freq, signal_type='pulse'):
+    def __init__(self, fns: Union[str, Sequence[str]], path: 'PathLike', freq: 'Frequencies',
+                 signal_type: 'SignalType'='pulse') -> None:
         self.path = path
         if type(fns)==str:
             fns = [fns]
@@ -92,18 +102,66 @@ class Port(object):
     :param priority: int -- priority of all contained primtives
     :param PortNamePrefix: str -- a prefix for all ports-names
     :param delay: float -- a positive delay value to e.g. emulate a phase shift
+
+    The results are set by :meth:`CalcPort`, one value per frequency or time
+    step: `uf_*`/`ut_*` voltages in V, `if_*`/`it_*` currents in A, `P_*`
+    powers in W. Incident and reflected time signals (`ut_inc`, ...) exist for
+    a real, scalar reference impedance only.
     """
-    def __init__(self, CSX, port_nr, start, stop, excite, *, priority=0,
-                 PortNamePrefix='', delay=0, U_filenames=None, I_filenames=None):
+    # set by ReadUIData(): totals, and the probe data they come from
+    uf_tot: 'ComplexArray'      # V, over frequency
+    if_tot: 'ComplexArray'      # A, over frequency
+    ut_tot: 'FloatArray'        # V, over u_time
+    it_tot: 'FloatArray'        # A, over i_time
+    u_time: 'FloatArray'        # s
+    i_time: 'FloatArray'        # s
+    u_data: UI_data           # voltage probe files
+    i_data: UI_data           # current probe files
+    # set by CalcPort(): incident and reflected waves, and powers
+    uf_inc: 'ComplexArray'      # V
+    uf_ref: 'ComplexArray'      # V
+    if_inc: 'ComplexArray'      # A
+    if_ref: 'ComplexArray'      # A
+    ut_inc: 'FloatArray'        # V, real scalar Z_ref only
+    ut_ref: 'FloatArray'        # V, real scalar Z_ref only
+    it_inc: 'FloatArray'        # A, real scalar Z_ref only
+    it_ref: 'FloatArray'        # A, real scalar Z_ref only
+    P_inc: 'FloatArray'         # W
+    P_ref: 'FloatArray'         # W
+    P_acc: 'FloatArray'         # W
+
+    _TIME_WAVES = ('ut_inc', 'ut_ref', 'it_inc', 'it_ref')
+    _RESULTS = ('uf_tot', 'if_tot', 'ut_tot', 'it_tot', 'u_time', 'i_time', 'u_data', 'i_data',
+                'uf_inc', 'uf_ref', 'if_inc', 'if_ref', 'P_inc', 'P_ref', 'P_acc',
+                'beta', 'ZL', 'u_mode_purity', 'i_mode_purity') + _TIME_WAVES
+
+    if not TYPE_CHECKING:   # a type checker would accept every name otherwise
+        def __getattr__(self, name):
+            # only called for an attribute that is not there
+            cls = type(self)
+            declared = any(name in getattr(c, '__annotations__', ()) for c in cls.__mro__)
+            if name in Port._RESULTS and declared:
+                if name in Port._TIME_WAVES and 'uf_inc' in self.__dict__:
+                    why = 'it is only there for a real, scalar reference impedance'
+                else:
+                    why = 'call CalcPort() first'
+                raise AttributeError("{} {}: no '{}', {}".format(
+                                     cls.__name__, self.__dict__.get('number'), name, why))
+            raise AttributeError("'{}' object has no attribute '{}'".format(cls.__name__, name))
+
+    def __init__(self, CSX: ContinuousStructure, port_nr: int, start: 'Vec3', stop: 'Vec3',
+                 excite: float, *, priority: int=0, PortNamePrefix: str='', delay: float=0,
+                 U_filenames: Optional[List[str]]=None,
+                 I_filenames: Optional[List[str]]=None) -> None:
         self.CSX      = CSX
         self.number   = port_nr
         self.excite   = excite
         self.start    = np.array(start, np.double)
         self.stop     = np.array(stop, np.double)
-        self.Z_ref    = None
+        self.Z_ref: 'Impedance | None' = None
         self.U_filenames = [] if U_filenames is None else U_filenames
         self.I_filenames = [] if I_filenames is None else I_filenames
-        self.port_props = []
+        self.port_props: List[CSProperties] = []
 
         self.priority = priority
         self.prefix = PortNamePrefix
@@ -120,9 +178,8 @@ class Port(object):
                                  'must be unique (or use a different PortNamePrefix)'.format(self.number, name))
         return CSX.AddProbe(name, **kw)
 
-    def SetEnabled(self, val):
-        """ SetEnabled(val)
-
+    def SetEnabled(self, val: Union[bool, int]) -> None:
+        """
         Enable or disable this port's excitation, so the same structure can be
         run once per active port without rebuilding it. A passive port still
         records what arrives at it.
@@ -142,9 +199,9 @@ class Port(object):
             # if we attempt to activate this port and it does not have any excitation set, raise an exception!
             raise Exception('Unable to enable port! No excitation found!')
 
-    def ReadUIData(self, sim_path, freq, signal_type ='pulse'):
-        """ ReadUIData(sim_path, freq, signal_type='pulse')
-
+    def ReadUIData(self, sim_path: 'PathLike', freq: 'Frequencies',
+                   signal_type: 'SignalType'='pulse') -> None:
+        """
         Read the voltage and current probe files this port wrote and sum them
         into the total voltage and current, in the time domain (`ut_tot`,
         `it_tot`) and the frequency domain (`uf_tot`, `if_tot`). Called by
@@ -176,9 +233,10 @@ class Port(object):
         self.i_mode_purity = self.i_data.ui_mode_purity
 
 
-    def CalcPort(self, sim_path, freq, ref_impedance=None, ref_plane_shift=None, signal_type='pulse'):
-        """ CalcPort(sim_path, freq, ref_impedance=None, ref_plane_shift=None, signal_type='pulse')
-
+    def CalcPort(self, sim_path: 'PathLike', freq: 'Frequencies',
+                 ref_impedance: 'Impedance | None'=None, ref_plane_shift: Optional[float]=None,
+                 signal_type: 'SignalType'='pulse') -> None:
+        """
         Post-process this port: read its probe files and separate the total
         voltage and current into incident and reflected waves. Run it after
         the simulation, once per port, before reading any of the results.
@@ -248,8 +306,9 @@ class LumpedPort(Port):
     --------
     Port
     """
-    def __init__(self, CSX,  port_nr, R, start, stop, exc_dir, excite=0, *,
-                 priority=0, PortNamePrefix='', delay=0):
+    def __init__(self, CSX: ContinuousStructure, port_nr: int, R: float, start: 'Vec3',
+                 stop: 'Vec3', exc_dir: 'Direction', excite: float=0, *, priority: int=0,
+                 PortNamePrefix: str='', delay: float=0) -> None:
         super(LumpedPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
                                          priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
         self.R = R
@@ -291,9 +350,10 @@ class LumpedPort(Port):
         i_probe.AddBox(i_start, i_stop)
         self.port_props.append(i_probe)
 
-    def CalcPort(self, sim_path, freq, ref_impedance=None, ref_plane_shift=None, signal_type='pulse'):
-        """ CalcPort(sim_path, freq, ref_impedance=None, ref_plane_shift=None, signal_type='pulse')
-
+    def CalcPort(self, sim_path: 'PathLike', freq: 'Frequencies',
+                 ref_impedance: 'Impedance | None'=None, ref_plane_shift: Optional[float]=None,
+                 signal_type: 'SignalType'='pulse') -> None:
+        """
         As :meth:`Port.CalcPort`, with the reference impedance defaulting to
         the port resistance `R`. A lumped port has no reference plane to move,
         so `ref_plane_shift` is ignored.
@@ -314,8 +374,13 @@ class MSLPort(Port):
     --------
     Port
     """
-    def __init__(self, CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir, excite=0, *,
-                 FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+    beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
+
+    def __init__(self, CSX: ContinuousStructure, port_nr: int, metal_prop: CSProperties,
+                 start: 'Vec3', stop: 'Vec3', prop_dir: 'Direction', exc_dir: 'Direction',
+                 excite: float=0, *, FeedShift: float=0, MeasPlaneShift: Optional[float]=None,
+                 Feed_R: float=np.inf, priority: int=0, PortNamePrefix: str='',
+                 delay: float=0) -> None:
         super(MSLPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
                                       priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
         self.exc_ny  = CheckNyDir(exc_dir)
@@ -410,9 +475,9 @@ class MSLPort(Port):
                 lumped_R.AddBox(R_start, R_stop)
                 self.port_props.append(lumped_R)
 
-    def ReadUIData(self, sim_path, freq, signal_type ='pulse'):
-        """ ReadUIData(sim_path, freq, signal_type='pulse')
-
+    def ReadUIData(self, sim_path: 'PathLike', freq: 'Frequencies',
+                   signal_type: 'SignalType'='pulse') -> None:
+        """
         As :meth:`Port.ReadUIData`, but the total voltage and current are taken
         from the probe at the measurement plane rather than summed over all
         probes; the other probes are used to separate the traveling waves.
@@ -488,8 +553,17 @@ class WaveguidePort(Port):
     Port, RectWGPort
 
     """
-    def __init__(self, CSX, port_nr, start, stop, exc_dir, E_WG_func, H_WG_func, kc, excite = 0, excite_type = 0, E_WG_file = None, H_WG_file = None, local_origin = None, *,
-                 priority=0, PortNamePrefix='', delay=0):
+    beta: 'FloatArray'          # 1/m, propagation constant, set by CalcPort()
+    ZL: 'Impedance'             # Ohm, wave impedance, set by CalcPort()
+    u_mode_purity: 'list[Optional[FloatArray]]'    # per voltage probe, set by CalcPort()
+    i_mode_purity: 'list[Optional[FloatArray]]'    # per current probe, set by CalcPort()
+
+    def __init__(self, CSX: ContinuousStructure, port_nr: int, start: 'Vec3', stop: 'Vec3',
+                 exc_dir: 'Direction', E_WG_func: 'ModeFunction | None',
+                 H_WG_func: 'ModeFunction | None', kc: float, excite: float=0,
+                 excite_type: int=0, E_WG_file: Optional[str]=None, H_WG_file: Optional[str]=None,
+                 local_origin: 'Vec3 | str | None'=None, *, priority: int=0,
+                 PortNamePrefix: str='', delay: float=0) -> None:
         super(WaveguidePort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
                                             priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
         self.exc_ny  = CheckNyDir(exc_dir)
@@ -602,9 +676,10 @@ class WaveguidePort(Port):
         i_probe.AddBox(m_start, m_stop)
         self.port_props.append(i_probe)
 
-    def CalcPort(self, sim_path, freq, ref_impedance=None, ref_plane_shift=None, signal_type='pulse', ZL = -1):
-        """ CalcPort(sim_path, freq, ref_impedance=None, ref_plane_shift=None, signal_type='pulse', ZL=-1)
-
+    def CalcPort(self, sim_path: 'PathLike', freq: 'Frequencies',
+                 ref_impedance: 'Impedance | None'=None, ref_plane_shift: Optional[float]=None,
+                 signal_type: 'SignalType'='pulse', ZL: float=-1) -> None:
+        """
         As :meth:`Port.CalcPort`, but the propagation constant `beta` and the
         wave impedance `ZL` are calculated analytically from the mode's cutoff
         wavenumber, and the S-parameters are normalized to `ZL` unless
@@ -648,8 +723,10 @@ class RectWGPort(WaveguidePort):
     Port, WaveguidePort
 
     """
-    def __init__(self, CSX, port_nr, start, stop, exc_dir, a, b, mode_name, excite=0, local_origin='corner', *,
-                 excite_type=0, priority=0, PortNamePrefix='', delay=0):
+    def __init__(self, CSX: ContinuousStructure, port_nr: int, start: 'Vec3', stop: 'Vec3',
+                 exc_dir: 'Direction', a: float, b: float, mode_name: str, excite: float=0,
+                 local_origin: 'Vec3 | str | None'='corner', *, excite_type: int=0,
+                 priority: int=0, PortNamePrefix: str='', delay: float=0) -> None:
         self.exc_ny  = CheckNyDir(exc_dir)
         self.ny_P  = (self.exc_ny+1)%3
         self.ny_PP = (self.exc_ny+2)%3
@@ -755,9 +832,11 @@ class CircWGPort(WaveguidePort):
         (0, 3): 10.174, (1, 3): 8.536,  (2, 3): 9.970,
     }
 
-    def __init__(self, CSX, port_nr, start, stop, exc_dir, radius, mode_name,
-                 pol_ang=0, excite=0, local_origin='center', *,
-                 excite_type=0, priority=0, PortNamePrefix='', delay=0):
+    def __init__(self, CSX: ContinuousStructure, port_nr: int, start: 'Vec3', stop: 'Vec3',
+                 exc_dir: 'Direction', radius: float, mode_name: str, pol_ang: float=0,
+                 excite: float=0, local_origin: 'Vec3 | str | None'='center', *,
+                 excite_type: int=0, priority: int=0, PortNamePrefix: str='',
+                 delay: float=0) -> None:
 
         if not mode_name.upper().startswith('TE'):
             raise Exception('CircWGPort: only TE modes are supported')
@@ -869,10 +948,15 @@ class CoaxialPort(Port):
     --------
     Port, MSLPort
     """
+    beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
 
-    def __init__(self, CSX, port_nr, pec_prop, mat_prop, start, stop,
-                 prop_dir, r_i, r_o, r_os, excite=0, *,
-                 FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+
+    def __init__(self, CSX: ContinuousStructure, port_nr: int, pec_prop: CSProperties,
+                 mat_prop: Optional[CSProperties], start: 'Vec3', stop: 'Vec3',
+                 prop_dir: 'Direction', r_i: float, r_o: float, r_os: float,
+                 excite: float=0, *, FeedShift: float=0, MeasPlaneShift: Optional[float]=None,
+                 Feed_R: float=np.inf, priority: int=0, PortNamePrefix: str='',
+                 delay: float=0) -> None:
         super(CoaxialPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
                                        priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
@@ -991,9 +1075,9 @@ class CoaxialPort(Port):
         else:
             raise Exception('CoaxialPort: Feed_R <= 0 is not allowed')
 
-    def ReadUIData(self, sim_path, freq, signal_type='pulse'):
-        """ ReadUIData(sim_path, freq, signal_type='pulse')
-
+    def ReadUIData(self, sim_path: 'PathLike', freq: 'Frequencies',
+                   signal_type: 'SignalType'='pulse') -> None:
+        """
         As :meth:`Port.ReadUIData`, taking the total voltage and current from
         the probe at the measurement plane.
         """
@@ -1032,8 +1116,8 @@ class StripLinePort(Port):
         Metal property for the stripline conductor.
     prop_dir : int or str
         Direction of wave propagation (0/1/2 or 'x'/'y'/'z').
-    exc_dir : int or str or (3,) array
-        E-field direction (must have exactly one non-zero component).
+    exc_dir : int or str
+        E-field direction (0/1/2 or 'x'/'y'/'z').
     height : float
         Distance from the strip to each ground plane, in drawing units.
     excite : bool or float, optional
@@ -1049,10 +1133,14 @@ class StripLinePort(Port):
     --------
     Port, MSLPort, CPWPort
     """
+    beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
 
-    def __init__(self, CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir,
-                 height, excite=0, *,
-                 FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+
+    def __init__(self, CSX: ContinuousStructure, port_nr: int, metal_prop: CSProperties,
+                 start: 'Vec3', stop: 'Vec3', prop_dir: 'Direction', exc_dir: 'Direction',
+                 height: float, excite: float=0, *, FeedShift: float=0,
+                 MeasPlaneShift: Optional[float]=None, Feed_R: float=np.inf, priority: int=0,
+                 PortNamePrefix: str='', delay: float=0) -> None:
         super(StripLinePort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
                                          priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
@@ -1193,9 +1281,9 @@ class StripLinePort(Port):
         else:
             raise Exception('StripLinePort: Feed_R must be >= 0')
 
-    def ReadUIData(self, sim_path, freq, signal_type='pulse'):
-        """ ReadUIData(sim_path, freq, signal_type='pulse')
-
+    def ReadUIData(self, sim_path: 'PathLike', freq: 'Frequencies',
+                   signal_type: 'SignalType'='pulse') -> None:
+        """
         As :meth:`Port.ReadUIData`, taking the total voltage and current from
         the probe at the measurement plane.
         """
@@ -1259,10 +1347,14 @@ class CPWPort(Port):
     --------
     Port, MSLPort, StripLinePort
     """
+    beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
 
-    def __init__(self, CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir,
-                 gap_width, excite=0, *,
-                 FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+
+    def __init__(self, CSX: ContinuousStructure, port_nr: int, metal_prop: CSProperties,
+                 start: 'Vec3', stop: 'Vec3', prop_dir: 'Direction', exc_dir: 'Direction',
+                 gap_width: float, excite: float=0, *, FeedShift: float=0,
+                 MeasPlaneShift: Optional[float]=None, Feed_R: float=np.inf, priority: int=0,
+                 PortNamePrefix: str='', delay: float=0) -> None:
         super(CPWPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
                                    priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
@@ -1400,9 +1492,9 @@ class CPWPort(Port):
         else:
             raise Exception('CPWPort: Feed_R must be >= 0')
 
-    def ReadUIData(self, sim_path, freq, signal_type='pulse'):
-        """ ReadUIData(sim_path, freq, signal_type='pulse')
-
+    def ReadUIData(self, sim_path: 'PathLike', freq: 'Frequencies',
+                   signal_type: 'SignalType'='pulse') -> None:
+        """
         As :meth:`Port.ReadUIData`, taking the total voltage and current from
         the probe at the measurement plane.
         """
@@ -1455,8 +1547,9 @@ class CurvePort(Port):
     Port, LumpedPort
     """
 
-    def __init__(self, CSX, port_nr, R, start, stop, excite=0, *,
-                 priority=0, PortNamePrefix='', delay=0):
+    def __init__(self, CSX: ContinuousStructure, port_nr: int, R: float, start: 'Vec3',
+                 stop: 'Vec3', excite: float=0, *, priority: int=0, PortNamePrefix: str='',
+                 delay: float=0) -> None:
         super(CurvePort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
                                         priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
         self.R     = R
@@ -1563,9 +1656,10 @@ class CurvePort(Port):
             exc.AddBox(edge_start, edge_stop, priority=self.priority)
             self.port_props.append(exc)
 
-    def CalcPort(self, sim_path, freq, ref_impedance=None, ref_plane_shift=None, signal_type='pulse'):
-        """ CalcPort(sim_path, freq, ref_impedance=None, ref_plane_shift=None, signal_type='pulse')
-
+    def CalcPort(self, sim_path: 'PathLike', freq: 'Frequencies',
+                 ref_impedance: 'Impedance | None'=None, ref_plane_shift: Optional[float]=None,
+                 signal_type: 'SignalType'='pulse') -> None:
+        """
         As :meth:`Port.CalcPort`, with the reference impedance defaulting to
         the port resistance `R`. A curve port has no reference plane to move,
         so `ref_plane_shift` is ignored.

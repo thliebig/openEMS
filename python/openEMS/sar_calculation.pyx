@@ -1,4 +1,5 @@
 # -*- coding: utf-8 -*-
+# cython: language_level=3, embedsignature=True, embedsignature.format=python, annotation_typing=False
 #
 # Copyright (C) 2025 Thorsten Liebig (Thorsten.Liebig@gmx.de)
 #
@@ -45,8 +46,12 @@ cdef class SAR_Calculation:
         SAR_Calculation.__init__(self, **{name: kw[name] for name in (
             'mass', 'method', 'verbose', 'debug', 'autoRange', 'EnableCubeStats') if name in kw})
 
-    def __init__(self, *, mass=None, method=None, verbose=None, debug=None,
-                 autoRange=None, EnableCubeStats=False):
+    def __init__(self, *, mass: float | None=None, method: str | None=None,
+                 verbose: int | None=None, debug: int | None=None, autoRange: float | None=None,
+                 EnableCubeStats: bool | int=False) -> None:
+        """
+        Create a SAR calculation; the arguments are described at :class:`SAR_Calculation`.
+        """
         if mass is not None:
             self.SetAveragingMass(mass)
         if method is not None:
@@ -62,7 +67,7 @@ cdef class SAR_Calculation:
     def __dealloc__(self):
         del self.thisptr
 
-    def SetDebugLevel(self, level):
+    def SetDebugLevel(self, level: int) -> None:
         """Set the verbosity of the calculation.
 
         Parameters
@@ -73,7 +78,7 @@ cdef class SAR_Calculation:
         """
         self.thisptr.SetDebugLevel(level)
 
-    def EnableProgress(self, enable):
+    def EnableProgress(self, enable: bool | int) -> None:
         """Enable or disable the progress indicator during averaging.
 
         Parameters
@@ -84,11 +89,11 @@ cdef class SAR_Calculation:
         """
         self.thisptr.EnableProgress(enable)
 
-    def SetAveragingMass(self, mass):
+    def SetAveragingMass(self, mass: float) -> None:
         """Set averaging mass in grams (0 = local SAR)."""
         self.thisptr.SetAveragingMass(float(mass)/1000)
 
-    def SetAveragingMethod(self, method, silent=True):
+    def SetAveragingMethod(self, method: str, silent: bool | int=True) -> bool:
         """Set the spatial averaging method.
 
         All three methods perform a real cubical mass averaging: a cube is
@@ -135,7 +140,7 @@ cdef class SAR_Calculation:
         """
         return self.thisptr.SetAveragingMethod(method.encode('UTF-8'), silent)
 
-    def EnableAutoRange(self, dBmax):
+    def EnableAutoRange(self, dBmax: float) -> None:
         """Restrict the calculation to the region around the peak.
 
         Only the cells whose local SAR is within `dBmax` dB of the peak local
@@ -161,7 +166,7 @@ cdef class SAR_Calculation:
         """
         self.thisptr.EnableAutoRange(float(dBmax))
 
-    def EnableCubeStats(self):
+    def EnableCubeStats(self) -> None:
         """Record per-cell averaging cube statistics in the output file.
 
         This exposes how the averaging cube was found for every cell and is
@@ -199,7 +204,8 @@ cdef class SAR_Calculation:
         """
         self.thisptr.EnableCubeStats()
 
-    def CalcFromHDF5(self, h5_fn, out_name, export_cube_stats=False, numThreads=0):
+    def CalcFromHDF5(self, h5_fn: str, out_name: str, export_cube_stats: bool | int=False,
+                     numThreads: int=0) -> bool:
         """Read raw field data from h5_fn, run the SAR calculation, and write
         results to out_name. Returns True on success.
         numThreads=0 uses all available hardware threads."""

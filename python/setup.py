@@ -18,6 +18,17 @@ import shutil
 import pathlib
 import glob
 
+# The annotations in the .pyx files are documentation: Cython 3 keeps them as
+# text, an older Cython compiles them as expressions and fails on them.
+try:
+    from Cython import __version__ as cython_version
+except ImportError:
+    cython_version = None
+if cython_version and int(cython_version.split(".")[0]) < 3:
+    sys.exit("openEMS needs Cython 3.0 or newer to build, found %s; "
+             "install a newer one, e.g. pip install 'cython>=3.0'" % cython_version)
+
+
 # If users want to import local modules (for setup.py itself), they are
 # recommended to explicitly add the current directory to sys.path
 # https://github.com/pypa/setuptools/issues/3939
@@ -291,7 +302,7 @@ setup(
     "pyproject.toml", "openEMS/__fallback_version__.py"
   ),
   packages=["openEMS", ],
-  package_data={'openEMS': ['*.pxd', 'resources/*', 'resources/*/*']},
+  package_data={'openEMS': ['*.pxd', '*.pyi', 'resources/*', 'resources/*/*']},
   # DO NOT add any new build-time dependency in setup_requires.
   # We should use pyproject.toml exclusively. The only item
   # "cython" is meant to activate auto-Cython feature in

@@ -8,11 +8,19 @@ Created on Sun Feb 19 20:29:25 2017
 import warnings
 import numpy as np
 
+from typing import TYPE_CHECKING, Optional, Sequence
+
+from CSXCAD.CSRectGrid import CSRectGrid
+
+if TYPE_CHECKING:
+    from openEMS._types import Lines, MeshHint
+
 from CSXCAD import CSPrimitives
 from CSXCAD.Utilities import CheckNyDir, GetMultiDirs
 from openEMS.physical_constants import C0
 
-def mesh_combine(mesh1, mesh2, sort=True):
+def mesh_combine(mesh1: 'Sequence[Optional[Lines]]', mesh2: 'Sequence[Optional[Lines]]',
+                 sort: bool=True) -> 'MeshHint':
     mesh = [None, None, None]
     for ny in range(3):
         if mesh1[ny] is None and mesh2[ny] is None:
@@ -33,8 +41,10 @@ def _has_transform(primitive):
         return True
     return False
 
-def mesh_hint_from_primitive(primitive, dirs, *,
-                             metal_edge_res=None, up_dir=True, down_dir=True, mesh=None):
+def mesh_hint_from_primitive(primitive: CSPrimitives.CSPrimitives, dirs: str, *,
+                             metal_edge_res: Optional[float]=None, up_dir: bool=True,
+                             down_dir: bool=True,
+                             mesh: 'Sequence[Optional[Lines]] | None'=None) -> 'MeshHint | None':
     if primitive.GetType() not in (CSPrimitives.PrimitiveType.POINT, CSPrimitives.PrimitiveType.BOX):
         warnings.warn('no mesh lines for a {} (property "{}"), only for boxes and points'.format(
             primitive.GetTypeName(), primitive.GetProperty().GetName()), stacklevel=2)
@@ -46,7 +56,8 @@ def mesh_hint_from_primitive(primitive, dirs, *,
     return mesh_hint_from_box(primitive, dirs, metal_edge_res=metal_edge_res,
                               up_dir=up_dir, down_dir=down_dir, mesh=mesh)
 
-def mesh_hint_from_point(point, dirs, *, mesh=None):
+def mesh_hint_from_point(point: CSPrimitives.CSPrimPoint, dirs: str, *,
+                         mesh: 'Sequence[Optional[Lines]] | None'=None) -> 'MeshHint | None':
     """
     Get a grid hint for the coordinates of the point.
 
@@ -64,7 +75,9 @@ def mesh_hint_from_point(point, dirs, *, mesh=None):
         return mesh_combine(hint, mesh)
     return hint
 
-def mesh_hint_from_box(box, dirs, *, metal_edge_res=None, up_dir=True, down_dir=True, mesh=None):
+def mesh_hint_from_box(box: CSPrimitives.CSPrimBox, dirs: str, *, metal_edge_res: Optional[float]=None,
+                       up_dir: bool=True, down_dir: bool=True,
+                       mesh: 'Sequence[Optional[Lines]] | None'=None) -> 'MeshHint | None':
     """
     Get a grid hint for the edges of the given box with an an optional 2D metal
     edge resolution.
@@ -105,9 +118,8 @@ def mesh_hint_from_box(box, dirs, *, metal_edge_res=None, up_dir=True, down_dir=
         return mesh_combine(hint, mesh)
     return hint
 
-def mesh_estimate_cfl_timestep(mesh):
-    """ mesh_estimate_cfl_timestep(mesh)
-
+def mesh_estimate_cfl_timestep(mesh: CSRectGrid) -> float:
+    """
     Estimate the maximum CFL time step of the given mesh needed to ensure numerical stability,
     assuming propagation in pure vacuum.
 

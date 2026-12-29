@@ -466,6 +466,20 @@ class Test_AddLumpedPort(unittest.TestCase):
         self.assertGreaterEqual(n_lines_after, n_lines_before)
 
 
+class Test_AddEdges2Grid(unittest.TestCase):
+    def test_tuples(self):
+        fdtd = openEMS()
+        csx = ContinuousStructure()
+        fdtd.SetCSX(csx)
+        metal = csx.AddMetal('m')
+        box = metal.AddBox([1, 0, 0], [2, 0, 0])
+        for name, value in (('primitives', (box,)), ('properties', (metal,))):
+            with self.subTest(name):
+                csx.GetGrid().ClearLines('x')
+                fdtd.AddEdges2Grid('x', **{name: value})
+                self.assertEqual(csx.GetGrid().GetLines('x').tolist(), [1, 2])
+
+
 class Test_AddPort_Arguments(unittest.TestCase):
     """Each Add...Port() names the keyword arguments of its port and passes them on."""
 

@@ -18,13 +18,24 @@
 
 import os
 
+from typing import TYPE_CHECKING, Any, Iterator, Optional, Sequence, Dict, Union
+
+if TYPE_CHECKING:
+    from typing import Literal
+    import numpy.typing as npt
+    from openEMS._types import (Angles, ComplexArray, Direction, FloatArray, Lines, PathLike,
+                                SignalType, Vec3)
+    from openEMS.nf2ff import nf2ff as NF2FF, nf2ff_results
+    from openEMS.ports import Port
+
 import numpy as np
 import h5py
 
 from CSXCAD.Utilities import CheckNyDir
 from openEMS.physical_constants import C0
 
-def DFT_time2freq( t, val, freq, signal_type='pulse'):
+def DFT_time2freq(t: 'FloatArray', val: 'FloatArray', freq: 'Lines',
+                  signal_type: 'SignalType'='pulse') -> 'ComplexArray':
     assert len(t)==len(val)
     assert len(freq)>0
     f_val = np.zeros(len(freq))*1j
@@ -40,7 +51,7 @@ def DFT_time2freq( t, val, freq, signal_type='pulse'):
 
     return 2*f_val  # single-sided spectrum
 
-def Check_Array_Equal(a,b, tol, relative=False):
+def Check_Array_Equal(a: 'Lines', b: 'Lines', tol: float, relative: bool=False) -> bool:
     a = np.array(a)
     b = np.array(b)
     if a.shape!=b.shape:
@@ -53,9 +64,10 @@ def Check_Array_Equal(a,b, tol, relative=False):
         d = np.abs((a-b))
     return np.max(d)<tol
 
-def DelayFidelity(nf2ff, port, sim_path, weight_theta, weight_phi, theta, phi,
-                  f_0, f_c, center=[0, 0, 0], radius=1, read_cached=False,
-                  verbose=0):
+def DelayFidelity(nf2ff: 'NF2FF', port: 'Port', sim_path: 'PathLike', weight_theta: complex,
+                  weight_phi: complex, theta: 'Angles', phi: 'Angles', f_0: float, f_c: float,
+                  center: 'Vec3'=[0, 0, 0], radius: float=1, read_cached: bool=False,
+                  verbose: int=0) -> 'tuple[FloatArray, FloatArray, nf2ff_results]':
     """Time delay from the source port to the antenna phase centre, and fidelity.
 
     The fidelity is the similarity between the excitation pulse and the radiated
@@ -143,7 +155,8 @@ def DelayFidelity(nf2ff, port, sim_path, weight_theta, weight_phi, theta, phi,
     return delay, fidelity, res
 
 
-def check_mode_purity(label, signal, purity, threshold=0.99, sig_frac=0.01):
+def check_mode_purity(label: str, signal: 'FloatArray', purity: 'Optional[FloatArray]',
+                      threshold: float=0.99, sig_frac: float=0.01) -> None:
     """Assert mode purity > threshold where the signal exceeds sig_frac * peak.
 
     Parameters
@@ -238,11 +251,11 @@ class HDF5Dump:
                          20: 'local SAR',         21: '1g averaged SAR',
                          22: '10g averaged SAR',  29: 'raw SAR data'}
 
-    def __init__(self, filename):
+    def __init__(self, filename: 'PathLike | h5py.File') -> None:
         self._owns_file = not isinstance(filename, h5py.File)
         #: the open `h5py.File`, for anything not wrapped here (e.g. the
         #: ``/CellData`` and ``/CellWidth`` groups of a raw SAR dump)
-        self.file = h5py.File(filename, 'r') if self._owns_file else filename
+        self.file: h5py.File = h5py.File(filename, 'r') if self._owns_file else filename
         try:
             self._Init()
         except Exception:
@@ -280,20 +293,20 @@ class HDF5Dump:
 
         self.ResetRegion()
 
-    def __enter__(self):
+    def __enter__(self) -> 'HDF5Dump':
         return self
 
-    def __exit__(self, *args):
+    def __exit__(self, *args: object) -> 'Literal[False]':
         self.Close()
         return False
 
-    def Close(self):
+    def Close(self) -> None:
         """Close the file, unless it was handed in already open."""
         if self._owns_file and self.file:
             self.file.close()
         self.file = None
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         if self.file is None:
             return '<HDF5Dump (closed)>'
         domain = []
@@ -407,31 +420,31 @@ class HDF5Dump:
     # public metadata
     ###########################################################################
 
-    def GetDumpTypeName(self):
+    def GetDumpTypeName(self) -> str:
         """Human readable name of the dump type."""
         return self._DUMP_TYPE_NAMES.get(self.dump_type, 'unknown dump type')
 
-    def IsTD(self):
+    def IsTD(self) -> bool:
         """True if the file holds time domain data."""
         return len(self._td_names) > 0
 
-    def IsFD(self):
+    def IsFD(self) -> bool:
         """True if the file holds frequency domain data."""
         return len(self._fd_indices) > 0
 
-    def IsVector(self):
+    def IsVector(self) -> bool:
         """True for a vector field dump, False for a scalar one (e.g. SAR)."""
         return self._is_vector
 
-    def GetNumTimesteps(self):
+    def GetNumTimesteps(self) -> int:
         """Number of recorded timesteps (0 for an FD-only dump)."""
         return len(self._td_names)
 
-    def GetNumFrequencies(self):
+    def GetNumFrequencies(self) -> int:
         """Number of recorded frequencies (0 for a TD-only dump)."""
         return len(self._fd_indices)
 
-    def GetTimes(self):
+    def GetTimes(self) -> 'FloatArray':
         """The simulation times of the recorded timesteps, in s."""
         if not self.IsTD():
             return np.array([])
@@ -461,7 +474,7 @@ class HDF5Dump:
             raise ValueError('Invalid direction `{}`, valid directions are '
                              '0/1/2 or {}'.format(ny, tuple(self._mesh['names'])))
 
-    def ResetRegion(self, ny=None):
+    def ResetRegion(self, ny: 'Optional[Direction]'=None) -> None:
         """Drop plane/range/sampling settings and read the full dump again.
 
         Parameters
@@ -495,7 +508,7 @@ class HDF5Dump:
             'if you want a {} instead'.format(self._mesh['names'][ny], has,
                                               self._mesh['names'][ny], wanted))
 
-    def NearestIndex(self, ny, coord):
+    def NearestIndex(self, ny: 'Direction', coord: float) -> int:
         """Index of the mesh line closest to *coord* along direction *ny*.
 
         Parameters
@@ -509,7 +522,7 @@ class HDF5Dump:
         ny = self._CheckDir(ny)
         return int(np.argmin(np.abs(self._mesh['lines'][ny] - coord)))
 
-    def SetPlane(self, ny, pos=None, idx=None):
+    def SetPlane(self, ny: 'Direction', pos: Optional[float]=None, idx: Optional[int]=None) -> None:
         """Restrict all field reads to a single plane normal to *ny*.
 
         The plane axis collapses, so a 3D vector dump then yields data of
@@ -547,7 +560,8 @@ class HDF5Dump:
                 self._region[n] = None
         self._region[ny] = int(idx) % n_max
 
-    def SetLine(self, ny, pos=None, idx=None):
+    def SetLine(self, ny: 'Direction', pos: Optional[Sequence[Optional[float]]]=None,
+                idx: Optional[Sequence[Optional[int]]]=None) -> None:
         """Restrict all field reads to a single line along direction *ny*.
 
         The two directions perpendicular to *ny* collapse, so a 3D vector dump
@@ -611,7 +625,8 @@ class HDF5Dump:
         if self._SelectionLength(ny) < 2:
             self._region[ny] = None
 
-    def SetRange(self, ny, start=None, stop=None, idx_start=None, idx_stop=None):
+    def SetRange(self, ny: 'Direction', start: Optional[float]=None, stop: Optional[float]=None,
+                 idx_start: Optional[int]=None, idx_stop: Optional[int]=None) -> None:
         """Restrict all field reads to a sub-range along direction *ny*.
 
         Parameters
@@ -646,7 +661,7 @@ class HDF5Dump:
             i0, i1 = idx_start, idx_stop
         self._region[ny] = (i0, i1)
 
-    def SetSampling(self, *factors):
+    def SetSampling(self, *factors: int) -> None:
         """Sub-sample the field data by the given step in each direction.
 
         Accepts either a single factor applied to all three directions, or
@@ -662,7 +677,7 @@ class HDF5Dump:
             raise ValueError('SetSampling: factors must be >= 1')
         self._sampling = [int(f) for f in factors]
 
-    def GetMesh(self, region=False):
+    def GetMesh(self, region: bool=False) -> Dict[str, Any]:
         """Return the mesh of the dump.
 
         Parameters
@@ -778,7 +793,8 @@ class HDF5Dump:
                 self.file.filename, path))
         return self.file[path]
 
-    def GetFieldAtIndex(self, f_idx=None, t_idx=None, component=None):
+    def GetFieldAtIndex(self, f_idx: Optional[Union[int, str]]=None, t_idx: Optional[Union[int, str]]=None,
+                        component: 'Optional[Direction]'=None) -> 'npt.NDArray[Any]':
         """Read one field sample, addressed by its index in the file.
 
         Parameters
@@ -808,7 +824,8 @@ class HDF5Dump:
         grp = self._Group('TD')
         return self._ReadDataset(grp, self._TDName(t_idx), component)
 
-    def GetFieldAtFrequency(self, freq, component=None):
+    def GetFieldAtFrequency(self, freq: float,
+                            component: 'Optional[Direction]'=None) -> 'npt.NDArray[Any]':
         """Read the field at a given frequency, in Hz.
 
         If the file holds frequency domain data, the matching dataset is read
@@ -863,7 +880,8 @@ class HDF5Dump:
             accum += data * np.exp(-2j*np.pi*freq*t)
         return 2 * accum * dt     # single-sided spectrum
 
-    def IterFD(self, component=None):
+    def IterFD(self,
+               component: 'Optional[Direction]'=None) -> 'Iterator[tuple[float, npt.NDArray[Any]]]':
         """Iterate over all frequency domain samples.
 
         Yields
@@ -875,7 +893,8 @@ class HDF5Dump:
             yield float(self.frequencies[n]), \
                   self.GetFieldAtIndex(f_idx=n, component=component)
 
-    def IterTD(self, component=None):
+    def IterTD(self,
+               component: 'Optional[Direction]'=None) -> 'Iterator[tuple[float, npt.NDArray[Any]]]':
         """Iterate over all recorded timesteps.
 
         Yields
@@ -889,7 +908,8 @@ class HDF5Dump:
         for name in self._td_names:
             yield self._TimeOf(grp, name), self._ReadDataset(grp, name, component)
 
-    def GetAttributes(self, f_idx=None, t_idx=None):
+    def GetAttributes(self, f_idx: Optional[Union[int, str]]=None,
+                      t_idx: Optional[Union[int, str]]=None) -> Dict[str, Any]:
         """Collect the attributes applying to one sample, without reading it.
 
         Attributes are taken from three levels in order of increasing
@@ -914,7 +934,7 @@ class HDF5Dump:
         return attrs
 
 
-def get_resource_path(*parts):
+def get_resource_path(*parts: str) -> str:
     """
     Absolute path of a data file shipped with openEMS, e.g.
 

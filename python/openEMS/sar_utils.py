@@ -2,7 +2,14 @@
 
 from openEMS.utilities import HDF5Dump
 
-def readSAR(fn, f_idx=0):
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    import numpy.typing as npt
+    from openEMS._types import FloatArray, PathLike
+
+def readSAR(fn: 'PathLike',
+            f_idx: int=0) -> 'tuple[npt.NDArray[Any], list[FloatArray], dict[str, Any]]':
     """Read a SAR result HDF5 file written by SAR_Calculation.
 
     Thin wrapper around `openEMS.utilities.HDF5Dump` for the common case of

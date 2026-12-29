@@ -67,6 +67,9 @@ to what a user notices, in a few lines; the details belong in the commit.
 - Python: the keyword arguments are named in the signatures. A misspelled or
   unused one, e.g. `AddMSLPort(..., FeedShfit=10)`, raises a `TypeError`
   instead of being ignored, and `openEMS()` takes keywords only.
+- Python: type hints for editors and type checkers. Reading a port result
+  before `CalcPort()` says so.
+- Building the Python bindings needs Cython 3.0 or newer, like CSXCAD.
 - The Python module refuses to import next to a self-contained CSXCAD (the
   wheel from PyPI) and says how to install CSXCAD instead: openEMS is built
   against an installed CSXCAD library, and the two would not mix.
