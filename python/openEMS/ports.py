@@ -342,6 +342,8 @@ class Port(object):
             s21 = port2.uf_ref / port1.uf_inc
         """
         self.ReadUIData(sim_path, freq, signal_type)
+        for name in self._TIME_WAVES:    # not every call sets them again
+            self.__dict__.pop(name, None)
 
         # first, while Z_ref is still the line impedance
         if ref_plane_shift is not None:

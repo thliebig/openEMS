@@ -161,6 +161,18 @@ class Test_CalcPort_TimeDomain(unittest.TestCase):
                 np.testing.assert_allclose(port.ut_inc + port.ut_ref, port.ut_tot)
 
 
+class Test_CalcPort_Again(unittest.TestCase):
+    def test_no_time_waves_of_an_earlier_call(self):
+        with tempfile.TemporaryDirectory() as sim_path:
+            port = LumpedPort(_make_csx(), 1, 50, [0, 0, -1], [0, 0, 1], 'z', excite=1)
+            for name in port.U_filenames + port.I_filenames:
+                np.savetxt(os.path.join(sim_path, name), [[0, 0], [1e-12, 1], [2e-12, 0]])
+            port.CalcPort(sim_path, [1e9])
+            port.CalcPort(sim_path, [1e9], ref_impedance=50+1j)
+            for name in ('ut_inc', 'ut_ref', 'it_inc', 'it_ref'):
+                self.assertFalse(hasattr(port, name), name)
+
+
 class Test_CalcPort_Results(unittest.TestCase):
     """Every port has the same results after CalcPort()."""
 
