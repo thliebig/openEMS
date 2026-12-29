@@ -157,13 +157,14 @@ void SurfaceSnap::CollectPrimitives(const std::vector<CSPrimitives*>& prims,
 	std::vector<double> V;          // one primitive at a time, a fine one may have millions of triangles
 	std::vector<unsigned int> T;
 	std::vector<CSPrimitives*> layers;      // so far
+	const std::vector<CSPrimitives*> noSheets;      // for a body or a wire
 	for (CSPrimitives* p : m_CSX->GetAllPrimitives(true, (CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL)))
 	{
 		const int dim = p->GetDimension();     // also evaluated here, before the threads read it
 		Prim P = {p, p->GetProperty(), dim==3, (want.count(p)+other.count(p))>0, false,
 				  (p->GetProperty()->GetType() & CSProperties::METAL)!=0, false, other.count(p)>0};
 		P.layer = (dim==2) && (P.prop->GetType() & CSProperties::CONDUCTINGSHEET);
-		P.curve = P.snapped && AddSegments(p, (dim==2) ? layers : std::vector<CSPrimitives*>());
+		P.curve = P.snapped && AddSegments(p, (dim==2) ? layers : noSheets);
 		if (P.layer)
 			layers.push_back(p);
 		if (P.layer || (!P.curve && (P.solid || (P.snapped && (dim==2)))))
@@ -883,10 +884,11 @@ bool SurfaceSnap::AddSegments(CSPrimitives* prim, const std::vector<CSPrimitives
 		all += Length(d);
 		thin += Length(d)*num/N;
 		seg.prim = (unsigned int)m_Prims.size();
+		if (num==0)
+			continue;
 		const double box[6] = {seg.p[0][0], seg.p[1][0], seg.p[0][1], seg.p[1][1], seg.p[0][2], seg.p[1][2]};
 		seg.sheets = m_Cyl ? sheets : m_CSX->GetPrimitivesByBoundBox(box, sheets);
-		if (num>0)
-			m_Segments.push_back(seg);
+		m_Segments.push_back(seg);
 	}
 	// Mostly thin: only a line, also where the cells are narrow, e.g. near the axis. Else a body, and a line as well
 	// for where it is thin.
