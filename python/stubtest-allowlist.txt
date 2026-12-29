@@ -1,0 +1,10 @@
+# mypy.stubtest: what the stubs leave out on purpose (python/make_stubs.py)
+# Cython's pickling helpers and doctest table
+openEMS\..*\.__reduce_cython__
+openEMS\..*\.__setstate_cython__
+openEMS\..*\.__test__
+# the type names of the signatures, for type checkers only
+openEMS\._types
+# names of the "__main__" blocks of the self test and of the phantom script
+openEMS\.utilities\.(f|plt|s|sf|t)
+openEMS\.resources\.phantoms\.create_phantoms\.out_dir

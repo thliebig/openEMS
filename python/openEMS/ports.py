@@ -468,6 +468,7 @@ class MSLPort(Port):
         line.
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
+    measplane_shift: float    # drawing units, from start
 
     def _ReprArgs(self):
         args = [('prop_dir', 'xyz'[self.prop_ny]), ('exc_dir', 'xyz'[self.exc_ny]),
@@ -649,6 +650,7 @@ class WaveguidePort(Port):
     RectWGPort, CircWGPort
     """
     beta: 'FloatArray'          # 1/m, propagation constant, set by CalcPort()
+    measplane_shift: float    # drawing units, from start
     ZL: 'Impedance'             # Ohm, wave impedance, set by CalcPort()
     u_mode_purity: 'list[Optional[FloatArray]]'    # per voltage probe, set by CalcPort()
     i_mode_purity: 'list[Optional[FloatArray]]'    # per current probe, set by CalcPort()
@@ -996,6 +998,7 @@ class CoaxialPort(Port):
     structure; the parameters are described there.
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
+    measplane_shift: float    # drawing units, from start
 
 
     def _ReprArgs(self):
@@ -1164,6 +1167,7 @@ class StripLinePort(Port):
     structure; the parameters are described there.
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
+    measplane_shift: float    # drawing units, from start
 
 
     def _ReprArgs(self):
@@ -1361,6 +1365,7 @@ class CPWPort(Port):
     structure; the parameters are described there.
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
+    measplane_shift: float    # drawing units, from start
 
 
     def _ReprArgs(self):

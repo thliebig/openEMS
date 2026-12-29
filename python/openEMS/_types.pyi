@@ -38,7 +38,7 @@ FaceMirror: TypeAlias = Sequence[int] | npt.NDArray[np.integer]
 MeshHint: TypeAlias = list[Any]
 # a mode profile: three fparser expressions (or 0), one per component
 ModeFunction: TypeAlias = list[Any]
-FloatArray: TypeAlias = npt.NDArray[np.float64]
-ComplexArray: TypeAlias = npt.NDArray[np.complex128]
+FloatArray: TypeAlias = npt.NDArray[np.floating[Any]]
+ComplexArray: TypeAlias = npt.NDArray[np.complexfloating[Any, Any]]
 # the reference impedance of a port, per frequency or one for all
 Impedance: TypeAlias = float | complex | npt.NDArray[np.floating | np.complexfloating]

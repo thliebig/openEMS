@@ -75,4 +75,4 @@ except ImportError:
     except ImportError:
         __version__ = "0.0.0"
 
-from openEMS.openEMS import openEMS
+from openEMS.openEMS import openEMS as openEMS   # exported, also for type checkers

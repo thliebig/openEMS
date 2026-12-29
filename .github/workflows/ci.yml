@@ -613,6 +613,25 @@ jobs:
           source ~/venv/bin/activate
           python3 -m unittest discover -s $GITHUB_WORKSPACE/openEMS/python/Tests -p "test_*.py" -v
 
+      # stubs up to date and matching the compiled modules, and the examples and
+      # common calls type-check against them (union-attr: the examples skip the
+      # None checks an interactive snippet does not need). In one job only
+      - name: Check the Python type stubs
+        if: matrix.os.name == 'Fedora'
+        run: |
+          source ~/venv/bin/activate
+          # pinned, so that a new release cannot fail this job
+          pip install mypy==2.4.1
+          export CSXCAD_PYSRC_PATH=$GITHUB_WORKSPACE/CSXCAD/python/
+          src=$GITHUB_WORKSPACE/openEMS/python
+          mkdir -p ~/typecheck && cd ~/typecheck
+          python3 $src/make_stubs.py --check
+          python3 -m mypy.stubtest openEMS --mypy-config-file $src/stubtest.ini --allowlist $src/stubtest-allowlist.txt
+          python3 $src/Tests/test_examples.py --write examples.py
+          python3 -m mypy --strict --disable-error-code union-attr examples.py
+          cp $src/Tests/test_typing.py .
+          python3 -m mypy --strict test_typing.py
+
   macOS:
     name: "macOS (ARM, latest)"
 

@@ -69,7 +69,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   instead of being ignored, and `openEMS()` takes keywords only. So does a
   keyword that `CreateNF2FFBox()` handed on to its dumps, e.g. `color`.
 - Python: type hints for editors and type checkers. Reading a port result
-  before `CalcPort()` says so.
+  before `CalcPort()` says so. The package ships the type information
+  (`py.typed`).
 - Python: the docstrings give units, defaults, allowed values and examples,
   and `help(openEMS)` explains how a script is put together.
 - Python: printing the solver, a port or a far field object shows its settings.

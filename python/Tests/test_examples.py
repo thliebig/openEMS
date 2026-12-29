@@ -16,7 +16,11 @@
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #
 """
-The examples in the docstrings run as they are written.
+The examples in the docstrings run as they are written. CI also type checks
+them against the stubs:
+
+    python3 test_examples.py --write examples.py
+    mypy --strict --disable-error-code union-attr examples.py
 """
 
 import doctest
@@ -25,6 +29,7 @@ import inspect
 import io
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 
@@ -48,6 +53,28 @@ def docstrings():
                 yield name + '.' + key, obj.__doc__
 
 
+def examples():
+    """ A doctest for each docstring with examples. """
+    parser = doctest.DocTestParser()
+    seen = set()
+    for name, doc in docstrings():
+        if doc and '>>>' in doc and doc not in seen:
+            seen.add(doc)
+            yield parser.get_doctest(doc, {}, name, None, 0)
+
+
+def write_examples(path):
+    """ All examples as one module, each in a function, for a type checker. """
+    out = []
+    for n, test in enumerate(examples()):
+        out.append('def example_{}() -> None:  # {}'.format(n, test.name))
+        for ex in test.examples:
+            out += ['    ' + line for line in ex.source.rstrip('\n').splitlines()]
+        out.append('')
+    with open(path, 'w') as f:
+        f.write('\n'.join(out) + '\n')
+
+
 class Test_Examples(unittest.TestCase):
     def setUp(self):
         # the examples write files, and Run() changes the working directory
@@ -60,17 +87,17 @@ class Test_Examples(unittest.TestCase):
         shutil.rmtree(self.tmp)
 
     def test_docstring_examples(self):
-        parser = doctest.DocTestParser()
         runner = doctest.DocTestRunner(optionflags=doctest.NORMALIZE_WHITESPACE)
         report = io.StringIO()
-        seen = set()
-        for name, doc in docstrings():
-            if doc and '>>>' in doc and doc not in seen:
-                seen.add(doc)
-                runner.run(parser.get_doctest(doc, {}, name, None, 0), out=report.write)
-        self.assertGreater(len(seen), 10)
+        tests = list(examples())
+        self.assertGreater(len(tests), 10)
+        for test in tests:
+            runner.run(test, out=report.write)
         self.assertEqual(runner.failures, 0, report.getvalue())
 
 
 if __name__ == '__main__':
-    unittest.main()
+    if len(sys.argv) == 3 and sys.argv[1] == '--write':
+        write_examples(sys.argv[2])
+    else:
+        unittest.main()
