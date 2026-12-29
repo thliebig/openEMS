@@ -128,6 +128,7 @@ to what a user notices, in a few lines; the details belong in the commit.
   the other ports.
 - Python: a curve port ignored `ref_plane_shift` without the warning it meant to
   give.
+- `SetCustomExcite()` ignored `fmax`: probes and dumps were sampled for `f0`.
 - Python: `automesh.mesh_combine()`, also behind the `mesh` argument of the
   mesh hints, added mesh lines given as numpy arrays element by element, and
   sorted with `sort=False`.

@@ -197,6 +197,26 @@ class Test_BoundaryConditions(unittest.TestCase):
                 self.fdtd.SetBoundaryCond(['PEC', 'PEC', bc, 'PEC', 'PEC', 'PEC'])
 
 
+class Test_CustomExcite(unittest.TestCase):
+    def test_fmax_is_kept(self):
+        # fmax sets the sampling of probes and dumps, also if f0 is lower
+        FDTD = openEMS(NrTS=100)    # the signal is tabulated for all timesteps
+        FDTD.SetCustomExcite('sin(2*pi*1e9*t)', 1e9, 3e9)
+        CSX = ContinuousStructure()
+        FDTD.SetCSX(CSX)
+        for direction in 'xyz':
+            CSX.GetGrid().SetLines(direction, np.arange(0, 0.05, 0.005))
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as sim_path:
+            FDTD.Run(sim_path, setup_only=True)
+            os.chdir(cwd)
+            fn = os.path.join(sim_path, 'setup.xml')
+            self.assertTrue(FDTD.Write2XML(fn))
+            with open(fn) as f:
+                f_max = re.search(r'f_max="([^"]+)"', f.read()).group(1)
+        self.assertEqual(float(f_max), 3e9)
+
+
 class Test_LibraryArguments(unittest.TestCase):
     def test_false_option_does_not_hide_the_following_ones(self):
         # an option that is switched off must not end the option list: what

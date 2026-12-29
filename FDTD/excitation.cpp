@@ -32,6 +32,7 @@ Excitation::Excitation()
 	m_f0 = 0;
 	m_fc = 0;
 	m_GaussDCFree = false;
+	m_custom_f_max = 0;
 
 	this->Reset(0);
 
@@ -97,6 +98,7 @@ void Excitation::SetupCustomExcite(string str, double f0, double fmax)
 	m_f0 = f0;
 	m_SignalPeriod = 0;
 	m_f_max = fmax;
+	m_custom_f_max = fmax;   // m_f_max does not survive Reset()
 }
 
 void Excitation::buildExcitationSignal(unsigned int maxTS)
@@ -280,9 +282,10 @@ void Excitation::CalcCustomExcitation(double f0, int nTS, string signal)
 		m_signal_curr[n] = fParse.Eval(vars);
 	}
 
-	m_f_max = f0;
+	// f0 or fmax, whichever is higher, sets the sampling
+	m_f_max = std::max(m_custom_f_max, f0);
 	m_foi = f0;
-	SetNyquistNum( CalcNyquistNum(f0,m_dT) );
+	SetNyquistNum( CalcNyquistNum(m_f_max,m_dT) );
 }
 
 void Excitation::CalcSinusExcitation(double f0, int nTS)

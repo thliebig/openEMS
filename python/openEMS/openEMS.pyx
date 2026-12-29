@@ -421,17 +421,23 @@ cdef class openEMS:
             `Function Parser for C++ <http://warp.povusers.org/FunctionParser/fparser.html>`_,
             with the constants ``pi`` and ``e``.
         f0 : float
-            Highest frequency of the signal in Hz; it sets how often probes and dumps
-            are sampled.
+            Frequency of the signal in Hz.
         fmax : float
-            Not used at present.
+            Highest frequency in Hz. The larger of the two sets how often probes
+            and dumps are sampled.
+
+        Notes
+        -----
+        The signal is tabulated for all timesteps during the setup: limit them
+        with `NrTS` or :meth:`SetMaxTime`, the default of 1e9 takes minutes and
+        gigabytes.
 
         Examples
         --------
         A sine that is ramped up:
 
         >>> from openEMS import openEMS
-        >>> FDTD = openEMS()
+        >>> FDTD = openEMS(NrTS=1e4)
         >>> FDTD.SetCustomExcite('(1-exp(-(t/1e-9)^2))*sin(2*pi*1e9*t)', 1e9, 1e9)
         """
         self.thisptr.SetCustomExcite(_str.encode('UTF-8'), f0, fmax)
