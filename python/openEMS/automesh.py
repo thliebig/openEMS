@@ -33,7 +33,8 @@ def _has_transform(primitive):
         return True
     return False
 
-def mesh_hint_from_primitive(primitive, dirs, **kw):
+def mesh_hint_from_primitive(primitive, dirs, *,
+                             metal_edge_res=None, up_dir=True, down_dir=True, mesh=None):
     if primitive.GetType() not in (CSPrimitives.PrimitiveType.POINT, CSPrimitives.PrimitiveType.BOX):
         warnings.warn('no mesh lines for a {} (property "{}"), only for boxes and points'.format(
             primitive.GetTypeName(), primitive.GetProperty().GetName()), stacklevel=2)
@@ -41,12 +42,12 @@ def mesh_hint_from_primitive(primitive, dirs, **kw):
     if _has_transform(primitive):
         return None
     if primitive.GetType() == CSPrimitives.PrimitiveType.POINT:
-        return mesh_hint_from_point(primitive, dirs, **kw)
-    return mesh_hint_from_box(primitive, dirs, **kw)
+        return mesh_hint_from_point(primitive, dirs, mesh=mesh)
+    return mesh_hint_from_box(primitive, dirs, metal_edge_res=metal_edge_res,
+                              up_dir=up_dir, down_dir=down_dir, mesh=mesh)
 
-def mesh_hint_from_point(point, dirs, **kw):
-    """ mesh_hint_from_point(point, dirs)
-
+def mesh_hint_from_point(point, dirs, *, mesh=None):
+    """
     Get a grid hint for the coordinates of the point.
 
     :param dirs: str -- 'x','y','z' or 'xy', 'yz' or 'xyz' or 'all'
@@ -59,13 +60,12 @@ def mesh_hint_from_point(point, dirs, **kw):
     coord = point.GetCoord()
     for ny in GetMultiDirs(dirs):
         hint[ny] = [coord[ny],]
-    if 'mesh' in kw:
-        return mesh_combine(hint, kw['mesh'])
+    if mesh is not None:
+        return mesh_combine(hint, mesh)
     return hint
 
-def mesh_hint_from_box(box, dirs, **kw):
-    """ mesh_hint_from_box(box, dirs, metal_edge_res=None, **kw)
-
+def mesh_hint_from_box(box, dirs, *, metal_edge_res=None, up_dir=True, down_dir=True, mesh=None):
+    """
     Get a grid hint for the edges of the given box with an an optional 2D metal
     edge resolution.
 
@@ -76,10 +76,6 @@ def mesh_hint_from_box(box, dirs, **kw):
     :param mesh: combine mesh hint to existing mesh
     :returns: (3,) list of mesh hints
     """
-    metal_edge_res = kw.get('metal_edge_res', None)
-    up_dir   = kw.get('up_dir'  , True)
-    down_dir = kw.get('down_dir', True)
-
     if metal_edge_res is None:
         mer = 0
     else:
@@ -105,8 +101,8 @@ def mesh_hint_from_box(box, dirs, **kw):
                 hint[ny].append(stop[ny])
         else:
             hint[ny].append(start[ny])
-    if 'mesh' in kw:
-        return mesh_combine(hint, kw['mesh'])
+    if mesh is not None:
+        return mesh_combine(hint, mesh)
     return hint
 
 def mesh_estimate_cfl_timestep(mesh):

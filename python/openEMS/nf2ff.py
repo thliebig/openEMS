@@ -34,8 +34,12 @@ class nf2ff:
     :param directions: (6,) bool array -- Enable/Disables directions.
     :param mirror: (6,) int array -- 0 (Off), 1 (PEC) or 2 (PMC) boundary mirroring
     :param frequency: array like -- List of frequencies (FD-domain recording)
+    :param sub_sampling: (3,) int array -- record only every n-th mesh line
+    :param opt_resolution: (3,) float array -- resolution of the recording, in drawing units
+    :param over_sampling: int -- sample at this multiple of the Nyquist rate, if that is more than openEMS does
     """
-    def __init__(self, CSX, name, start, stop, **kw):
+    def __init__(self, CSX, name, start, stop, *, directions=None, mirror=None, frequency=None,
+                 sub_sampling=None, opt_resolution=None, over_sampling=None):
         self.CSX   = CSX
         self.name  = name
         self.start = start
@@ -47,24 +51,20 @@ class nf2ff:
         self.center = None
 
         self.directions = [True]*6 # all directions by default
-        if 'directions' in kw:
-            self.directions = kw['directions']
-            del kw['directions']
+        if directions is not None:
+            self.directions = directions
             assert len(self.directions)==6
 
         self.mirror = [0]*6
-        if 'mirror' in kw:
-            self.mirror = kw['mirror']
-            del kw['mirror']
+        if mirror is not None:
+            self.mirror = mirror
             assert len(self.mirror)==6
 
         self.dump_type = 0  # default Et/Ht
         self.dump_mode = 1  # default cell interpolated
 
-        self.freq = None   # broadband recording by default
-        if 'frequency' in kw:
-            self.freq = kw['frequency']
-            del kw['frequency']
+        self.freq = frequency   # None: broadband recording
+        if self.freq is not None:
             self.dump_type = 10  # Ef/Hf
 
             if np.isscalar(self.freq):
@@ -73,8 +73,10 @@ class nf2ff:
         self.e_file = '{}_E'.format(self.name)
         self.h_file = '{}_H'.format(self.name)
 
-        self.e_dump = CSX.AddDump(self.e_file, dump_type=self.dump_type  , dump_mode=self.dump_mode, file_type=1, **kw)
-        self.h_dump = CSX.AddDump(self.h_file, dump_type=self.dump_type+1, dump_mode=self.dump_mode, file_type=1, **kw)
+        dump_opts = dict(sub_sampling=sub_sampling, opt_resolution=opt_resolution,
+                         over_sampling=over_sampling)
+        self.e_dump = CSX.AddDump(self.e_file, dump_type=self.dump_type  , dump_mode=self.dump_mode, file_type=1, **dump_opts)
+        self.h_dump = CSX.AddDump(self.h_file, dump_type=self.dump_type+1, dump_mode=self.dump_mode, file_type=1, **dump_opts)
         if self.freq is not None:
             self.e_dump.SetFrequency(self.freq)
             self.h_dump.SetFrequency(self.freq)

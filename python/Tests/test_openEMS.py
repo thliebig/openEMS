@@ -17,18 +17,21 @@
 #
 
 import os
+import inspect
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import h5py
 import numpy as np
 
 from CSXCAD import ContinuousStructure
 from CSXCAD.CSProperties import ABCtype, CSPropDebyeMaterial, CSPropLorentzMaterial
+from openEMS import ports
 from openEMS.openEMS import openEMS
 from openEMS.physical_constants import C0, EPS0
 
@@ -93,8 +96,28 @@ class Test_Constructor(unittest.TestCase):
         self.assertIsNotNone(fdtd)
 
     def test_unknown_kwarg_raises(self):
-        with self.assertRaises(AssertionError):
+        with self.assertRaises(TypeError):
             openEMS(UnknownOption=42)
+
+    def test_subclass_settings(self):
+        """A subclass gets its settings, without passing them on to __init__()."""
+        class Simulation(openEMS):
+            def __init__(self, **kw):
+                super().__init__()
+        FDTD = Simulation(NrTS=1234, EndCriteria=1e-3)
+        FDTD.SetGaussExcite(1e9, 1e9)
+        FDTD.SetCSX(ContinuousStructure())
+        with tempfile.TemporaryDirectory() as path:
+            fn = os.path.join(path, 'setup.xml')
+            self.assertTrue(FDTD.Write2XML(fn))
+            with open(fn) as f:
+                xml = f.read()
+        self.assertIn('NumberOfTimesteps="1234"', xml)
+        self.assertIn('endCriteria="0.001', xml)
+
+    def test_positional_argument_raises(self):
+        with self.assertRaises(TypeError):
+            openEMS(1000)
 
     def test_multiple_kwargs(self):
         fdtd = openEMS(NrTS=5e4, EndCriteria=1e-5, TimeStepFactor=0.95)
@@ -441,6 +464,38 @@ class Test_AddLumpedPort(unittest.TestCase):
         self.fdtd.AddLumpedPort(1, 50, [0, 0, -2], [0, 0, 2], 'z', excite=0, edges2grid='z')
         n_lines_after = self.csx.GetGrid().GetQtyLines('z')
         self.assertGreaterEqual(n_lines_after, n_lines_before)
+
+
+class Test_AddPort_Arguments(unittest.TestCase):
+    """Each Add...Port() names the keyword arguments of its port and passes them on."""
+
+    PORTS = {'AddLumpedPort': 'LumpedPort', 'AddCurvePort': 'CurvePort',
+             'AddWaveGuidePort': 'WaveguidePort', 'AddRectWaveGuidePort': 'RectWGPort',
+             'AddCircWaveGuidePort': 'CircWGPort', 'AddCoaxialPort': 'CoaxialPort',
+             'AddMSLPort': 'MSLPort', 'AddStripLinePort': 'StripLinePort', 'AddCPWPort': 'CPWPort'}
+
+    def test_forwarded(self):
+        fdtd = openEMS()
+        fdtd.SetCSX(_make_csx_with_grid())
+        for method, cls in self.PORTS.items():
+            with self.subTest(method=method):
+                params = inspect.signature(getattr(fdtd, method)).parameters.values()
+                required = [None for p in params if p.default is p.empty and p.kind != p.KEYWORD_ONLY]
+                named = {p.name: object() for p in params
+                         if p.kind == p.KEYWORD_ONLY and p.name != 'edges2grid'}
+                port_params = inspect.signature(getattr(ports, cls)).parameters.values()
+                missing = {p.name for p in port_params if p.kind == p.KEYWORD_ONLY} - set(named)
+                self.assertEqual(missing - {'U_filenames', 'I_filenames'}, set())
+                with mock.patch.object(ports, cls) as port:
+                    getattr(fdtd, method)(*required, **named)
+                for name, value in named.items():
+                    self.assertIs(port.call_args[1][name], value, name)
+
+    def test_misspelled_raises(self):
+        fdtd = openEMS()
+        fdtd.SetCSX(_make_csx_with_grid())
+        with self.assertRaises(TypeError):
+            fdtd.AddLumpedPort(1, 50, [0, 0, -1], [0, 0, 1], 'z', priorty=5)
 
 
 class Test_Run(unittest.TestCase):

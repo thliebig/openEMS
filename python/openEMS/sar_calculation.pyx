@@ -38,24 +38,26 @@ cdef class SAR_Calculation:
     EnableCubeStats : bool
         Record per-cube averaging statistics in the output file.
     """
-    def __cinit__(self, **kw):
+    def __cinit__(self, *args, **kw):
         self.thisptr = new _SAR_Calculation()
-        for k, v in kw.items():
-            if k == 'mass':
-                self.SetAveragingMass(v)
-            elif k=='method':
-                self.SetAveragingMethod(v)
-            elif k=='verbose':
-                self.SetDebugLevel(int(v))
-            elif k=='debug':
-                self.SetDebugLevel(int(v))
-            elif k=='autoRange':
-                self.EnableAutoRange(float(v))
-            elif k=='EnableCubeStats':
-                if v:
-                    self.EnableCubeStats()
-            else:
-                raise Exception('Unknown keyword argument: "{}"'.format(k))
+        # the arguments of a subclass count even if it does not pass them on to
+        # __init__(), which checks them
+        SAR_Calculation.__init__(self, **{name: kw[name] for name in (
+            'mass', 'method', 'verbose', 'debug', 'autoRange', 'EnableCubeStats') if name in kw})
+
+    def __init__(self, *, mass=None, method=None, verbose=None, debug=None,
+                 autoRange=None, EnableCubeStats=False):
+        if mass is not None:
+            self.SetAveragingMass(mass)
+        if method is not None:
+            self.SetAveragingMethod(method)
+        for level in (verbose, debug):   # two names for the same
+            if level is not None:
+                self.SetDebugLevel(int(level))
+        if autoRange is not None:
+            self.EnableAutoRange(float(autoRange))
+        if EnableCubeStats:
+            self.EnableCubeStats()
 
     def __dealloc__(self):
         del self.thisptr

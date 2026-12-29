@@ -26,6 +26,11 @@ from pathlib import Path
 
 from CSXCAD.Utilities import GetMultiDirs
 
+# the arguments of openEMS()
+_SETTINGS = ('NrTS', 'EndCriteria', 'MaxTime', 'OverSampling', 'CoordSystem', 'MultiGrid',
+             'TimeStep', 'TimeStepFactor', 'TimeStepMethod', 'CellConstantMaterial',
+             'SeamlessMetal')
+
 cdef class openEMS:
     """ openEMS
 
@@ -78,44 +83,36 @@ cdef class openEMS:
     def __cinit__(self, *args, **kw):
         self.thisptr = new _openEMS()
         self.__CSX = None
+        self.SetNumberOfTimeSteps(1e9)
+        # the arguments of a subclass count even if it does not pass them on to
+        # __init__(), which checks them
+        openEMS.__init__(self, **{name: kw[name] for name in _SETTINGS if name in kw})
 
-        if 'NrTS' in kw:
-            self.SetNumberOfTimeSteps(kw['NrTS'])
-            del kw['NrTS']
-        else:
-            self.SetNumberOfTimeSteps(1e9)
-        if 'EndCriteria' in kw:
-            self.SetEndCriteria(kw['EndCriteria'])
-            del kw['EndCriteria']
-        if 'MaxTime' in kw:
-            self.SetMaxTime(kw['MaxTime'])
-            del kw['MaxTime']
-        if 'OverSampling' in kw:
-            self.SetOverSampling(kw['OverSampling'])
-            del kw['OverSampling']
-        if 'CoordSystem' in kw:
-            self.SetCoordSystem(kw['CoordSystem'])
-            del kw['CoordSystem']
-        if 'TimeStep' in kw:
-            self.SetTimeStep(kw['TimeStep'])
-            del kw['TimeStep']
-        if 'TimeStepFactor' in kw:
-            self.SetTimeStepFactor(kw['TimeStepFactor'])
-            del kw['TimeStepFactor']
-        if 'TimeStepMethod' in kw:
-            self.SetTimeStepMethod(kw['TimeStepMethod'])
-            del kw['TimeStepMethod']
-        if 'CellConstantMaterial' in kw:
-            self.SetCellConstantMaterial(kw['CellConstantMaterial'])
-            del kw['CellConstantMaterial']
-        if 'SeamlessMetal' in kw:
-            self.SetSeamlessMetal(kw['SeamlessMetal'])
-            del kw['SeamlessMetal']
-        if 'MultiGrid' in kw:
-            self.SetMultiGrid(kw['MultiGrid'])
-            del kw['MultiGrid']
-
-        assert len(kw)==0, 'Unknown keyword arguments: "{}"'.format(kw)
+    def __init__(self, *, NrTS=None, EndCriteria=None, MaxTime=None, OverSampling=None,
+                 CoordSystem=None, MultiGrid=None, TimeStep=None, TimeStepFactor=None,
+                 TimeStepMethod=None, CellConstantMaterial=None, SeamlessMetal=None):
+        if NrTS is not None:
+            self.SetNumberOfTimeSteps(NrTS)
+        if EndCriteria is not None:
+            self.SetEndCriteria(EndCriteria)
+        if MaxTime is not None:
+            self.SetMaxTime(MaxTime)
+        if OverSampling is not None:
+            self.SetOverSampling(OverSampling)
+        if CoordSystem is not None:
+            self.SetCoordSystem(CoordSystem)
+        if TimeStep is not None:
+            self.SetTimeStep(TimeStep)
+        if TimeStepFactor is not None:
+            self.SetTimeStepFactor(TimeStepFactor)
+        if TimeStepMethod is not None:
+            self.SetTimeStepMethod(TimeStepMethod)
+        if CellConstantMaterial is not None:
+            self.SetCellConstantMaterial(CellConstantMaterial)
+        if SeamlessMetal is not None:
+            self.SetSeamlessMetal(SeamlessMetal)
+        if MultiGrid is not None:
+            self.SetMultiGrid(MultiGrid)
 
     def __dealloc__(self):
         # deletes the C++ structure too, which invalidates its wrapper for us
@@ -365,9 +362,9 @@ cdef class openEMS:
                 raise ValueError("SetBoundaryCond: {} is {!r}, needs 'PEC', 'PMC', 'MUR', 'PML_8' (or another number of "
                                  "cells) or 0..3".format(('xmin', 'xmax', 'ymin', 'ymax', 'zmin', 'zmax')[n], bc))
 
-    def AddLumpedPort(self, port_nr, R, start, stop, p_dir, excite=0, **kw):
-        """ AddLumpedPort(port_nr, R, start, stop, p_dir, excite=0, **kw)
-
+    def AddLumpedPort(self, port_nr, R, start, stop, p_dir, excite=0, *,
+                      priority=0, PortNamePrefix='', delay=0, edges2grid=None):
+        """
         Add a lumped port with the given values and location.
 
         See Also
@@ -376,8 +373,8 @@ cdef class openEMS:
         """
         if self.__CSX is None:
             raise Exception('AddLumpedPort: CSX is not set!')
-        port = ports.LumpedPort(self.__CSX, port_nr, R, start, stop, p_dir, excite, **kw)
-        edges2grid = kw.get('edges2grid', None)
+        port = ports.LumpedPort(self.__CSX, port_nr, R, start, stop, p_dir, excite, priority=priority,
+                                PortNamePrefix=PortNamePrefix, delay=delay)
         if edges2grid is not None:
             grid = self.__CSX.GetGrid()
             for n in GetMultiDirs(edges2grid):
@@ -386,9 +383,9 @@ cdef class openEMS:
                     grid.AddLine(n, stop[n])
         return port
 
-    def AddCurvePort(self, port_nr, R, start, stop, excite=0, **kw):
-        """ AddCurvePort(port_nr, R, start, stop, excite=0, **kw)
-
+    def AddCurvePort(self, port_nr, R, start, stop, excite=0, *,
+                     priority=0, PortNamePrefix='', delay=0):
+        """
         Add a curve (wire) port.
 
         See Also
@@ -397,11 +394,13 @@ cdef class openEMS:
         """
         if self.__CSX is None:
             raise Exception('AddCurvePort: CSX is not set!')
-        return ports.CurvePort(self.__CSX, port_nr, R, start, stop, excite, **kw)
+        return ports.CurvePort(self.__CSX, port_nr, R, start, stop, excite, priority=priority,
+                               PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddWaveGuidePort(self, port_nr, start, stop, p_dir, E_func = None, H_func = None, kc = 0.0, excite = 0, excite_type = 0, E_file = None, H_file = None, **kw):
-        """ AddWaveGuidePort(self, port_nr, start, stop, p_dir, E_func = None, H_func = None, kc = 0.0, excite = 0, excite_type = 0, E_file = None, H_file = None, **kw)
-
+    def AddWaveGuidePort(self, port_nr, start, stop, p_dir, E_func=None, H_func=None, kc=0.0, excite=0,
+                         excite_type=0, E_file=None, H_file=None, *,
+                         local_origin=None, priority=0, PortNamePrefix='', delay=0):
+        """
         Add a arbitrary waveguide port.
 
         See Also
@@ -410,11 +409,13 @@ cdef class openEMS:
         """
         if self.__CSX is None:
             raise Exception('AddWaveGuidePort: CSX is not set!')
-        return ports.WaveguidePort(self.__CSX, port_nr, start, stop, p_dir, E_func, H_func, kc, excite, excite_type, E_file, H_file, **kw)
+        return ports.WaveguidePort(self.__CSX, port_nr, start, stop, p_dir, E_func, H_func, kc, excite,
+                                   excite_type, E_file, H_file, local_origin=local_origin, priority=priority,
+                                   PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddRectWaveGuidePort(self, port_nr, start, stop, p_dir, a, b, mode_name, excite=0, **kw):
-        """ AddRectWaveGuidePort(port_nr, start, stop, p_dir, a, b, mode_name, excite=0, **kw)
-
+    def AddRectWaveGuidePort(self, port_nr, start, stop, p_dir, a, b, mode_name, excite=0, *,
+                             local_origin='corner', excite_type=0, priority=0, PortNamePrefix='', delay=0):
+        """
         Add a rectilinear waveguide port.
 
         See Also
@@ -423,11 +424,13 @@ cdef class openEMS:
         """
         if self.__CSX is None:
             raise Exception('AddRectWaveGuidePort: CSX is not set!')
-        return ports.RectWGPort(self.__CSX, port_nr, start, stop, p_dir, a, b, mode_name, excite, **kw)
+        return ports.RectWGPort(self.__CSX, port_nr, start, stop, p_dir, a, b, mode_name, excite,
+                                local_origin=local_origin, excite_type=excite_type, priority=priority,
+                                PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddCircWaveGuidePort(self, port_nr, start, stop, exc_dir, radius, mode_name, pol_ang=0, excite=0, **kw):
-        """ AddCircWaveGuidePort(port_nr, start, stop, exc_dir, radius, mode_name, pol_ang=0, excite=0, **kw)
-
+    def AddCircWaveGuidePort(self, port_nr, start, stop, exc_dir, radius, mode_name, pol_ang=0, excite=0, *,
+                             local_origin='center', excite_type=0, priority=0, PortNamePrefix='', delay=0):
+        """
         Add a circular waveguide port.
 
         See Also
@@ -436,11 +439,13 @@ cdef class openEMS:
         """
         if self.__CSX is None:
             raise Exception('AddCircWaveGuidePort: CSX is not set!')
-        return ports.CircWGPort(self.__CSX, port_nr, start, stop, exc_dir, radius, mode_name, pol_ang, excite, **kw)
+        return ports.CircWGPort(self.__CSX, port_nr, start, stop, exc_dir, radius, mode_name, pol_ang, excite,
+                                local_origin=local_origin, excite_type=excite_type, priority=priority,
+                                PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddCoaxialPort(self, port_nr, pec_prop, mat_prop, start, stop, prop_dir, r_i, r_o, r_os, excite=0, **kw):
-        """ AddCoaxialPort(port_nr, pec_prop, mat_prop, start, stop, prop_dir, r_i, r_o, r_os, excite=0, **kw)
-
+    def AddCoaxialPort(self, port_nr, pec_prop, mat_prop, start, stop, prop_dir, r_i, r_o, r_os, excite=0, *,
+                       FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+        """
         Add a coaxial port.
 
         See Also
@@ -449,11 +454,13 @@ cdef class openEMS:
         """
         if self.__CSX is None:
             raise Exception('AddCoaxialPort: CSX is not set!')
-        return ports.CoaxialPort(self.__CSX, port_nr, pec_prop, mat_prop, start, stop, prop_dir, r_i, r_o, r_os, excite, **kw)
+        return ports.CoaxialPort(self.__CSX, port_nr, pec_prop, mat_prop, start, stop, prop_dir, r_i, r_o,
+                                 r_os, excite, FeedShift=FeedShift, MeasPlaneShift=MeasPlaneShift,
+                                 Feed_R=Feed_R, priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddMSLPort(self, port_nr, metal_prop, start, stop, prop_dir, exc_dir, excite=0, **kw):
-        """ AddMSLPort(port_nr, metal_prop, start, stop, prop_dir, exc_dir, excite=0, **kw)
-
+    def AddMSLPort(self, port_nr, metal_prop, start, stop, prop_dir, exc_dir, excite=0, *,
+                   FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+        """
         Add a microstrip transmission line port.
 
         See Also
@@ -462,11 +469,14 @@ cdef class openEMS:
         """
         if self.__CSX is None:
             raise Exception('AddMSLPort: CSX is not set!')
-        return ports.MSLPort(self.__CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir, excite, **kw)
+        return ports.MSLPort(self.__CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir, excite,
+                             FeedShift=FeedShift, MeasPlaneShift=MeasPlaneShift, Feed_R=Feed_R,
+                             priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddStripLinePort(self, port_nr, metal_prop, start, stop, prop_dir, exc_dir, height, excite=0, **kw):
-        """ AddStripLinePort(port_nr, metal_prop, start, stop, prop_dir, exc_dir, height, excite=0, **kw)
-
+    def AddStripLinePort(self, port_nr, metal_prop, start, stop, prop_dir, exc_dir, height, excite=0, *,
+                         FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='',
+                         delay=0):
+        """
         Add a stripline port.
 
         See Also
@@ -475,11 +485,13 @@ cdef class openEMS:
         """
         if self.__CSX is None:
             raise Exception('AddStripLinePort: CSX is not set!')
-        return ports.StripLinePort(self.__CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir, height, excite, **kw)
+        return ports.StripLinePort(self.__CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir, height,
+                                   excite, FeedShift=FeedShift, MeasPlaneShift=MeasPlaneShift, Feed_R=Feed_R,
+                                   priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def AddCPWPort(self, port_nr, metal_prop, start, stop, prop_dir, exc_dir, gap_width, excite=0, **kw):
-        """ AddCPWPort(port_nr, metal_prop, start, stop, prop_dir, exc_dir, gap_width, excite=0, **kw)
-
+    def AddCPWPort(self, port_nr, metal_prop, start, stop, prop_dir, exc_dir, gap_width, excite=0, *,
+                   FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+        """
         Add a coplanar waveguide port.
 
         See Also
@@ -488,11 +500,14 @@ cdef class openEMS:
         """
         if self.__CSX is None:
             raise Exception('AddCPWPort: CSX is not set!')
-        return ports.CPWPort(self.__CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir, gap_width, excite, **kw)
+        return ports.CPWPort(self.__CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir, gap_width,
+                             excite, FeedShift=FeedShift, MeasPlaneShift=MeasPlaneShift, Feed_R=Feed_R,
+                             priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
-    def CreateNF2FFBox(self, name='nf2ff', start=None, stop=None, **kw):
-        """ CreateNF2FFBox(name='nf2ff', start=None, stop=None, **kw)
-
+    def CreateNF2FFBox(self, name='nf2ff', start=None, stop=None, *,
+                       directions=None, mirror=None, frequency=None,
+                       sub_sampling=None, opt_resolution=None, over_sampling=None):
+        """
         Create a near-field to far-field box.
 
         This method will automatically adept the recording box to the current
@@ -514,18 +529,18 @@ cdef class openEMS:
         """
         if self.__CSX is None:
             raise Exception('CreateNF2FFBox: CSX is not set!')
-        directions = [True]*6
-        mirror     = [0]*6
+        auto_directions = [True]*6
+        auto_mirror     = [0]*6
         BC_size = [0]*6
         BC_type = [0]*6
         for n in range(6):
             BC_type[n] = self.thisptr.Get_BC_Type(n)
             if BC_type[n]==0:
-                directions[n]= False
-                mirror[n]    = 1  # PEC mirror
+                auto_directions[n]= False
+                auto_mirror[n] = 1  # PEC mirror
             elif BC_type[n]==1:
-                directions[n]= False
-                mirror[n]    = 2  # PMC mirror
+                auto_directions[n]= False
+                auto_mirror[n] = 2  # PMC mirror
             elif BC_type[n]==2:
                 BC_size[n] = 2
             elif BC_type[n]==3:
@@ -545,9 +560,13 @@ cdef class openEMS:
                 start[n] = l[BC_size[2*n]]
                 stop[n]  = l[-1*BC_size[2*n+1]-1]
         # an explicitly given directions/mirror wins over the derived one
-        directions = kw.pop('directions', directions)
-        mirror     = kw.pop('mirror',     mirror)
-        return nf2ff.nf2ff(self.__CSX, name, start, stop, directions=directions, mirror=mirror, **kw)
+        if directions is None:
+            directions = auto_directions
+        if mirror is None:
+            mirror = auto_mirror
+        return nf2ff.nf2ff(self.__CSX, name, start, stop, directions=directions, mirror=mirror,
+                           frequency=frequency, sub_sampling=sub_sampling,
+                           opt_resolution=opt_resolution, over_sampling=over_sampling)
 
     def SetCSX(self, ContinuousStructure CSX):
         """ SetCSX(CSX)
@@ -582,9 +601,9 @@ cdef class openEMS:
             self.__CSX = ContinuousStructure.fromPtr(ptr)
         return self.__CSX
 
-    def AddEdges2Grid(self, dirs, primitives=None, properties=None, **kw):
-        """ AddEdges2Grid(primitives, dirs, **kw)
-
+    def AddEdges2Grid(self, dirs, primitives=None, properties=None, *,
+                      metal_edge_res=None, up_dir=True, down_dir=True, mesh=None):
+        """
         Add the edges of the given primitives to the FDTD grid.
 
         :param dirs: primitives -- one or more primitives
@@ -607,7 +626,8 @@ cdef class openEMS:
 
         grid = csx.GetGrid()
         for prim in prim_list:
-            hint = automesh.mesh_hint_from_primitive(prim, dirs, **kw)
+            hint = automesh.mesh_hint_from_primitive(prim, dirs, metal_edge_res=metal_edge_res,
+                                                     up_dir=up_dir, down_dir=down_dir, mesh=mesh)
             if hint is None:
                 continue
             for n in range(3):
@@ -681,9 +701,13 @@ cdef class openEMS:
             except Exception:
                 pass
 
-    def Run(self, sim_path, cleanup=False, setup_only=False, **kw):
-        """ Run(sim_path, cleanup=False, setup_only=False, verbose=None)
-
+    def Run(self, sim_path, cleanup=False, setup_only=False, *,
+            verbose=None, numThreads=None, engine=None, gpu_device=None,
+            disable_dumps=None, no_memory_check=None, debug_material=None,
+            debug_PEC=None, debug_operator=None, debug_boxes=None, debug_CSX=None,
+            dump_statistics=None, showProbeDiscretization=None, nativeFieldDumps=None,
+            **options):
+        """
         Run the openEMS FDTD simulation.
 
         :param sim_path: str -- path to run in and create result data
@@ -692,10 +716,10 @@ cdef class openEMS:
 
         Raises a RuntimeError with the reason if the setup fails, e.g. without an excitation.
 
-        One can also pass almost all command-line options supported by the main
-        openEMS executable via keyword parameters (replace dashes with
-        underscores). Supported options may vary from versions to versions,
-        see `./openEMS --help`). Examples are:
+        The options of the openEMS executable are keyword arguments, with
+        underscores for the dashes. One that is not set keeps the default of
+        openEMS. Other options of `openEMS --help` can be passed by their
+        name too; an unknown one raises.
 
         * verbose (int) -- set the openEMS verbosity level 0..3
         * numThreads (int) -- set the number of threads (default 0 --> max)
@@ -725,14 +749,23 @@ cdef class openEMS:
         # a relative sim_path would be resolved against itself after the chdir below
         sim_path = os.path.abspath(sim_path)
         if cleanup and os.path.exists(sim_path):
-            self._cleanup_sim_path(sim_path, verbose=kw.get('verbose'))
+            self._cleanup_sim_path(sim_path, verbose=verbose)
         if not os.path.exists(sim_path):
             os.mkdir(sim_path)
         os.chdir(sim_path)
 
-        if 'engine' not in kw and os.environ.get('OPENEMS_ENGINE'):
-            kw['engine'] = os.environ['OPENEMS_ENGINE']
-        self._SetLibraryArguments(kw)
+        named = dict(verbose=verbose, numThreads=numThreads, engine=engine,
+                     gpu_device=gpu_device, disable_dumps=disable_dumps,
+                     no_memory_check=no_memory_check, debug_material=debug_material,
+                     debug_PEC=debug_PEC, debug_operator=debug_operator,
+                     debug_boxes=debug_boxes, debug_CSX=debug_CSX,
+                     dump_statistics=dump_statistics,
+                     showProbeDiscretization=showProbeDiscretization,
+                     nativeFieldDumps=nativeFieldDumps)
+        options.update((key, val) for key, val in named.items() if val is not None)
+        if 'engine' not in options and os.environ.get('OPENEMS_ENGINE'):
+            options['engine'] = os.environ['OPENEMS_ENGINE']
+        self._SetLibraryArguments(options)
 
         if Path(os.getcwd()).resolve() != Path(sim_path).resolve():
             raise RuntimeError('Current working directory is different from `sim_path`. If you encounter this error, please report it to the developers, because it should never happen in normal conditions, it is not your fault. ')

@@ -23,11 +23,11 @@ from openEMS.sar_calculation import SAR_Calculation
 
 class Test_Constructor(unittest.TestCase):
     def test_unknown_kwarg_raises(self):
-        with self.assertRaises(Exception):
+        with self.assertRaises(TypeError):
             SAR_Calculation(UnknownOption=42)
 
     def test_unknown_kwarg_message(self):
-        with self.assertRaises(Exception) as ctx:
+        with self.assertRaises(TypeError) as ctx:
             SAR_Calculation(badkwarg=1)
         self.assertIn('badkwarg', str(ctx.exception))
 

@@ -50,7 +50,7 @@ def _load_ui_file(filepath):
 
 
 class UI_data:
-    def __init__(self, fns, path, freq, signal_type='pulse', **kw):
+    def __init__(self, fns, path, freq, signal_type='pulse'):
         self.path = path
         if type(fns)==str:
             fns = [fns]
@@ -93,28 +93,21 @@ class Port(object):
     :param PortNamePrefix: str -- a prefix for all ports-names
     :param delay: float -- a positive delay value to e.g. emulate a phase shift
     """
-    def __init__(self, CSX, port_nr, start, stop, excite, **kw):
+    def __init__(self, CSX, port_nr, start, stop, excite, *, priority=0,
+                 PortNamePrefix='', delay=0, U_filenames=None, I_filenames=None):
         self.CSX      = CSX
         self.number   = port_nr
         self.excite   = excite
         self.start    = np.array(start, np.double)
         self.stop     = np.array(stop, np.double)
         self.Z_ref    = None
-        self.U_filenames = kw.get('U_filenames', [])
-        self.I_filenames = kw.get('I_filenames', [])
+        self.U_filenames = [] if U_filenames is None else U_filenames
+        self.I_filenames = [] if I_filenames is None else I_filenames
         self.port_props = []
 
-        self.priority = 0
-        if 'priority' in kw:
-            self.priority = kw['priority']
-
-        self.prefix = ''
-        if 'PortNamePrefix' in kw:
-            self.prefix = kw['PortNamePrefix']
-        self.delay = 0
-
-        if 'delay' in kw:
-            self.delay = kw['delay']
+        self.priority = priority
+        self.prefix = PortNamePrefix
+        self.delay = delay
 
         self.lbl_temp = self.prefix + 'port_{}' +  '_{}'.format(self.number)
 
@@ -255,8 +248,10 @@ class LumpedPort(Port):
     --------
     Port
     """
-    def __init__(self, CSX,  port_nr, R, start, stop, exc_dir, excite=0, **kw):
-        super(LumpedPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite, **kw)
+    def __init__(self, CSX,  port_nr, R, start, stop, exc_dir, excite=0, *,
+                 priority=0, PortNamePrefix='', delay=0):
+        super(LumpedPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
+                                         priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
         self.R = R
         self.exc_ny  = CheckNyDir(exc_dir)
 
@@ -319,8 +314,10 @@ class MSLPort(Port):
     --------
     Port
     """
-    def __init__(self, CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir, excite=0, **kw):
-        super(MSLPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite, **kw)
+    def __init__(self, CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir, excite=0, *,
+                 FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+        super(MSLPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
+                                      priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
         self.exc_ny  = CheckNyDir(exc_dir)
         self.prop_ny = CheckNyDir(prop_dir)
         self.direction   = np.sign(stop[self.prop_ny]-start[self.prop_ny])
@@ -332,16 +329,12 @@ class MSLPort(Port):
         if not self.exc_ny!=self.prop_ny:
             raise Exception('Excitation direction must not be equal to propagation direction')
 
-        self.feed_shift = 0
-        if 'FeedShift' in kw:
-            self.feed_shift = kw['FeedShift']
-        self.measplane_shift = 0.5*np.abs(self.start[self.prop_ny]-self.stop[self.prop_ny])
-        if 'MeasPlaneShift' in kw:
-            self.measplane_shift =  kw['MeasPlaneShift']
+        self.feed_shift = FeedShift
+        self.measplane_shift = MeasPlaneShift
+        if MeasPlaneShift is None:
+            self.measplane_shift = 0.5*np.abs(self.start[self.prop_ny]-self.stop[self.prop_ny])
         self.measplane_pos = self.start[self.prop_ny] + self.measplane_shift*self.direction
-        self.feed_R = np.inf
-        if 'Feed_R' in kw:
-            self.feed_R = kw['Feed_R']
+        self.feed_R = Feed_R
 
         # add metal msl-plane
         MSL_start = np.array(self.start)
@@ -495,8 +488,10 @@ class WaveguidePort(Port):
     Port, RectWGPort
 
     """
-    def __init__(self, CSX, port_nr, start, stop, exc_dir, E_WG_func, H_WG_func, kc, excite = 0, excite_type = 0, E_WG_file = None, H_WG_file = None, local_origin = None, **kw):
-        super(WaveguidePort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite, excite_type=excite_type, **kw)
+    def __init__(self, CSX, port_nr, start, stop, exc_dir, E_WG_func, H_WG_func, kc, excite = 0, excite_type = 0, E_WG_file = None, H_WG_file = None, local_origin = None, *,
+                 priority=0, PortNamePrefix='', delay=0):
+        super(WaveguidePort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
+                                            priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
         self.exc_ny  = CheckNyDir(exc_dir)
         self.ny_P  = (self.exc_ny+1)%3
         self.ny_PP = (self.exc_ny+2)%3
@@ -653,8 +648,8 @@ class RectWGPort(WaveguidePort):
     Port, WaveguidePort
 
     """
-    def __init__(self, CSX, port_nr, start, stop, exc_dir, a, b, mode_name, excite=0, local_origin='corner', **kw):
-        Port.__init__(self, CSX, port_nr, start, stop, excite=0, **kw)
+    def __init__(self, CSX, port_nr, start, stop, exc_dir, a, b, mode_name, excite=0, local_origin='corner', *,
+                 excite_type=0, priority=0, PortNamePrefix='', delay=0):
         self.exc_ny  = CheckNyDir(exc_dir)
         self.ny_P  = (self.exc_ny+1)%3
         self.ny_PP = (self.exc_ny+2)%3
@@ -663,7 +658,7 @@ class RectWGPort(WaveguidePort):
         self.WG_mode = mode_name
         if not len(self.WG_mode)==4:
             raise Exception('Invalid mode definition')
-        self.unit = self.CSX.GetGrid().GetDeltaUnit()
+        self.unit = CSX.GetGrid().GetDeltaUnit()
         if self.WG_mode.startswith('TE'):
             self.TE = True
             self.TM = False
@@ -700,7 +695,8 @@ class RectWGPort(WaveguidePort):
         if self.N>0:
             H_func[self.ny_PP] = '{}*cos({}*{})*sin({}*{})'.format(self.N/b, self.M*np.pi/a, name_P, self.N*np.pi/b, name_PP)
 
-        super(RectWGPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, exc_dir=exc_dir, E_WG_func=E_func, H_WG_func=H_func, kc=kc, excite=excite, local_origin=local_origin, **kw)
+        super(RectWGPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, exc_dir=exc_dir, E_WG_func=E_func, H_WG_func=H_func, kc=kc, excite=excite, excite_type=excite_type, local_origin=local_origin,
+                                         priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
 class CircWGPort(WaveguidePort):
     """Circular waveguide port with analytic TE mode profile.
@@ -760,8 +756,8 @@ class CircWGPort(WaveguidePort):
     }
 
     def __init__(self, CSX, port_nr, start, stop, exc_dir, radius, mode_name,
-                 pol_ang=0, excite=0, local_origin='center', **kw):
-        Port.__init__(self, CSX, port_nr, start, stop, excite=0, **kw)
+                 pol_ang=0, excite=0, local_origin='center', *,
+                 excite_type=0, priority=0, PortNamePrefix='', delay=0):
 
         if not mode_name.upper().startswith('TE'):
             raise Exception('CircWGPort: only TE modes are supported')
@@ -831,7 +827,8 @@ class CircWGPort(WaveguidePort):
         super(CircWGPort, self).__init__(
             CSX, port_nr=port_nr, start=start, stop=stop,
             exc_dir=exc_dir, E_WG_func=E_func, H_WG_func=H_func,
-            kc=kc, excite=excite, local_origin=local_origin, **kw)
+            kc=kc, excite=excite, excite_type=excite_type, local_origin=local_origin,
+            priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
 
 class CoaxialPort(Port):
@@ -874,8 +871,10 @@ class CoaxialPort(Port):
     """
 
     def __init__(self, CSX, port_nr, pec_prop, mat_prop, start, stop,
-                 prop_dir, r_i, r_o, r_os, excite=0, **kw):
-        super(CoaxialPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite, **kw)
+                 prop_dir, r_i, r_o, r_os, excite=0, *,
+                 FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+        super(CoaxialPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
+                                       priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
         self.prop_ny = CheckNyDir(prop_dir)
         self.ny_P    = (self.prop_ny + 1) % 3
@@ -887,13 +886,10 @@ class CoaxialPort(Port):
         self.r_i = r_i
         self.r_o = r_o
 
-        feed_shift = kw.get('FeedShift', 0)
-        feed_R     = kw.get('Feed_R', np.inf)
-
         # Default measurement plane at midpoint
         measplane_pos = 0.5 * (start[self.prop_ny] + stop[self.prop_ny])
-        if 'MeasPlaneShift' in kw:
-            measplane_pos = start[self.prop_ny] + self.direction * kw['MeasPlaneShift']
+        if MeasPlaneShift is not None:
+            measplane_pos = start[self.prop_ny] + self.direction * MeasPlaneShift
 
         # Coaxial geometry
         pec_prop.AddCylinder(start, stop, r_i, priority=self.priority)
@@ -953,7 +949,7 @@ class CoaxialPort(Port):
 
         # Excitation: thin cylindrical shell with radial E-field weighting
         if excite != 0:
-            prop_feed_idx = np.argmin(np.abs(prop_lines - (start[self.prop_ny] + feed_shift*self.direction)))
+            prop_feed_idx = np.argmin(np.abs(prop_lines - (start[self.prop_ny] + FeedShift*self.direction)))
             min_cell = np.min(np.diff(prop_lines))
             ex_start = np.array(start, dtype=float)
             ex_start[self.prop_ny] = prop_lines[prop_feed_idx] - 0.01*min_cell
@@ -985,12 +981,12 @@ class CoaxialPort(Port):
         term_start = np.array(start, dtype=float)
         term_stop  = np.array(stop,  dtype=float)
         term_stop[self.prop_ny] = term_start[self.prop_ny]
-        if feed_R == 0:
+        if Feed_R == 0:
             pec_prop.AddBox(term_start, term_stop, priority=self.priority)
             pec_prop.AddCylindricalShell(term_start, term_stop, 0.5*(r_i+r_o), r_o-r_i, priority=self.priority)
-        elif np.isinf(feed_R):
+        elif np.isinf(Feed_R):
             pass  # open termination
-        elif feed_R > 0:
+        elif Feed_R > 0:
             raise NotImplementedError('CoaxialPort: finite Feed_R > 0 is not yet supported; use Feed_R=0 or Feed_R=inf')
         else:
             raise Exception('CoaxialPort: Feed_R <= 0 is not allowed')
@@ -1053,8 +1049,10 @@ class StripLinePort(Port):
     """
 
     def __init__(self, CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir,
-                 height, excite=0, **kw):
-        super(StripLinePort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite, **kw)
+                 height, excite=0, *,
+                 FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+        super(StripLinePort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
+                                         priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
         self.prop_ny = CheckNyDir(prop_dir)
 
@@ -1074,9 +1072,6 @@ class StripLinePort(Port):
         if self.direction == 0:
             raise Exception('StripLinePort: start/stop in prop direction must differ')
 
-        feed_shift    = kw.get('FeedShift', 0)
-        feed_R        = kw.get('Feed_R', np.inf)
-
         nstart = np.minimum(start, stop)
         nstop  = np.maximum(start, stop)
 
@@ -1086,8 +1081,8 @@ class StripLinePort(Port):
 
         # Measurement plane position
         measplane_pos = 0.5 * (nstart[self.prop_ny] + nstop[self.prop_ny])
-        if 'MeasPlaneShift' in kw:
-            measplane_pos = start[self.prop_ny] + self.direction * kw['MeasPlaneShift']
+        if MeasPlaneShift is not None:
+            measplane_pos = start[self.prop_ny] + self.direction * MeasPlaneShift
 
         mesh       = CSX.GetGrid()
         prop_lines = mesh.GetLines(self.prop_ny)
@@ -1160,7 +1155,7 @@ class StripLinePort(Port):
 
         # Excitation: two symmetric boxes (above/below strip) at feed position
         if excite != 0:
-            feed_idx = np.argmin(np.abs(prop_lines - (start[self.prop_ny] + feed_shift * self.direction)))
+            feed_idx = np.argmin(np.abs(prop_lines - (start[self.prop_ny] + FeedShift * self.direction)))
             ex_start = np.zeros(3)
             ex_start[self.prop_ny]   = prop_lines[feed_idx]
             ex_start[self.width_ny]  = nstart[self.width_ny]
@@ -1182,15 +1177,15 @@ class StripLinePort(Port):
         r_start = np.array(start, dtype=float)
         r_stop  = np.array(stop,  dtype=float)
         r_stop[self.prop_ny] = r_start[self.prop_ny]
-        if feed_R > 0 and not np.isinf(feed_R):
+        if Feed_R > 0 and not np.isinf(Feed_R):
             lumped = CSX.AddLumpedElement(self.lbl_temp.format('resist'),
-                                          ny=self.height_ny, R=2*feed_R)
+                                          ny=self.height_ny, R=2*Feed_R)
             lumped.AddBox(r_start, r_stop + height_vec,  priority=self.priority)
             lumped.AddBox(r_start, r_stop - height_vec,  priority=self.priority)
             self.port_props.append(lumped)
-        elif np.isinf(feed_R):
+        elif np.isinf(Feed_R):
             pass
-        elif feed_R == 0:
+        elif Feed_R == 0:
             metal_prop.AddBox(r_start, r_stop + height_vec, priority=self.priority)
             metal_prop.AddBox(r_start, r_stop - height_vec, priority=self.priority)
         else:
@@ -1262,8 +1257,10 @@ class CPWPort(Port):
     """
 
     def __init__(self, CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir,
-                 gap_width, excite=0, **kw):
-        super(CPWPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite, **kw)
+                 gap_width, excite=0, *,
+                 FeedShift=0, MeasPlaneShift=None, Feed_R=np.inf, priority=0, PortNamePrefix='', delay=0):
+        super(CPWPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
+                                   priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
         self.prop_ny = CheckNyDir(prop_dir)
 
@@ -1281,9 +1278,6 @@ class CPWPort(Port):
         if self.direction == 0:
             raise Exception('CPWPort: start/stop in prop direction must differ')
 
-        feed_shift = kw.get('FeedShift', 0)
-        feed_R     = kw.get('Feed_R', np.inf)
-
         nstart = np.minimum(start, stop)
         nstop  = np.maximum(start, stop)
 
@@ -1293,8 +1287,8 @@ class CPWPort(Port):
 
         # Measurement plane
         measplane_pos = 0.5 * (nstart[self.prop_ny] + nstop[self.prop_ny])
-        if 'MeasPlaneShift' in kw:
-            measplane_pos = start[self.prop_ny] + self.direction * kw['MeasPlaneShift']
+        if MeasPlaneShift is not None:
+            measplane_pos = start[self.prop_ny] + self.direction * MeasPlaneShift
 
         mesh       = CSX.GetGrid()
         prop_lines = mesh.GetLines(self.prop_ny)
@@ -1368,7 +1362,7 @@ class CPWPort(Port):
 
         # Excitation: two gap boxes, E-field in the width (gap) direction
         if excite != 0:
-            feed_idx = np.argmin(np.abs(prop_lines - (start[self.prop_ny] + feed_shift * self.direction)))
+            feed_idx = np.argmin(np.abs(prop_lines - (start[self.prop_ny] + FeedShift * self.direction)))
             ex_pt = np.zeros(3)
             ex_pt[self.prop_ny]   = prop_lines[feed_idx]
             ex_pt[self.width_ny]  = w_center
@@ -1388,15 +1382,15 @@ class CPWPort(Port):
         r_pt[self.prop_ny]   = start[self.prop_ny]
         r_pt[self.width_ny]  = w_center
         r_pt[self.height_ny] = start[self.height_ny]
-        if feed_R > 0 and not np.isinf(feed_R):
+        if Feed_R > 0 and not np.isinf(Feed_R):
             lumped = CSX.AddLumpedElement(self.lbl_temp.format('resist'),
-                                          ny=self.width_ny, R=2*feed_R)
+                                          ny=self.width_ny, R=2*Feed_R)
             for sign in [-1, +1]:
                 lumped.AddBox(r_pt + sign*w_add_start, r_pt + sign*w_add_stop, priority=self.priority)
             self.port_props.append(lumped)
-        elif np.isinf(feed_R):
+        elif np.isinf(Feed_R):
             pass
-        elif feed_R == 0:
+        elif Feed_R == 0:
             for sign in [-1, +1]:
                 metal_prop.AddBox(r_pt + sign*w_add_start, r_pt + sign*w_add_stop, priority=self.priority)
         else:
@@ -1455,8 +1449,10 @@ class CurvePort(Port):
     Port, LumpedPort
     """
 
-    def __init__(self, CSX, port_nr, R, start, stop, excite=0, **kw):
-        super(CurvePort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite, **kw)
+    def __init__(self, CSX, port_nr, R, start, stop, excite=0, *,
+                 priority=0, PortNamePrefix='', delay=0):
+        super(CurvePort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
+                                        priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
         self.R     = R
         self.Z_ref = R
 
