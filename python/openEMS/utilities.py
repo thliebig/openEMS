@@ -132,7 +132,7 @@ def DelayFidelity(nf2ff: 'NF2FF', port: 'Port', sim_path: 'PathLike', weight_the
     The fidelity is the similarity between the excitation pulse and the radiated
     pulse, as a normalised scalar product. With Gaussian excitation the delay
     resolution is at or below ``((f_0+f_c)*OverSampling)**-1``, where
-    `OverSampling` is that of :class:`openEMS.openEMS.openEMS`.
+    `OverSampling` is that of :class:`openEMS.openEMS`.
 
     Parameters
     ----------

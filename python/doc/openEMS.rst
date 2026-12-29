@@ -4,5 +4,6 @@ openEMS
 -------
 
 .. automodule:: openEMS
-    :members: openEMS
-    :undoc-members:
+
+.. autoclass:: openEMS
+    :members:

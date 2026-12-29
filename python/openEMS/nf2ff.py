@@ -36,7 +36,7 @@ from openEMS.utilities import _format
 class nf2ff:
     """
     The recording of the fields on a box from which the far field is calculated.
-    Create it with :meth:`openEMS.openEMS.openEMS.CreateNF2FFBox`, before the
+    Create it with :meth:`openEMS.openEMS.CreateNF2FFBox`, before the
     simulation; the parameters are described there.
 
     Parameters
@@ -197,7 +197,7 @@ class nf2ff:
         Examples
         --------
         A cut through the E-plane, with `nf2ff` from
-        :meth:`openEMS.openEMS.openEMS.CreateNF2FFBox`:
+        :meth:`openEMS.openEMS.CreateNF2FFBox`:
 
         .. code-block:: python
 

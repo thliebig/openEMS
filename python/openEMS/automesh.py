@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 Mesh lines from the geometry, see
-:meth:`openEMS.openEMS.openEMS.AddEdges2Grid`.
+:meth:`openEMS.openEMS.AddEdges2Grid`.
 """
 
 import warnings

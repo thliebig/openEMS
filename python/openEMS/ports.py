@@ -114,7 +114,7 @@ class Port(object):
     """
     Base class of the ports. A port is a source, probes and possibly a resistor or
     a piece of line in the structure. Do not create it directly: use the
-    ``Add...Port`` methods of :class:`openEMS.openEMS.openEMS`.
+    ``Add...Port`` methods of :class:`openEMS.openEMS`.
 
     After the simulation, :meth:`CalcPort` reads the probes and sets the results:
 
@@ -307,7 +307,7 @@ class Port(object):
                  signal_type: 'SignalType'='pulse') -> None:
         """
         Read the probe files of the port and split voltage and current into incident
-        and reflected waves. Call it after :meth:`openEMS.openEMS.openEMS.Run`, once
+        and reflected waves. Call it after :meth:`openEMS.openEMS.Run`, once
         per port; the results are listed at :class:`Port`.
 
         Parameters
@@ -387,7 +387,7 @@ class LumpedPort(Port):
     A resistance between two points with a voltage probe, a current probe and, if
     excited, a source.
 
-    Create it with :meth:`openEMS.openEMS.openEMS.AddLumpedPort`, which also passes the
+    Create it with :meth:`openEMS.openEMS.AddLumpedPort`, which also passes the
     structure; the parameters are described there. Note that the direction argument is called
     `exc_dir` here.
     """
@@ -458,7 +458,7 @@ class MSLPort(Port):
     A microstrip line with three voltage and two current probes, from which the
     line impedance and `beta`, the propagation constant in 1/m, are measured.
 
-    Create it with :meth:`openEMS.openEMS.openEMS.AddMSLPort`, which also passes the
+    Create it with :meth:`openEMS.openEMS.AddMSLPort`, which also passes the
     structure; the parameters are described there.
 
     Attributes
@@ -615,7 +615,7 @@ class WaveguidePort(Port):
     A waveguide port with a mode given by formulas or by files: a source plane at
     `start`, mode matching probes at `stop`.
 
-    Create it with :meth:`openEMS.openEMS.openEMS.AddWaveGuidePort`, which also passes the
+    Create it with :meth:`openEMS.openEMS.AddWaveGuidePort`, which also passes the
     structure; the parameters are described there. There the direction is `p_dir` and the mode
     `E_func`, `H_func`, `E_file`, `H_file`; here they are `exc_dir`, `E_WG_func`,
     `H_WG_func`, `E_WG_file` and `H_WG_file`.
@@ -805,7 +805,7 @@ class RectWGPort(WaveguidePort):
     A port for a TE mode of a rectangular waveguide, with the mode formulas of
     Pozar, Microwave Engineering.
 
-    Create it with :meth:`openEMS.openEMS.openEMS.AddRectWaveGuidePort`, which also passes the
+    Create it with :meth:`openEMS.openEMS.AddRectWaveGuidePort`, which also passes the
     structure; the parameters are described there. There the direction is `p_dir`, here
     `exc_dir`.
 
@@ -874,7 +874,7 @@ class CircWGPort(WaveguidePort):
     A port for a TE mode of a circular waveguide, with the mode formulas of Pozar,
     Microwave Engineering.
 
-    Create it with :meth:`openEMS.openEMS.openEMS.AddCircWaveGuidePort`, which also passes the
+    Create it with :meth:`openEMS.openEMS.AddCircWaveGuidePort`, which also passes the
     structure; the parameters are described there.
 
     Notes
@@ -994,7 +994,7 @@ class CoaxialPort(Port):
     A coaxial line with three voltage and two current probes, from which the line
     impedance and `beta`, the propagation constant in 1/m, are measured.
 
-    Create it with :meth:`openEMS.openEMS.openEMS.AddCoaxialPort`, which also passes the
+    Create it with :meth:`openEMS.openEMS.AddCoaxialPort`, which also passes the
     structure; the parameters are described there.
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
@@ -1163,7 +1163,7 @@ class StripLinePort(Port):
     the strip, from which the line impedance and `beta`, the propagation constant
     in 1/m, are measured.
 
-    Create it with :meth:`openEMS.openEMS.openEMS.AddStripLinePort`, which also passes the
+    Create it with :meth:`openEMS.openEMS.AddStripLinePort`, which also passes the
     structure; the parameters are described there.
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
@@ -1361,7 +1361,7 @@ class CPWPort(Port):
     from which the line impedance and `beta`, the propagation constant in 1/m, are
     measured. The CPW lies in the plane normal to ``prop_dir x exc_dir``.
 
-    Create it with :meth:`openEMS.openEMS.openEMS.AddCPWPort`, which also passes the
+    Create it with :meth:`openEMS.openEMS.AddCPWPort`, which also passes the
     structure; the parameters are described there.
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
@@ -1555,7 +1555,7 @@ class CurvePort(Port):
     A lumped port on a single mesh edge, connected to two points by thin metal
     wires.
 
-    Create it with :meth:`openEMS.openEMS.openEMS.AddCurvePort`, which also passes the
+    Create it with :meth:`openEMS.openEMS.AddCurvePort`, which also passes the
     structure; the parameters are described there.
     """
 
