@@ -197,24 +197,28 @@ class Test_BoundaryConditions(unittest.TestCase):
                 self.fdtd.SetBoundaryCond(['PEC', 'PEC', bc, 'PEC', 'PEC', 'PEC'])
 
 
-class Test_CustomExcite(unittest.TestCase):
+class Test_ExcitationMaxFreq(unittest.TestCase):
     def test_fmax_is_kept(self):
-        # fmax sets the sampling of probes and dumps, also if f0 is lower
-        FDTD = openEMS(NrTS=100)    # the signal is tabulated for all timesteps
-        FDTD.SetCustomExcite('sin(2*pi*1e9*t)', 1e9, 3e9)
-        CSX = ContinuousStructure()
-        FDTD.SetCSX(CSX)
-        for direction in 'xyz':
-            CSX.GetGrid().SetLines(direction, np.arange(0, 0.05, 0.005))
+        # the maximum frequency given with a signal is still there after the setup,
+        # e.g. for a second run, and in the written file
         cwd = os.getcwd()
-        with tempfile.TemporaryDirectory() as sim_path:
-            FDTD.Run(sim_path, setup_only=True)
-            os.chdir(cwd)
-            fn = os.path.join(sim_path, 'setup.xml')
-            self.assertTrue(FDTD.Write2XML(fn))
-            with open(fn) as f:
-                f_max = re.search(r'f_max="([^"]+)"', f.read()).group(1)
-        self.assertEqual(float(f_max), 3e9)
+        for name, args, fmax in (('SetCustomExcite', ('sin(2*pi*1e9*t)', 1e9, 3e9), 3e9),
+                                 ('SetDiracExcite', (2e9,), 2e9),
+                                 ('SetStepExcite', (2e9,), 2e9)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as sim_path:
+                FDTD = openEMS(NrTS=100)    # a custom signal is tabulated for all timesteps
+                getattr(FDTD, name)(*args)
+                CSX = ContinuousStructure()    # deleted with its openEMS
+                for direction in 'xyz':
+                    CSX.GetGrid().SetLines(direction, np.arange(0, 0.05, 0.005))
+                FDTD.SetCSX(CSX)
+                FDTD.Run(sim_path, setup_only=True, verbose=0)
+                os.chdir(cwd)
+                fn = os.path.join(sim_path, 'setup.xml')
+                self.assertTrue(FDTD.Write2XML(fn))
+                with open(fn) as f:
+                    f_max = re.search(r'f_max="([^"]+)"', f.read()).group(1)
+                self.assertEqual(float(f_max), fmax)
 
 
 class Test_Repr(unittest.TestCase):

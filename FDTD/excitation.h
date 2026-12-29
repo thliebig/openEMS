@@ -111,7 +111,7 @@ protected:
 	bool m_GaussDCFree;
 
 	std::string m_CustomExc_Str;
-	double m_custom_f_max;
+	double m_user_f_max;    // as given by the user, Reset() clears m_f_max
 
 	// max frequency
 	double m_f_max;
