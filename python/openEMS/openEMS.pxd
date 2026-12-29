@@ -46,6 +46,22 @@ cdef extern from "openEMS/openems.h":
 
         void SetLibraryArguments(vector[string] allOptions) except +
 
+        unsigned int GetNumberOfTimeSteps()
+        double GetEndCriteria()
+        double GetMaxTime()
+        int GetOverSampling()
+        bool GetCellConstantMaterial()
+        bool GetSeamlessMetal()
+        bool GetCylinderCoords()
+        vector[double] GetCylinderMultiGrid()
+        int GetTimeStepMethod()
+        double GetTimeStep()
+        double GetTimeStepFactor()
+        int GetExciteType()
+        double GetExciteCenterFreq()
+        double GetExciteCutOffFreq()
+        bool GetExciteDCFree()
+
         void Set_BC_Type(int idx, int _type)
         int Get_BC_Type(int idx)
         void Set_BC_PML(int idx, unsigned int size)

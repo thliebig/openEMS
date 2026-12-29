@@ -881,6 +881,26 @@ void openEMS::SetupOperator()
 		FDTD_Op->SetGPUBackend(gpu_backend);
 }
 
+int openEMS::GetExciteType() const
+{
+	return m_Exc ? m_Exc->GetExciteType() : Excitation::UNDEFINED;
+}
+
+double openEMS::GetExciteCenterFreq() const
+{
+	return m_Exc ? m_Exc->GetCenterFreq() : 0;
+}
+
+double openEMS::GetExciteCutOffFreq() const
+{
+	return m_Exc ? m_Exc->GetCutOffFreq() : 0;
+}
+
+bool openEMS::GetExciteDCFree() const
+{
+	return m_Exc && m_Exc->GetGaussDCFree();
+}
+
 void openEMS::Set_BC_Type(int idx, int type)
 {
 	if ((idx<0) || (idx>5))

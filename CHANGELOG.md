@@ -71,6 +71,7 @@ to what a user notices, in a few lines; the details belong in the commit.
   before `CalcPort()` says so.
 - Python: the docstrings give units, defaults, allowed values and examples,
   and `help(openEMS)` explains how a script is put together.
+- Python: printing the solver, a port or a far field object shows its settings.
 - Building the Python bindings needs Cython 3.0 or newer, like CSXCAD.
 - The Python module refuses to import next to a self-contained CSXCAD (the
   wheel from PyPI) and says how to install CSXCAD instead: openEMS is built

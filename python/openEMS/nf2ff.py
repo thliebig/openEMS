@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 import h5py
 from openEMS import _nf2ff
 from openEMS import utilities
+from openEMS.utilities import _format
 
 class nf2ff:
     """
@@ -106,6 +107,7 @@ class nf2ff:
         self.dump_mode = 1  # default cell interpolated
 
         self.freq = frequency   # None: broadband recording
+        self._recorded_freq = None if frequency is None else np.atleast_1d(frequency)
         if self.freq is not None:
             self.dump_type = 10  # Ef/Hf
 
@@ -140,6 +142,16 @@ class nf2ff:
                 l_start[ny] = l_stop[ny]
                 self.e_dump.AddBox(l_start, l_stop)
                 self.h_dump.AddBox(l_start, l_stop)
+
+    def __repr__(self) -> str:
+        args = [repr(self.name), 'start={}'.format(_format(self.start)), 'stop={}'.format(_format(self.stop))]
+        if not all(self.directions):
+            args.append('directions={}'.format(_format([bool(d) for d in self.directions])))
+        if any(self.mirror):
+            args.append('mirror={}'.format(_format(self.mirror)))
+        if self._recorded_freq is not None:
+            args.append('frequency={}'.format(_format(self._recorded_freq)))
+        return 'nf2ff({})'.format(', '.join(args))
 
     def CalcNF2FF(self, sim_path: 'PathLike', freq: 'Frequencies', theta: 'Angles', phi: 'Angles',
                   radius: float=1, center: 'Vec3'=[0,0,0], outfile: Optional[str]=None,
@@ -324,6 +336,12 @@ class nf2ff_results:
     E_cprh: 'list[ComplexArray]'
     E_cplh: 'list[ComplexArray]'
     P_rad: 'list[FloatArray]'
+
+    def __repr__(self) -> str:
+        r = np.ravel(self.r)
+        return 'nf2ff_results(freq={}, theta={}, phi={}, r={}, Dmax=[{}])'.format(
+            _format(np.ravel(self.freq)), len(self.theta), len(self.phi), _format(r[0] if len(r)==1 else r),
+            ', '.join('{:.3g}'.format(d) for d in np.ravel(self.Dmax)))
 
     def __init__(self, fn: 'PathLike') -> None:
         self.fn  = fn

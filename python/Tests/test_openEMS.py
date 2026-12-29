@@ -217,6 +217,25 @@ class Test_CustomExcite(unittest.TestCase):
         self.assertEqual(float(f_max), 3e9)
 
 
+class Test_Repr(unittest.TestCase):
+    def test_settings_are_those_in_use(self):
+        self.assertEqual(repr(openEMS()), 'openEMS()')
+        FDTD = openEMS(NrTS=100, TimeStepFactor=0.5)
+        FDTD.SetBoundaryCond(['PEC', 'PMC', 'MUR', 'PML_8', 'PML_12', 'PEC'])
+        FDTD.SetSinusExcite(1e9)
+        FDTD.SetCSX(ContinuousStructure())
+        text = ("openEMS(NrTS=100, TimeStepFactor=0.5, BC=['PEC', 'PMC', 'MUR', 'PML_8', 'PML_12', 'PEC'], "
+                "excite=Sine(f0=1e+09))")
+        self.assertEqual(repr(FDTD), text)
+        # a file sets them without a call from here
+        with tempfile.TemporaryDirectory() as tmp:
+            fn = os.path.join(tmp, 'setup.xml')
+            FDTD.Write2XML(fn)
+            read = openEMS()
+            read.ReadFromXML(fn)
+        self.assertEqual(repr(read), text)
+
+
 class Test_LibraryArguments(unittest.TestCase):
     def test_false_option_does_not_hide_the_following_ones(self):
         # an option that is switched off must not end the option list: what

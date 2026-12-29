@@ -96,6 +96,26 @@ public:
 	void DebugPEC() {m_debugPEC=true;}
 	void DebugCSX() {m_debugCSX=true;}
 
+	// the settings as they are, e.g. for a summary
+	unsigned int GetNumberOfTimeSteps() const {return NrTS;}
+	double GetEndCriteria() const {return endCrit;}
+	double GetMaxTime() const {return m_maxTime;}
+	int GetOverSampling() const {return m_OverSampling;}
+	bool GetCellConstantMaterial() const {return m_CellConstantMaterial;}
+	bool GetSeamlessMetal() const {return m_SeamlessMetal;}
+	bool GetCylinderCoords() const {return CylinderCoords;}
+	std::vector<double> GetCylinderMultiGrid() const {return m_CC_MultiGrid;}
+	int GetTimeStepMethod() const {return m_TS_method;}
+	double GetTimeStep() const {return m_TS;}
+	double GetTimeStepFactor() const {return m_TS_fac;}
+	//! The type of the excitation (Excitation::ExciteTypes), -1 if there is none
+	int GetExciteType() const;
+	//! Center frequency of the excitation, 0 if there is none
+	double GetExciteCenterFreq() const;
+	//! Cutoff frequency of a Gaussian pulse, 0 if there is none
+	double GetExciteCutOffFreq() const;
+	bool GetExciteDCFree() const;
+
 	void Set_BC_Type(int idx, int type);
 	int Get_BC_Type(int idx);
 	void Set_BC_PML(int idx, unsigned int size);

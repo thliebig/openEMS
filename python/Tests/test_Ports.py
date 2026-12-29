@@ -181,6 +181,14 @@ class Test_CalcPort_Results(unittest.TestCase):
             with self.assertWarnsRegex(UserWarning, 'reference plane shift'):
                 port.CalcPort(sim_path, [1e9], ref_plane_shift=1)
 
+    def test_repr(self):
+        csx = _make_csx()
+        port = LumpedPort(csx, 1, 50, [0, 0, -1], [0, 0, 1], 'z', excite=1)
+        text = "LumpedPort(1, R=50, p_dir='z', start=[0, 0, -1], stop=[0, 0, 1], excite=1"
+        self.assertEqual(repr(port), text + ')')
+        port.SetEnabled(False)
+        self.assertEqual(repr(port), text + ', enabled=False)')
+
     def test_line_ports(self):
         line = dict(start=[0, -3, 0], stop=[100, 3, 0], prop_dir='x', excite=1)
         makers = {

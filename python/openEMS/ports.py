@@ -33,6 +33,7 @@ from CSXCAD.Utilities import CheckNyDir
 from CSXCAD.CSRectGrid import CoordinateSystem
 from CSXCAD.CSProperties import CSPropProbeBox, CSPropDumpBox
 from openEMS import utilities
+from openEMS.utilities import _format
 
 from openEMS.physical_constants import *
 
@@ -191,6 +192,36 @@ class Port(object):
         self.delay = delay
 
         self.lbl_temp = self.prefix + 'port_{}' +  '_{}'.format(self.number)
+
+    def _ReprArgs(self):
+        """Names and values a kind of port adds to its repr."""
+        return []
+
+    def __repr__(self) -> str:
+        args = [_format(self.number)]
+        named = self._ReprArgs() + [('start', self.start), ('stop', self.stop)]
+        if self.excite:
+            named.append(('excite', self.excite))
+            # SetEnabled() switches the sources in the structure
+            try:
+                enabled = all(p.GetEnabled() for p in self.port_props if type(p).__name__ == 'CSPropExcitation')
+            except Exception:       # the structure is gone
+                enabled = True
+            if not enabled:
+                named.append(('enabled', False))
+        for name, value, default in (('priority', self.priority, 0), ('PortNamePrefix', self.prefix, ''),
+                                     ('delay', self.delay, 0)):
+            if value != default:
+                named.append((name, value))
+        args += ['{}={}'.format(name, _format(value)) for name, value in named]
+        if 'uf_inc' in self.__dict__:       # CalcPort() was called
+            freq = self.u_data.freq
+            if len(freq) == 1:
+                args.append('results at {} Hz'.format(_format(freq[0])))
+            else:
+                args.append('results for {} frequencies {} ... {} Hz'.format(
+                            len(freq), _format(freq[0]), _format(freq[-1])))
+        return '{}({})'.format(type(self).__name__, ', '.join(args))
 
     def _AddProbe(self, CSX, name, **kw):
         # openEMS writes each probe to a file of its name, two probes with the
@@ -352,6 +383,9 @@ class LumpedPort(Port):
     structure; the parameters are described there. Note that the direction argument is called
     `exc_dir` here.
     """
+    def _ReprArgs(self):
+        return [('R', self.R), ('p_dir', 'xyz'[self.exc_ny])]
+
     def __init__(self, CSX: ContinuousStructure, port_nr: int, R: float, start: 'Vec3',
                  stop: 'Vec3', exc_dir: 'Direction', excite: float=0, *, priority: int=0,
                  PortNamePrefix: str='', delay: float=0) -> None:
@@ -423,6 +457,13 @@ class MSLPort(Port):
         line.
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
+
+    def _ReprArgs(self):
+        args = [('prop_dir', 'xyz'[self.prop_ny]), ('exc_dir', 'xyz'[self.exc_ny]),
+                ('measplane_shift', self.measplane_shift)]
+        if not np.isinf(self.feed_R):
+            args.append(('Feed_R', self.feed_R))
+        return args
 
     def __init__(self, CSX: ContinuousStructure, port_nr: int, metal_prop: CSProperties,
                  start: 'Vec3', stop: 'Vec3', prop_dir: 'Direction', exc_dir: 'Direction',
@@ -597,6 +638,9 @@ class WaveguidePort(Port):
     u_mode_purity: 'list[Optional[FloatArray]]'    # per voltage probe, set by CalcPort()
     i_mode_purity: 'list[Optional[FloatArray]]'    # per current probe, set by CalcPort()
 
+    def _ReprArgs(self):
+        return [('p_dir', 'xyz'[self.exc_ny]), ('kc', self.kc)]
+
     def __init__(self, CSX: ContinuousStructure, port_nr: int, start: 'Vec3', stop: 'Vec3',
                  exc_dir: 'Direction', E_WG_func: 'ModeFunction | None',
                  H_WG_func: 'ModeFunction | None', kc: float, excite: float=0,
@@ -751,6 +795,10 @@ class RectWGPort(WaveguidePort):
     --------
     WaveguidePort
     """
+    def _ReprArgs(self):
+        return [('p_dir', 'xyz'[self.exc_ny]), ('a', self.WG_size[0]), ('b', self.WG_size[1]),
+                ('mode_name', self.WG_mode)]
+
     def __init__(self, CSX: ContinuousStructure, port_nr: int, start: 'Vec3', stop: 'Vec3',
                  exc_dir: 'Direction', a: float, b: float, mode_name: str, excite: float=0,
                  local_origin: 'Vec3 | str | None'='corner', *, excite_type: int=0,
@@ -836,6 +884,12 @@ class CircWGPort(WaveguidePort):
         (0, 3): 10.174, (1, 3): 8.536,  (2, 3): 9.970,
     }
 
+    def _ReprArgs(self):
+        args = [('exc_dir', 'xyz'[self.exc_ny]), ('radius', self.radius), ('mode_name', self.WG_mode)]
+        if self.pol_ang:
+            args.append(('pol_ang', self.pol_ang))
+        return args
+
     def __init__(self, CSX: ContinuousStructure, port_nr: int, start: 'Vec3', stop: 'Vec3',
                  exc_dir: 'Direction', radius: float, mode_name: str, pol_ang: float=0,
                  excite: float=0, local_origin: 'Vec3 | str | None'='center', *,
@@ -907,6 +961,10 @@ class CircWGPort(WaveguidePort):
             H_func[ny_P]  = '(({Hr})*({ca})-({Ha})*({sa}))*{m}'.format(Hr=Hr, Ha=Ha, ca=cos_a, sa=sin_a, m=mask)
             H_func[ny_PP] = '(({Hr})*({sa})+({Ha})*({ca}))*{m}'.format(Hr=Hr, Ha=Ha, ca=cos_a, sa=sin_a, m=mask)
 
+        self.radius  = radius
+        self.pol_ang = pol_ang
+        self.WG_mode = mode_name
+
         super(CircWGPort, self).__init__(
             CSX, port_nr=port_nr, start=start, stop=stop,
             exc_dir=exc_dir, E_WG_func=E_func, H_WG_func=H_func,
@@ -924,6 +982,10 @@ class CoaxialPort(Port):
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
 
+
+    def _ReprArgs(self):
+        return [('prop_dir', 'xyz'[self.prop_ny]), ('r_i', self.r_i), ('r_o', self.r_o),
+                ('measplane_shift', self.measplane_shift)]
 
     def __init__(self, CSX: ContinuousStructure, port_nr: int, pec_prop: CSProperties,
                  mat_prop: Optional[CSProperties], start: 'Vec3', stop: 'Vec3',
@@ -1088,6 +1150,10 @@ class StripLinePort(Port):
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
 
+
+    def _ReprArgs(self):
+        return [('prop_dir', 'xyz'[self.prop_ny]), ('exc_dir', 'xyz'[self.height_ny]),
+                ('measplane_shift', self.measplane_shift)]
 
     def __init__(self, CSX: ContinuousStructure, port_nr: int, metal_prop: CSProperties,
                  start: 'Vec3', stop: 'Vec3', prop_dir: 'Direction', exc_dir: 'Direction',
@@ -1281,6 +1347,10 @@ class CPWPort(Port):
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
 
 
+    def _ReprArgs(self):
+        return [('prop_dir', 'xyz'[self.prop_ny]), ('exc_dir', 'xyz'[self.width_ny]),
+                ('measplane_shift', self.measplane_shift)]
+
     def __init__(self, CSX: ContinuousStructure, port_nr: int, metal_prop: CSProperties,
                  start: 'Vec3', stop: 'Vec3', prop_dir: 'Direction', exc_dir: 'Direction',
                  gap_width: float, excite: float=0, *, FeedShift: float=0,
@@ -1466,6 +1536,9 @@ class CurvePort(Port):
     Create it with :meth:`openEMS.openEMS.openEMS.AddCurvePort`, which also passes the
     structure; the parameters are described there.
     """
+
+    def _ReprArgs(self):
+        return [('R', self.R)]
 
     def __init__(self, CSX: ContinuousStructure, port_nr: int, R: float, start: 'Vec3',
                  stop: 'Vec3', excite: float=0, *, priority: int=0, PortNamePrefix: str='',

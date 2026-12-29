@@ -34,6 +34,16 @@ import h5py
 from CSXCAD.Utilities import CheckNyDir
 from openEMS.physical_constants import C0
 
+def _format(value: Any) -> str:
+    """A value as shown by a repr: short numbers, long sequences shortened."""
+    if value is None or isinstance(value, (str, bool, np.bool_)):
+        return repr(value)
+    if np.ndim(value) == 0:
+        return '{:g}'.format(complex(value) if np.iscomplexobj(value) else float(value))
+    if len(value) > 6:
+        return '[{}, ..., {}] ({} values)'.format(_format(value[0]), _format(value[-1]), len(value))
+    return '[{}]'.format(', '.join(_format(v) for v in value))
+
 def DFT_time2freq(t: 'FloatArray', val: 'FloatArray', freq: 'Lines',
                   signal_type: 'SignalType'='pulse') -> 'ComplexArray':
     """

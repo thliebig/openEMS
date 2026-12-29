@@ -25,6 +25,7 @@ from openEMS import ports, nf2ff, automesh
 from pathlib import Path
 
 from CSXCAD.Utilities import GetMultiDirs
+from openEMS.utilities import _format
 
 # the arguments of openEMS()
 _SETTINGS = ('NrTS', 'EndCriteria', 'MaxTime', 'OverSampling', 'CoordSystem', 'MultiGrid',
@@ -95,6 +96,13 @@ cdef class openEMS:
     >>> s11 = port.uf_ref / port.uf_inc
     >>> s11.shape
     (11,)
+
+    What is set shows when printed:
+
+    >>> FDTD
+    openEMS(NrTS=100, EndCriteria=0.0001, BC=['MUR', 'MUR', 'MUR', 'MUR', 'MUR', 'MUR'], excite=Gauss(f0=2e+09, fc=1e+09))
+    >>> port
+    LumpedPort(1, R=50, p_dir='z', start=[0, 0, -2], stop=[0, 0, 2], excite=1, results for 11 frequencies 1e+09 ... 3e+09 Hz)
     """
     @staticmethod
     def WelcomeScreen() -> None:
@@ -143,14 +151,53 @@ cdef class openEMS:
         if MultiGrid is not None:
             self.SetMultiGrid(MultiGrid)
 
+    def __repr__(self) -> str:
+        args = []
+        def add(name, value, default):
+            if value != default:
+                args.append('{}={}'.format(name, _format(value)))
+        add('NrTS', self.thisptr.GetNumberOfTimeSteps(), 1000000000)
+        add('EndCriteria', self.thisptr.GetEndCriteria(), 1e-6)
+        add('MaxTime', self.thisptr.GetMaxTime(), 0)
+        add('OverSampling', self.thisptr.GetOverSampling(), 4)
+        add('CoordSystem', int(self.thisptr.GetCylinderCoords()), 0)
+        add('MultiGrid', list(self.thisptr.GetCylinderMultiGrid()), [])
+        add('TimeStep', self.thisptr.GetTimeStep(), 0)
+        add('TimeStepFactor', self.thisptr.GetTimeStepFactor(), 1)
+        add('TimeStepMethod', self.thisptr.GetTimeStepMethod(), 3)
+        add('CellConstantMaterial', self.thisptr.GetCellConstantMaterial(), False)
+        add('SeamlessMetal', self.thisptr.GetSeamlessMetal(), False)
+
+        BC = []
+        for n in range(6):
+            bc = self.thisptr.Get_BC_Type(n)
+            BC.append('PML_{}'.format(self.thisptr.Get_PML_Size(n)) if bc == 3 else ('PEC', 'PMC', 'MUR')[bc])
+        add('BC', BC, ['PEC']*6)
+
+        # Excitation::ExciteTypes, -1 is none
+        kind = self.thisptr.GetExciteType()
+        f0 = 'f0={}'.format(_format(self.thisptr.GetExciteCenterFreq()))
+        if kind == 0:
+            dc = ', dc_free=True' if self.thisptr.GetExciteDCFree() else ''
+            args.append('excite=Gauss({}, fc={}{})'.format(f0, _format(self.thisptr.GetExciteCutOffFreq()), dc))
+        elif kind == 1:
+            args.append('excite=Sine({})'.format(f0))
+        elif kind == 2:
+            args.append('excite=Dirac()')
+        elif kind == 3:
+            args.append('excite=Step()')
+        elif kind == 10:
+            args.append('excite=Custom({})'.format(f0))
+        return 'openEMS({})'.format(', '.join(args))
+
     def __dealloc__(self):
         # deletes the C++ structure too, which invalidates its wrapper for us
         del self.thisptr
 
     def Reset(self) -> None:
         """
-        Delete the structure and the excitation, and set all settings back to their
-        defaults.
+        Delete the structure and the excitation, and set the settings back to
+        their defaults, except the maximum number of timesteps (`NrTS`).
         """
         # Reset destroys the structure, which invalidates its wrapper
         self.__CSX = None
