@@ -237,7 +237,7 @@ cdef class SAR_Calculation:
             True on success.
         """
         if not os.path.exists(h5_fn):
-            raise Exception('File "{}" does not exist'.format(h5_fn))
+            raise FileNotFoundError('File "{}" does not exist'.format(h5_fn))
         cdef string in_fn = h5_fn.encode('UTF-8')
         cdef string out_fn = out_name.encode('UTF-8')
         cdef unsigned int c_numThreads = numThreads

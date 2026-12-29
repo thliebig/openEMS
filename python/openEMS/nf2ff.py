@@ -96,12 +96,14 @@ class nf2ff:
         self.directions = [True]*6 # all directions by default
         if directions is not None:
             self.directions = directions
-            assert len(self.directions)==6
+            if len(self.directions)!=6:
+                raise ValueError('nf2ff: directions needs 6 entries (xmin, xmax, ymin, ymax, zmin, zmax), got {!r}'.format(directions))
 
         self.mirror = [0]*6
         if mirror is not None:
             self.mirror = mirror
-            assert len(self.mirror)==6
+            if len(self.mirror)!=6:
+                raise ValueError('nf2ff: mirror needs 6 entries (xmin, xmax, ymin, ymax, zmin, zmax), got {!r}'.format(mirror))
 
         self.dump_type = 0  # default Et/Ht
         self.dump_mode = 1  # default cell interpolated

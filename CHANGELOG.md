@@ -66,12 +66,16 @@ to what a user notices, in a few lines; the details belong in the commit.
 - The Python bindings need Python 3.6 or newer (was 3.4).
 - Python: the keyword arguments are named in the signatures. A misspelled or
   unused one, e.g. `AddMSLPort(..., FeedShfit=10)`, raises a `TypeError`
-  instead of being ignored, and `openEMS()` takes keywords only.
+  instead of being ignored, and `openEMS()` takes keywords only. So does a
+  keyword that `CreateNF2FFBox()` handed on to its dumps, e.g. `color`.
 - Python: type hints for editors and type checkers. Reading a port result
   before `CalcPort()` says so.
 - Python: the docstrings give units, defaults, allowed values and examples,
   and `help(openEMS)` explains how a script is put together.
 - Python: printing the solver, a port or a far field object shows its settings.
+- Python: wrong arguments raise `ValueError`, `TypeError` or `RuntimeError` with
+  the argument and value named, instead of a plain `Exception`. A negative
+  resistance of a port is rejected.
 - Building the Python bindings needs Cython 3.0 or newer, like CSXCAD.
 - The Python module refuses to import next to a self-contained CSXCAD (the
   wheel from PyPI) and says how to install CSXCAD instead: openEMS is built

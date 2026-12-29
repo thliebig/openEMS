@@ -36,13 +36,14 @@ cdef class _nf2ff:
             self.SetVerboseLevel(kw['verbose'])
             del kw['verbose']
 
-        assert len(kw)==0, 'Unknown keyword(s): {}'.format(kw)
+        if kw:
+            raise TypeError('unknown keyword(s): {}'.format(', '.join(kw)))
 
     def AnalyseFile(self, e_file, h_file):
         if not os.path.exists(e_file):
-            raise Exception('File "{}" does not exist'.format(e_file))
+            raise FileNotFoundError('File "{}" does not exist'.format(e_file))
         if not os.path.exists(h_file):
-            raise Exception('File "{}" does not exist'.format(h_file))
+            raise FileNotFoundError('File "{}" does not exist'.format(h_file))
         cdef string e_fn = e_file.encode('UTF-8')
         cdef string h_fn = h_file.encode('UTF-8')
         with nogil:
@@ -53,7 +54,7 @@ cdef class _nf2ff:
         if mirr_type<=0:
             return
         if not mirr_type<3:
-            raise Exception('SetMirror: invalid mirror type!')
+            raise ValueError('mirror must be 0 (none), 1 (PEC) or 2 (PMC), got {!r}'.format(mirr_type))
         ny = CheckNyDir(ny)
         self.thisptr.SetMirror(mirr_type, ny, pos)
 

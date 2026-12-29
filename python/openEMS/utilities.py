@@ -76,8 +76,10 @@ def DFT_time2freq(t: 'FloatArray', val: 'FloatArray', freq: 'Lines',
     >>> round(float(abs(u[0])), 3)
     1.0
     """
-    assert len(t)==len(val)
-    assert len(freq)>0
+    if len(t)!=len(val):
+        raise ValueError('DFT_time2freq: t and val differ in length, {} and {}'.format(len(t), len(val)))
+    if not len(freq)>0:
+        raise ValueError('DFT_time2freq: freq is empty')
     f_val = np.zeros(len(freq))*1j
     for n_f in range(len(freq)):
         f_val[n_f] = np.sum( val*np.exp( -1j*2*np.pi*freq[n_f] * t ) )
@@ -87,7 +89,7 @@ def DFT_time2freq(t: 'FloatArray', val: 'FloatArray', freq: 'Lines',
     elif signal_type == 'periodic':
         f_val /= len(t)
     else:
-        raise Exception('Unknown signal type: "{}"'.format(signal_type))
+        raise ValueError("signal_type must be 'pulse' or 'periodic', got {!r}".format(signal_type))
 
     return 2*f_val  # single-sided spectrum
 
@@ -180,7 +182,7 @@ def DelayFidelity(nf2ff: 'NF2FF', port: 'Port', sim_path: 'PathLike', weight_the
 
     f_ind = np.where((fport > f_0 - f_c) & (fport < f_0 + f_c))[0]
     if len(f_ind) == 0:
-        raise Exception('DelayFidelity: no frequency samples inside f_0 +/- f_c')
+        raise ValueError('DelayFidelity: no frequency samples inside f_0 +/- f_c, f_0={!r} f_c={!r}'.format(f_0, f_c))
     if verbose:
         print('DelayFidelity: {} frequencies'.format(len(f_ind)))
 
@@ -190,7 +192,7 @@ def DelayFidelity(nf2ff: 'NF2FF', port: 'Port', sim_path: 'PathLike', weight_the
     if feed_R is None:
         feed_R = getattr(port, 'R', None)
     if feed_R is None or not np.isfinite(feed_R):
-        raise Exception('DelayFidelity: the port has no finite feed resistance')
+        raise ValueError('DelayFidelity: the port has no finite feed resistance, got {!r}'.format(feed_R))
 
     # excitation in the frequency domain, kept only inside the band
     exc_f        = uport + iport*feed_R
@@ -256,9 +258,9 @@ def check_mode_purity(label: str, signal: 'FloatArray', purity: 'Optional[FloatA
     min_purity = np.min(np.abs(purity[mask]))
     print('{}: min mode purity = {:.1f}% ({:.1f}% of samples considered)'.format(
         label, 100*min_purity, 100*np.sum(mask)/len(signal)))
-    assert min_purity >= threshold, \
-        '{}: mode purity {:.1f}% below {:.0f}% threshold'.format(
-            label, 100*min_purity, 100*threshold)
+    if not min_purity >= threshold:    # not an assert, which python -O drops
+        raise AssertionError('{}: mode purity {:.1f}% below {:.0f}% threshold'.format(
+                             label, 100*min_purity, 100*threshold))
 
 
 class HDF5Dump:

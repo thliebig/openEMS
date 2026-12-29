@@ -189,6 +189,41 @@ class Test_CalcPort_Results(unittest.TestCase):
         port.SetEnabled(False)
         self.assertEqual(repr(port), text + ', enabled=False)')
 
+    def test_errors_name_the_argument(self):
+        csx = _make_csx()
+        with self.assertRaisesRegex(ValueError, r'R must be .* got -50'):
+            LumpedPort(csx, 1, -50, [0, 0, -1], [0, 0, 1], 'z')
+        with self.assertRaisesRegex(ValueError, r"differ in p_dir='x'"):
+            LumpedPort(csx, 2, 50, [0, 0, -1], [0, 0, 1], 'x')
+        with self.assertRaisesRegex(ValueError, r"one of TE01, .*got 'TE44'"):
+            CircWGPort(csx, 3, [-10, -10, 0], [10, 10, 5], 'z', 10e-3, 'TE44')
+
+    def test_line_ports_without_mesh(self):
+        csx = ContinuousStructure()
+        metal = csx.AddMetal('m')
+        for name, make in (
+                ('CurvePort', lambda: CurvePort(csx, 1, 50, [0, 0, -1], [0, 0, 1])),
+                ('CoaxialPort', lambda: CoaxialPort(csx, 2, metal, None, [0, 0, 0], [0, 0, 10], 'z', 2, 6, 7)),
+                ('StripLinePort', lambda: StripLinePort(csx, 3, metal, [0, -1, 0], [10, 1, 0], 'x', 'z', 1)),
+                ('CPWPort', lambda: CPWPort(csx, 4, metal, [0, -1, 0], [10, 1, 0], 'x', 'y', 1))):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, name + ' .*no mesh lines'):
+                make()
+
+    def test_waveguide_port_without_a_mode(self):
+        with self.assertRaisesRegex(TypeError, 'E_file'):
+            WaveguidePort(_make_csx(), 1, [-10, -10, 0], [10, 10, 5], 'z', None, None, 100)
+
+    def test_mode_formulas_as_tuple_or_array(self):
+        for kind in (tuple, np.array):
+            for excite in (0, 1):
+                with self.subTest(kind=kind.__name__, excite=excite):
+                    WaveguidePort(_make_csx(), 1, [-10, -10, 0], [10, 10, 5], 'z', kind(['1', '0', '0']),
+                                  kind(['0', '1', '0']), 100, excite=excite)
+
+    def test_local_origin_array_on_a_cylindrical_mesh(self):
+        CircWGPort(_make_csx_cylindrical(), 1, [0, 0, 0], [350, 6.28, 500], 'z', 0.35, 'TE11',
+                   local_origin=np.array([0, 0, 10.]))
+
     def test_line_ports(self):
         line = dict(start=[0, -3, 0], stop=[100, 3, 0], prop_dir='x', excite=1)
         makers = {

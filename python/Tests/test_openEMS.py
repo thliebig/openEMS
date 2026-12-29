@@ -506,6 +506,14 @@ class Test_AddLumpedPort(unittest.TestCase):
 
 
 class Test_AddEdges2Grid(unittest.TestCase):
+    def test_unknown_directions(self):
+        fdtd = openEMS()
+        fdtd.SetCSX(_make_csx_with_grid())
+        for call in (lambda: fdtd.AddEdges2Grid('XY'),
+                     lambda: fdtd.AddLumpedPort(1, 50, [0, 0, 0], [0, 0, 1], 'z', edges2grid='XY')):
+            with self.assertRaisesRegex(ValueError, "directions must be .*got 'XY'"):
+                call()
+
     def test_tuples(self):
         fdtd = openEMS()
         csx = ContinuousStructure()

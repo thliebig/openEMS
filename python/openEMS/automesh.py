@@ -18,6 +18,12 @@ from CSXCAD import CSPrimitives
 from CSXCAD.Utilities import CheckNyDir, GetMultiDirs
 from openEMS.physical_constants import C0
 
+def _MultiDirs(dirs):
+    ny = GetMultiDirs(dirs)
+    if ny is None:
+        raise ValueError("directions must be 'x', 'y', 'z', a combination like 'xy' or 'all', got {!r}".format(dirs))
+    return ny
+
 def mesh_combine(mesh1: 'Sequence[Optional[Lines]]', mesh2: 'Sequence[Optional[Lines]]',
                  sort: bool=True) -> 'MeshHint':
     """
@@ -123,7 +129,7 @@ def mesh_hint_from_point(point: CSPrimitives.CSPrimPoint, dirs: str, *,
         return None
     hint = [None, None, None]
     coord = point.GetCoord()
-    for ny in GetMultiDirs(dirs):
+    for ny in _MultiDirs(dirs):
         hint[ny] = [coord[ny],]
     if mesh is not None:
         return mesh_combine(hint, mesh)
@@ -165,7 +171,7 @@ def mesh_hint_from_box(box: CSPrimitives.CSPrimBox, dirs: str, *, metal_edge_res
     hint = [None, None, None]
     start = np.fmin(box.GetStart(), box.GetStop())
     stop  = np.fmax(box.GetStart(), box.GetStop())
-    for ny in GetMultiDirs(dirs):
+    for ny in _MultiDirs(dirs):
         hint[ny] = []
         if metal_edge_res is not None and stop[ny]-start[ny]>metal_edge_res:
             if down_dir:

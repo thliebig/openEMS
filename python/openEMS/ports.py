@@ -244,7 +244,7 @@ class Port(object):
 
         Raises
         ------
-        Exception
+        RuntimeError
             If the port was created with ``excite=0`` and so has no source.
         """
         from CSXCAD.CSProperties import CSPropExcitation
@@ -255,7 +255,14 @@ class Port(object):
                 found_any = True
         if not found_any and val:
             # if we attempt to activate this port and it does not have any excitation set, raise an exception!
-            raise Exception('Unable to enable port! No excitation found!')
+            raise RuntimeError('port {}: it has no source to enable, create it with excite != 0'.format(self.number))
+
+    def _MeshLines(self, mesh, ny):
+        lines = mesh.GetLines(ny)
+        if len(lines)==0:
+            raise ValueError('{} {}: no mesh lines in direction {}, complete the mesh before adding '
+                             'the port'.format(type(self).__name__, self.number, 'xyz'[ny]))
+        return lines
 
     def ReadUIData(self, sim_path: 'PathLike', freq: 'Frequencies',
                    signal_type: 'SignalType'='pulse') -> None:
@@ -339,7 +346,8 @@ class Port(object):
         # first, while Z_ref is still the line impedance
         if ref_plane_shift is not None:
             if not hasattr(self, 'beta'):
-                raise Exception('Port has no beta attribute!')
+                raise ValueError('port {}: a {} has no reference plane to move, do not give '
+                                 'ref_plane_shift'.format(self.number, type(self).__name__))
             shift = ref_plane_shift
             if self.measplane_shift:
                 shift -= self.measplane_shift
@@ -353,7 +361,7 @@ class Port(object):
         if ref_impedance is not None:
             self.Z_ref = ref_impedance
         if self.Z_ref is None:
-            raise Exception('Port Z_ref should not be None!')
+            raise ValueError('port {}: no reference impedance, give ref_impedance'.format(self.number))
 
         self.uf_inc = 0.5 * ( self.uf_tot + self.if_tot * self.Z_ref )
         self.if_inc = 0.5 * ( self.if_tot + self.uf_tot / self.Z_ref )
@@ -391,12 +399,15 @@ class LumpedPort(Port):
                  PortNamePrefix: str='', delay: float=0) -> None:
         super(LumpedPort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
                                          priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
+        if not R >= 0:
+            raise ValueError('LumpedPort {}: R must be 0 (a short) or positive, in ohm, got {!r}'.format(port_nr, R))
         self.R = R
         self.exc_ny  = CheckNyDir(exc_dir)
 
         self.direction = np.sign(self.stop[self.exc_ny]-self.start[self.exc_ny])
         if not self.start[self.exc_ny]!=self.stop[self.exc_ny]:
-            raise Exception('LumpedPort: start and stop may not be identical in excitation direction')
+            raise ValueError('LumpedPort {}: start and stop must differ in p_dir={!r}, got start={} stop={}'.format(
+                             port_nr, exc_dir, _format(self.start), _format(self.stop)))
 
         if self.R > 0:
             lumped_R = CSX.AddLumpedElement(self.lbl_temp.format('resist'), ny=self.exc_ny, caps=True, R=self.R)
@@ -477,17 +488,20 @@ class MSLPort(Port):
         self.direction   = np.sign(stop[self.prop_ny]-start[self.prop_ny])
         self.upside_down = np.sign(stop[self.exc_ny]  -start[self.exc_ny])
         if not (self.start!=self.stop).all():
-            raise Exception('Start coordinate must not be equal to stop coordinate')
+            raise ValueError('MSLPort {}: start and stop must differ in all three directions, got start={} '
+                             'stop={}'.format(port_nr, _format(self.start), _format(self.stop)))
 #        assert stop[self.prop_ny]!=start[self.prop_ny], 'port length in propergation direction may not be zero!'
 #        assert stop[self.exc_ny] !=start[self.exc_ny], 'port length in propergation direction may not be zero!'
         if not self.exc_ny!=self.prop_ny:
-            raise Exception('Excitation direction must not be equal to propagation direction')
+            raise ValueError('MSLPort {}: exc_dir={!r} must differ from prop_dir={!r}'.format(port_nr, exc_dir, prop_dir))
 
         self.feed_shift = FeedShift
         self.measplane_shift = MeasPlaneShift
         if MeasPlaneShift is None:
             self.measplane_shift = 0.5*np.abs(self.start[self.prop_ny]-self.stop[self.prop_ny])
         self.measplane_pos = self.start[self.prop_ny] + self.measplane_shift*self.direction
+        if not Feed_R >= 0:
+            raise ValueError('MSLPort {}: Feed_R must be 0 (a short), positive or inf (none), got {!r}'.format(port_nr, Feed_R))
         self.feed_R = Feed_R
 
         # add metal msl-plane
@@ -499,7 +513,8 @@ class MSLPort(Port):
         mesh = CSX.GetGrid()
         prop_lines = mesh.GetLines(self.prop_ny)
         if not len(prop_lines)>5:
-            raise Exception('At least 5 lines in propagation direction required!')
+            raise ValueError('MSLPort {}: the mesh needs at least 6 lines in the propagation direction, got {}: '
+                             'complete the mesh before adding the port'.format(port_nr, len(prop_lines)))
         meas_pos_idx = np.argmin(np.abs(prop_lines-self.measplane_pos))
         if meas_pos_idx==0:
             meas_pos_idx=1
@@ -656,7 +671,8 @@ class WaveguidePort(Port):
         self.ref_index = 1
 
         if (self.excite!=0 and stop[self.exc_ny]==start[self.exc_ny]):
-            raise Exception('Port length in excitation direction may not be zero if port is excited!')
+            raise ValueError('port {}: start and stop of an excited waveguide port must differ in the '
+                             'propagation direction'.format(port_nr))
 
         self.kc = kc
         self.E_func = E_WG_func
@@ -671,7 +687,7 @@ class WaveguidePort(Port):
         # instead of silently handing cylindrical components to the solver.
         if isinstance(local_origin, str):
             if CSX.GetGrid().GetMeshType() == CoordinateSystem.CYLINDRICAL:
-                raise Exception("local_origin '{}' is not supported on a cylindrical mesh; "
+                raise ValueError("local_origin '{}' is not supported on a cylindrical mesh; "
                                 'pass an explicit Cartesian [x,y,z] vector '
                                 '(use [0,0,z] to stay on the mesh axis)'.format(local_origin))
             if local_origin == 'corner':
@@ -679,12 +695,18 @@ class WaveguidePort(Port):
             elif local_origin == 'center':
                 local_origin = 0.5 * (np.array(start) + np.array(stop))
             else:
-                raise Exception("unknown local_origin value '{}'; use 'corner', "
+                raise ValueError("unknown local_origin value '{}'; use 'corner', "
                                 "'center' or an [x,y,z] vector".format(local_origin))
         elif local_origin is not None:
             local_origin = np.array(local_origin, dtype=float)
 
         use_function_expr = (self.E_func is not None) and (self.H_func is not None)
+        if use_function_expr:
+            if not isinstance(self.E_func, (list, tuple, np.ndarray)):
+                raise TypeError('port {}: E_func and H_func must be 3 formulas each, got {!r}'.format(port_nr, self.E_func))
+        elif not ((type(self.E_file) is str) and (type(self.H_file) is str)):
+            raise TypeError('port {}: without E_func and H_func both E_file and H_file must be given, HDF5 file '
+                            'names, got {!r} and {!r}'.format(port_nr, self.E_file, self.H_file))
 
         if excite != 0:
             e_start = np.array(start)
@@ -696,9 +718,6 @@ class WaveguidePort(Port):
 
 
             if not use_function_expr:
-                if not ((type(self.E_file) is str) and (type(self.H_file) is str)):
-                    raise Exception('Both E_WG_file and H_WG_file must be strings (HDF5 file paths)')
-
                 # E-field (TE case)
                 if excite_type in [0,1]:
                     exc.SetWeightFile(self.E_file)
@@ -706,17 +725,14 @@ class WaveguidePort(Port):
                 elif excite_type in [2,3]:
                     exc.SetWeightFile(self.H_file)
                 else:
-                    raise Exception('Unsupported excitation type. Only 0 or 2 for WaveguidePort')
+                    raise ValueError('port {}: excite_type must be 0..3, got {!r}'.format(port_nr, excite_type))
             else:
-                if not (type(self.E_func) is list):
-                    raise Exception('Unsupported input type for "E_WG_func" or "H_WG_func". Expected a list of strings')
-
                 if excite_type in [0,1]:
                     exc.SetWeightFunction([str(x) for x in self.E_func])
                 elif excite_type in [2,3]:
                     exc.SetWeightFunction([str(x) for x in self.H_func])
                 else:
-                    raise Exception('Unsupported excitation type. Only 0 or 2 for WaveguidePort')
+                    raise ValueError('port {}: excite_type must be 0..3, got {!r}'.format(port_nr, excite_type))
 
             # For the mode file to be used correctly, the direction of
             # propagation has to be explicitly set.
@@ -809,8 +825,8 @@ class RectWGPort(WaveguidePort):
         self.WG_size = [a, b]
 
         self.WG_mode = mode_name
-        if not len(self.WG_mode)==4:
-            raise Exception('Invalid mode definition')
+        if not (len(self.WG_mode)==4 and self.WG_mode[2:].isdigit()):
+            raise ValueError("RectWGPort {}: mode_name must be like 'TE10', got {!r}".format(port_nr, mode_name))
         self.unit = CSX.GetGrid().GetDeltaUnit()
         if self.WG_mode.startswith('TE'):
             self.TE = True
@@ -822,7 +838,7 @@ class RectWGPort(WaveguidePort):
         self.N = float(self.WG_mode[3])
 
         if not self.TE:
-            raise Exception('Currently only TE-modes are supported! Mode found: {}'.format(self.WG_mode))
+            raise ValueError('RectWGPort {}: only TE modes are supported, got mode_name={!r}'.format(port_nr, mode_name))
 
         # values by David M. Pozar, Microwave Engineering, third edition
         a = self.WG_size[0]
@@ -896,13 +912,12 @@ class CircWGPort(WaveguidePort):
                  excite_type: int=0, priority: int=0, PortNamePrefix: str='',
                  delay: float=0) -> None:
 
-        if not mode_name.upper().startswith('TE'):
-            raise Exception('CircWGPort: only TE modes are supported')
+        modes = ['TE{}{}'.format(*nm) for nm in self._pnm]
+        if mode_name.upper() not in modes:
+            raise ValueError('CircWGPort {}: mode_name must be one of {}, got {!r}'.format(port_nr, ', '.join(modes), mode_name))
         n = int(mode_name[2])
         m = int(mode_name[3])
-        pnm = self._pnm.get((n, m))
-        if pnm is None:
-            raise Exception('CircWGPort: unsupported TE_nm mode: {}'.format(mode_name))
+        pnm = self._pnm[(n, m)]
 
         unit    = CSX.GetGrid().GetDeltaUnit()
         kc      = pnm / radius       # cut-off wavenumber, 1/m
@@ -918,7 +933,7 @@ class CircWGPort(WaveguidePort):
             # Cylindrical mesh: rho/a are the mesh coordinates themselves and are
             # already measured from the mesh axis, which is the waveguide axis.
             if exc_ny != 2:
-                raise Exception('CircWGPort: on a cylindrical mesh the propagation '
+                raise ValueError('CircWGPort: on a cylindrical mesh the propagation '
                                 'direction must be z')
             rho_t = 'rho'
             a_t   = 'a'
@@ -946,7 +961,7 @@ class CircWGPort(WaveguidePort):
             # origin --> no shift at all.
             E_func = [Er, Ea, '0']
             H_func = [Hr, Ha, '0']
-            if local_origin in ('center', 'corner'):
+            if isinstance(local_origin, str) and local_origin in ('center', 'corner'):
                 local_origin = None
         else:
             # Cartesian conversion: cos(a_t)=u/rho_t, sin(a_t)=v/rho_t; map to transverse axes
@@ -1001,7 +1016,7 @@ class CoaxialPort(Port):
         self.ny_PP   = (self.prop_ny + 2) % 3
         self.direction = np.sign(stop[self.prop_ny] - start[self.prop_ny])
         if self.direction == 0:
-            raise Exception('CoaxialPort: start and stop must differ in propagation direction')
+            raise ValueError('CoaxialPort {}: start and stop must differ in prop_dir={!r}'.format(port_nr, prop_dir))
 
         self.r_i = r_i
         self.r_o = r_o
@@ -1020,7 +1035,7 @@ class CoaxialPort(Port):
 
         # Snap measurement plane to mesh and extract 3 adjacent lines
         mesh       = CSX.GetGrid()
-        prop_lines = mesh.GetLines(self.prop_ny)
+        prop_lines = self._MeshLines(mesh, self.prop_ny)
         idx = np.argmin(np.abs(prop_lines - measplane_pos))
         idx = max(1, min(idx, len(prop_lines) - 2))
         meshlines = prop_lines[idx-1:idx+2]
@@ -1109,7 +1124,7 @@ class CoaxialPort(Port):
         elif Feed_R > 0:
             raise NotImplementedError('CoaxialPort: finite Feed_R > 0 is not yet supported; use Feed_R=0 or Feed_R=inf')
         else:
-            raise Exception('CoaxialPort: Feed_R <= 0 is not allowed')
+            raise ValueError('CoaxialPort {}: Feed_R must be 0 (a short) or inf (none), got {!r}'.format(port_nr, Feed_R))
 
     def ReadUIData(self, sim_path: 'PathLike', freq: 'Frequencies',
                    signal_type: 'SignalType'='pulse') -> None:
@@ -1175,11 +1190,12 @@ class StripLinePort(Port):
         self.width_ny = int(np.argmax(np.abs(np.cross(prop_vec, exc_vec))))
 
         if start[self.height_ny] != stop[self.height_ny]:
-            raise Exception('StripLinePort: start/stop in height direction must be equal')
+            raise ValueError('StripLinePort {}: the strip is flat, start and stop must be equal in its normal direction, '
+                             'got start={} stop={}'.format(port_nr, _format(self.start), _format(self.stop)))
 
         self.direction = np.sign(stop[self.prop_ny] - start[self.prop_ny])
         if self.direction == 0:
-            raise Exception('StripLinePort: start/stop in prop direction must differ')
+            raise ValueError('StripLinePort {}: start and stop must differ in prop_dir={!r}'.format(port_nr, prop_dir))
 
         nstart = np.minimum(start, stop)
         nstop  = np.maximum(start, stop)
@@ -1194,7 +1210,7 @@ class StripLinePort(Port):
             measplane_pos = start[self.prop_ny] + self.direction * MeasPlaneShift
 
         mesh       = CSX.GetGrid()
-        prop_lines = mesh.GetLines(self.prop_ny)
+        prop_lines = self._MeshLines(mesh, self.prop_ny)
         idx = np.argmin(np.abs(prop_lines - measplane_pos))
         idx = max(1, min(idx, len(prop_lines) - 2))
         meshlines = prop_lines[idx-1:idx+2]
@@ -1207,7 +1223,7 @@ class StripLinePort(Port):
         self.I_delta = np.diff(i_pos)
 
         # Width center (nearest mesh line to strip center)
-        width_lines = mesh.GetLines(self.width_ny)
+        width_lines = self._MeshLines(mesh, self.width_ny)
         w_center = 0.5 * (nstart[self.width_ny] + nstop[self.width_ny])
         w_center_idx = np.argmin(np.abs(width_lines - w_center))
         SL_w2 = width_lines[w_center_idx]
@@ -1233,7 +1249,7 @@ class StripLinePort(Port):
                 self.port_props.append(u_probe)
 
         # Current probe boundaries: span full strip width, one cell above/below
-        height_lines = mesh.GetLines(self.height_ny)
+        height_lines = self._MeshLines(mesh, self.height_ny)
         h_idx = np.argmin(np.abs(height_lines - start[self.height_ny]))
         h_idx = max(2, min(h_idx, len(height_lines) - 3))
 
@@ -1298,7 +1314,7 @@ class StripLinePort(Port):
             metal_prop.AddBox(r_start, r_stop + height_vec, priority=self.priority)
             metal_prop.AddBox(r_start, r_stop - height_vec, priority=self.priority)
         else:
-            raise Exception('StripLinePort: Feed_R must be >= 0')
+            raise ValueError('StripLinePort {}: Feed_R must be 0 (a short), positive or inf (none), got {!r}'.format(port_nr, Feed_R))
 
     def ReadUIData(self, sim_path: 'PathLike', freq: 'Frequencies',
                    signal_type: 'SignalType'='pulse') -> None:
@@ -1365,15 +1381,16 @@ class CPWPort(Port):
         # (normal of the CPW plane) = cross product, as in AddCPWPort.m
         self.width_ny = CheckNyDir(exc_dir)
         if self.width_ny == self.prop_ny:
-            raise Exception('CPWPort: exc_dir must differ from prop_dir')
+            raise ValueError('CPWPort {}: exc_dir={!r} must differ from prop_dir={!r}'.format(port_nr, exc_dir, prop_dir))
         self.height_ny = 3 - self.prop_ny - self.width_ny
 
         if start[self.height_ny] != stop[self.height_ny]:
-            raise Exception('CPWPort: start/stop in height direction must be equal')
+            raise ValueError('CPWPort {}: the strip is flat, start and stop must be equal in its normal direction, '
+                             'got start={} stop={}'.format(port_nr, _format(self.start), _format(self.stop)))
 
         self.direction = np.sign(stop[self.prop_ny] - start[self.prop_ny])
         if self.direction == 0:
-            raise Exception('CPWPort: start/stop in prop direction must differ')
+            raise ValueError('CPWPort {}: start and stop must differ in prop_dir={!r}'.format(port_nr, prop_dir))
 
         nstart = np.minimum(start, stop)
         nstop  = np.maximum(start, stop)
@@ -1388,7 +1405,7 @@ class CPWPort(Port):
             measplane_pos = start[self.prop_ny] + self.direction * MeasPlaneShift
 
         mesh       = CSX.GetGrid()
-        prop_lines = mesh.GetLines(self.prop_ny)
+        prop_lines = self._MeshLines(mesh, self.prop_ny)
         idx = np.argmin(np.abs(prop_lines - measplane_pos))
         idx = max(1, min(idx, len(prop_lines) - 2))
         meshlines = prop_lines[idx-1:idx+2]
@@ -1427,8 +1444,8 @@ class CPWPort(Port):
                 self.port_props.append(u_probe)
 
         # Current probes: span CPW + gaps width, one cell in height
-        height_lines = mesh.GetLines(self.height_ny)
-        width_lines  = mesh.GetLines(self.width_ny)
+        height_lines = self._MeshLines(mesh, self.height_ny)
+        width_lines  = self._MeshLines(mesh, self.width_ny)
         h_idx = np.argmin(np.abs(height_lines - start[self.height_ny]))
         h_idx = max(2, min(h_idx, len(height_lines) - 3))
 
@@ -1491,7 +1508,7 @@ class CPWPort(Port):
             for sign in [-1, +1]:
                 metal_prop.AddBox(r_pt + sign*w_add_start, r_pt + sign*w_add_stop, priority=self.priority)
         else:
-            raise Exception('CPWPort: Feed_R must be >= 0')
+            raise ValueError('CPWPort {}: Feed_R must be 0 (a short), positive or inf (none), got {!r}'.format(port_nr, Feed_R))
 
     def ReadUIData(self, sim_path: 'PathLike', freq: 'Frequencies',
                    signal_type: 'SignalType'='pulse') -> None:
@@ -1545,12 +1562,14 @@ class CurvePort(Port):
                  delay: float=0) -> None:
         super(CurvePort, self).__init__(CSX, port_nr=port_nr, start=start, stop=stop, excite=excite,
                                         priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
+        if not R >= 0:
+            raise ValueError('CurvePort {}: R must be 0 (a short) or positive, in ohm, got {!r}'.format(port_nr, R))
         self.R     = R
         self.Z_ref = R
 
         mesh  = CSX.GetGrid()
         unit  = mesh.GetDeltaUnit()
-        lines = [mesh.GetLines(n) for n in range(3)]
+        lines = [self._MeshLines(mesh, n) for n in range(3)]
 
         # Find dominant direction
         delta = np.abs(self.stop - self.start)

@@ -24,7 +24,6 @@ cimport openEMS
 from openEMS import ports, nf2ff, automesh
 from pathlib import Path
 
-from CSXCAD.Utilities import GetMultiDirs
 from openEMS.utilities import _format
 
 # the arguments of openEMS()
@@ -302,7 +301,7 @@ cdef class openEMS:
             radians) and z.
         """
         if not (val==0 or val==1):
-            raise Exception('SetCoordSystem: Invalid coordinate system')
+            raise ValueError('SetCoordSystem: must be 0 (Cartesian) or 1 (cylindrical), got {!r}'.format(val))
         if val==0:
             self.thisptr.SetCylinderCoords(False)
         elif val==1:
@@ -323,7 +322,7 @@ cdef class openEMS:
         SetCylinderCoords
         """
         if not len(radii)>0:
-            raise Exception('SetMultiGrid: invalid multi grid definition')
+            raise ValueError('SetMultiGrid: radii is empty')
 
         grid_str = ','.join(['{}'.format(x) for x in radii])
         self.thisptr.SetupCylinderMultiGrid(grid_str.encode('UTF-8'))
@@ -587,12 +586,12 @@ cdef class openEMS:
         [5.0]
         """
         if self.__CSX is None:
-            raise Exception('AddLumpedPort: CSX is not set!')
+            raise RuntimeError('AddLumpedPort: no structure, call SetCSX() first')
         port = ports.LumpedPort(self.__CSX, port_nr, R, start, stop, p_dir, excite, priority=priority,
                                 PortNamePrefix=PortNamePrefix, delay=delay)
         if edges2grid is not None:
             grid = self.__CSX.GetGrid()
-            for n in GetMultiDirs(edges2grid):
+            for n in automesh._MultiDirs(edges2grid):
                 grid.AddLine(n, start[n])
                 if start[n] != stop[n]:
                     grid.AddLine(n, stop[n])
@@ -633,7 +632,7 @@ cdef class openEMS:
             The port.
         """
         if self.__CSX is None:
-            raise Exception('AddCurvePort: CSX is not set!')
+            raise RuntimeError('AddCurvePort: no structure, call SetCSX() first')
         return ports.CurvePort(self.__CSX, port_nr, R, start, stop, excite, priority=priority,
                                PortNamePrefix=PortNamePrefix, delay=delay)
 
@@ -693,7 +692,7 @@ cdef class openEMS:
             The port.
         """
         if self.__CSX is None:
-            raise Exception('AddWaveGuidePort: CSX is not set!')
+            raise RuntimeError('AddWaveGuidePort: no structure, call SetCSX() first')
         return ports.WaveguidePort(self.__CSX, port_nr, start, stop, p_dir, E_func, H_func, kc, excite,
                                    excite_type, E_file, H_file, local_origin=local_origin, priority=priority,
                                    PortNamePrefix=PortNamePrefix, delay=delay)
@@ -769,7 +768,7 @@ cdef class openEMS:
         137.4
         """
         if self.__CSX is None:
-            raise Exception('AddRectWaveGuidePort: CSX is not set!')
+            raise RuntimeError('AddRectWaveGuidePort: no structure, call SetCSX() first')
         return ports.RectWGPort(self.__CSX, port_nr, start, stop, p_dir, a, b, mode_name, excite,
                                 local_origin=local_origin, excite_type=excite_type, priority=priority,
                                 PortNamePrefix=PortNamePrefix, delay=delay)
@@ -826,7 +825,7 @@ cdef class openEMS:
             The port.
         """
         if self.__CSX is None:
-            raise Exception('AddCircWaveGuidePort: CSX is not set!')
+            raise RuntimeError('AddCircWaveGuidePort: no structure, call SetCSX() first')
         return ports.CircWGPort(self.__CSX, port_nr, start, stop, exc_dir, radius, mode_name, pol_ang, excite,
                                 local_origin=local_origin, excite_type=excite_type, priority=priority,
                                 PortNamePrefix=PortNamePrefix, delay=delay)
@@ -886,7 +885,7 @@ cdef class openEMS:
             The port.
         """
         if self.__CSX is None:
-            raise Exception('AddCoaxialPort: CSX is not set!')
+            raise RuntimeError('AddCoaxialPort: no structure, call SetCSX() first')
         return ports.CoaxialPort(self.__CSX, port_nr, pec_prop, mat_prop, start, stop, prop_dir, r_i, r_o,
                                  r_os, excite, FeedShift=FeedShift, MeasPlaneShift=MeasPlaneShift,
                                  Feed_R=Feed_R, priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
@@ -964,7 +963,7 @@ cdef class openEMS:
         20.0
         """
         if self.__CSX is None:
-            raise Exception('AddMSLPort: CSX is not set!')
+            raise RuntimeError('AddMSLPort: no structure, call SetCSX() first')
         return ports.MSLPort(self.__CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir, excite,
                              FeedShift=FeedShift, MeasPlaneShift=MeasPlaneShift, Feed_R=Feed_R,
                              priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
@@ -1024,7 +1023,7 @@ cdef class openEMS:
             The port.
         """
         if self.__CSX is None:
-            raise Exception('AddStripLinePort: CSX is not set!')
+            raise RuntimeError('AddStripLinePort: no structure, call SetCSX() first')
         return ports.StripLinePort(self.__CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir, height,
                                    excite, FeedShift=FeedShift, MeasPlaneShift=MeasPlaneShift, Feed_R=Feed_R,
                                    priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
@@ -1082,7 +1081,7 @@ cdef class openEMS:
             The port.
         """
         if self.__CSX is None:
-            raise Exception('AddCPWPort: CSX is not set!')
+            raise RuntimeError('AddCPWPort: no structure, call SetCSX() first')
         return ports.CPWPort(self.__CSX, port_nr, metal_prop, start, stop, prop_dir, exc_dir, gap_width,
                              excite, FeedShift=FeedShift, MeasPlaneShift=MeasPlaneShift, Feed_R=Feed_R,
                              priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
@@ -1153,7 +1152,7 @@ cdef class openEMS:
         (5, 2)
         """
         if self.__CSX is None:
-            raise Exception('CreateNF2FFBox: CSX is not set!')
+            raise RuntimeError('CreateNF2FFBox: no structure, call SetCSX() first')
         auto_directions = [True]*6
         auto_mirror     = [0]*6
         BC_size = [0]*6
@@ -1174,14 +1173,14 @@ cdef class openEMS:
         if start is None or stop is None:
             grid = self.__CSX.GetGrid()
             if not grid.IsValid():
-                raise Exception('Error::CreateNF2FFBox: Grid is invalid')
+                raise RuntimeError('CreateNF2FFBox: the mesh is incomplete, set it before, or give start and stop')
             start = np.zeros(3)
             stop  = np.zeros(3)
             for n in range(3):
                 l = grid.GetLines(n)
                 BC_type = self.thisptr.Get_BC_Type(2*n)
                 if not len(l)>(BC_size[2*n]+BC_size[2*n+1]):
-                    raise Exception('Error::CreateNF2FFBox: not enough lines in some direction')
+                    raise RuntimeError('CreateNF2FFBox: not enough mesh lines in {} for the boundaries, got {}'.format('xyz'[n], len(l)))
                 start[n] = l[BC_size[2*n]]
                 stop[n]  = l[-1*BC_size[2*n+1]-1]
         # an explicitly given directions/mirror wins over the derived one
@@ -1281,7 +1280,8 @@ cdef class openEMS:
         """
         csx = self.GetCSX()
         if csx is None:
-            raise Exception('AddEdges2Grid: Unable to access CSX!')
+            raise RuntimeError('AddEdges2Grid: no structure, call SetCSX() first')
+        automesh._MultiDirs(dirs)   # also without a primitive to take the edges of
         prim_list = []
         if primitives is not None and not isinstance(primitives, (list, tuple)):
             prim_list.append(primitives)
