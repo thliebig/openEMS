@@ -149,6 +149,18 @@ class Test_LumpedPort(unittest.TestCase):
         self.assertGreater(len(port_active.port_props), len(port_passive.port_props))
 
 
+class Test_CalcPort_TimeDomain(unittest.TestCase):
+    def test_numpy_reference_impedance(self):
+        """A numpy number as port resistance gives the time domain waves too."""
+        for R in (50, np.float64(50), np.int64(50)):
+            with self.subTest(R=type(R).__name__), tempfile.TemporaryDirectory() as sim_path:
+                port = LumpedPort(_make_csx(), 1, R, [0, 0, -1], [0, 0, 1], 'z', excite=1)
+                for name in port.U_filenames + port.I_filenames:
+                    np.savetxt(os.path.join(sim_path, name), [[0, 0], [1e-12, 1], [2e-12, 0]])
+                port.CalcPort(sim_path, [1e9])
+                np.testing.assert_allclose(port.ut_inc + port.ut_ref, port.ut_tot)
+
+
 class Test_RectWGPort(unittest.TestCase):
     def setUp(self):
         self.csx = _make_csx()

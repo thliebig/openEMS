@@ -226,7 +226,7 @@ class Port(object):
         self.uf_ref = self.uf_tot - self.uf_inc
         self.if_ref = self.if_inc - self.if_tot
 
-        if type(self.Z_ref) in [int, float]:
+        if np.ndim(self.Z_ref)==0 and not np.iscomplexobj(self.Z_ref):
             self.ut_inc = 0.5 * ( self.ut_tot + self.it_tot * self.Z_ref )
             self.it_inc = 0.5 * ( self.it_tot + self.ut_tot / self.Z_ref )
             self.ut_ref = self.ut_tot - self.ut_inc
