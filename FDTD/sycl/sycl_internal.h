@@ -147,6 +147,15 @@ struct GPU_Backend_SYCL::Impl
 		size_t count = 0;
 	} fused;
 
+	//! Mur sheets normal to z in the fused step (GPU_Backend::SetFusedZSheets())
+	struct ZSheets
+	{
+		bool set = false, on = false;
+		bool active[2] = {false, false};
+		unsigned int x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+		const float* K[2][2] = {{NULL, NULL}, {NULL, NULL}};
+	} zsheets;
+
 	//! Field snapshots (see GPU_Backend_SYCL::SnapshotFields()): the raw values the dumps read, copied on
 	//! the device and downloaded on the copy queue into host memory of the runtime while the next timesteps run
 	std::vector<SYCL_GatherRegion> snap_regions[2];   //!< of the voltages, of the currents

@@ -32,6 +32,7 @@
 #include "multigrid_interpolation.h"
 
 class Operator;
+class GPU_Backend;
 struct GPU_CellModel;
 struct Engine_Box;
 struct CM_PointFilter;
@@ -65,6 +66,19 @@ public:
 	  Returns false if the extension does not know them: no fused step then.
 	  */
 	virtual bool MidStepNodes(std::vector<uint64_t>& volt, std::vector<uint64_t>& curr) const {(void)volt; (void)curr; return false;}
+	//! Before MidStepNodes() for the fused step: \a volt and \a curr are the mid-step nodes of the other extensions; the extension may hand work to the fused kernel of \a b then
+	virtual void PrepareFused(GPU_Backend* b, const std::vector<uint64_t>& volt, const std::vector<uint64_t>& curr) {(void)b; (void)volt; (void)curr;}
+	//! The hooks from here on are those of fused steps (\a on) or not
+	virtual void FusedStep(bool on) {(void)on;}
+};
+
+//! Mur sheets normal to z in the fused step (GPU_Backend::SetFusedZSheets()): the x and y voltages of the nodes
+//! (x, y) in [x0, x1) x [y0, y1) of line z = 0 (plane 0) and z = nz-1 (plane 1), as the hooks of Op_Sheet
+struct GPU_FusedZSheets
+{
+	bool active[2] = {false, false};
+	unsigned int x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+	std::vector<float> K[2][2];   //!< [plane][component x, y] at x*ny + y
 };
 
 //! The per-point operations of the device extensions (GPU_Ext_*, kernels/ext_ops.h) a backend runs with GPU_Backend::RunPoints(), as CM_POINT_OPS lists them
@@ -159,6 +173,10 @@ public:
 	virtual void FusedUpdate() {throw std::logic_error("GPU_Backend: no fused step");}
 	//! The late currents, after the hooks between the main updates: the currents are new from here on
 	virtual void SeamUpdate() {throw std::logic_error("GPU_Backend: no fused step");}
+	//! Take the Mur sheets \a z into the fused step, see GPU_FusedZSheets. Returns false if the backend cannot.
+	virtual bool SetFusedZSheets(const GPU_FusedZSheets& z) {UNUSED(z); return false;}
+	//! Whether the next fused steps apply the sheets of SetFusedZSheets() (before the start timestep of the Mur not)
+	virtual void FusedZSheetsOn(bool on) {UNUSED(on);}
 	//! Run the point operation \a op (of type \a kind, see kernels/ext_ops.h) for its points [begin, end) that \a filter passes (all with CM_PointFilter()), in parallel or, if \a serial, in order
 	virtual void RunPoints(GPU_PointOp kind, const void* op, uint64_t begin, uint64_t end, bool serial, const CM_PointFilter& filter) = 0;
 

@@ -69,6 +69,8 @@ public:
 	virtual void ReleaseFused();
 	virtual void FusedUpdate();
 	virtual void SeamUpdate();
+	virtual bool SetFusedZSheets(const GPU_FusedZSheets& z);
+	virtual void FusedZSheetsOn(bool on);
 
 	virtual void Download(bool currents, ArrayLib::ArrayNIJK<FDTD_FLOAT>& field);
 
