@@ -116,6 +116,7 @@ Go through the rows that the change touches.
 | Interfaces | Python has it; where Octave has it too, names, units and defaults agree; old XML files and scripts still work |
 | Portability | CI is green on all platforms; GCC, Clang and MSVC, and the oldest versions CI builds with; nothing relies on what one compiler happens to optimise well |
 | Errors | wrong input gives a clear message, not a wrong result |
+| Python usability | the rules in AGENTS.md, "The Python interface explains itself": could an agent with only the installed package use the new feature correctly from `help()`, the types and the error messages? |
 
 ## 5. Verify it
 

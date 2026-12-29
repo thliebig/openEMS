@@ -115,6 +115,31 @@ Where a setting reaches the solver as an XML attribute, the attribute itself is
 CSXCAD's, and existing XML files must keep loading: add optional attributes,
 never rename or repurpose one.
 
+## The Python interface explains itself
+
+A user, an editor or an AI agent that has only the installed package must be
+able to find the right call, check what it set up, and repair a mistake from
+the error message. CSXCAD follows the same rules. Every change to the Python
+interface keeps this up:
+
+- **Typed**: every public signature has annotations for arguments and return
+  value; the shared type names are in `python/openEMS/_types.pyi`. The stubs of
+  the compiled modules are generated: rebuild and install the bindings, run
+  `python3 python/make_stubs.py` (the generator is CSXCAD's) and commit the
+  `.pyi` files. CI fails if they are out of date.
+- **Named arguments**: keywords are written out in the signature, not hidden
+  behind `*args` or `**kw`, and a misspelled one raises an error. A wrapper
+  such as `Add...Port` names and forwards them all.
+- **Docstrings** (numpydoc) stand on their own: meaning, unit, default and
+  allowed values of each argument, where it is used, and a short example for a
+  common call. The tests run the examples.
+- **Errors**: wrong input raises a `ValueError`, `TypeError` or `RuntimeError`
+  that names the argument, the value and what is needed. No `assert`, no
+  silently ignored input. A wrong result is worse than an error.
+- **Visible state**: a new setting or object shows up in `repr()`.
+- **Stable names**: existing names stay, scripts and language models know them.
+  New ones follow the pattern of their siblings.
+
 ## Build and test
 
 CSXCAD and fparser must already be installed into the prefix you build against.
