@@ -4,8 +4,8 @@
 
  A wire (a curve) in a closed pillbox. The mesh repeats its first alpha line as
  the last one: a wire on this seam or across it must act as the same wire turned
- by some mesh lines. On the axis r=0 and through it, a wire must act as metal
- boxes on the same mesh lines.
+ by some mesh lines, also in a field dump. On the axis r=0 and through it, a wire
+ must act as metal boxes on the same mesh lines.
 
  The sub-grid of a multi-grid has only every second alpha line. A wire over the
  split radius must be whole on every line: it is a loop with the ground, where
@@ -13,6 +13,7 @@
 """
 
 import os, tempfile
+import h5py
 import numpy as np
 
 from CSXCAD  import ContinuousStructure
@@ -23,7 +24,7 @@ N = 32
 alpha = np.linspace(-np.pi, np.pi, N+1)
 
 def voltage(name, wire=(), boxes=(), turn=0):
-    """metal along points or boxes in r, alpha and z, all turned by some alpha lines"""
+    """metal along points or boxes in r, alpha and z, all turned by some alpha lines: a voltage, and the E-field on line 6"""
     FDTD = openEMS(CoordSystem=1, NrTS=3000, EndCriteria=0)
     FDTD.SetGaussExcite(8e9, 8e9)
     FDTD.SetBoundaryCond(['PEC'] * 6)
@@ -42,9 +43,13 @@ def voltage(name, wire=(), boxes=(), turn=0):
     src, probe = alpha[(10+turn) % N], alpha[(14+turn) % N]
     CSX.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([9, src, 0], [9, src, 8])
     CSX.AddProbe('ut', p_type=0).AddBox([6, probe, 3], [6, probe, 4])
+    line = alpha[(6+turn) % N]
+    CSX.AddDump('Et', dump_type=0, dump_mode=1, file_type=1).AddBox([4, line, 2], [8, line, 6])
     path = f'{Sim_Path}_{name}'
     FDTD.Run(path, cleanup=True)
-    return np.loadtxt(os.path.join(path, 'ut'), comments='%')[:, 1]
+    with h5py.File(os.path.join(path, 'Et.h5'), 'r') as h:
+        E = np.array([h['FieldData/TD'][k][()] for k in sorted(h['FieldData/TD'])])
+    return np.loadtxt(os.path.join(path, 'ut'), comments='%')[:, 1], E
 
 def loop_admittance(n):
     """a wire on alpha line n: up from a source, along r over the split radius, down to the ground"""
@@ -83,11 +88,12 @@ cases = {
                          voltage('through_box', boxes=[[(6, 3, 0), (6, 3, 4)], [(0, 3, 4), (6, 3, 4)], [(0, 3+N//2, 4), (6, 3+N//2, 4)]])),
 }
 for what, (a, b) in cases.items():
-    print(f'  wire {what}: off by {diff(a, b):.1e}, without a wire by {diff(none, b):.1e}')
+    print(f'  wire {what}: off by {diff(a[0], b[0]):.1e}, without a wire by {diff(none[0], b[0]):.1e}, E-field dump off by {diff(a[1], b[1]):.1e}')
 even, odd = loop_admittance(10), loop_admittance(11)
 print(f'  wire over the split radius: {even:.2e} S on a line of both grids, {odd:.2e} S on one between')
 for what, (a, b) in cases.items():
-    assert diff(none, b) > 0.1
-    assert diff(a, b) < 1e-3, f'FAIL: a wire {what} does not act as it should'
+    assert diff(none[0], b[0]) > 0.1
+    assert diff(a[0], b[0]) < 1e-3, f'FAIL: a wire {what} does not act as it should'
+    assert diff(a[1], b[1]) < 1e-3, f'FAIL: the E-field dump at a wire {what} is wrong'
 assert abs(odd/even-1) < 0.1, 'FAIL: a wire over the split radius of a multi-grid is torn'
 print('PASS')

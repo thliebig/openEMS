@@ -624,7 +624,7 @@ Grid_Path Operator_Cylinder::FindPath(double start[], double stop[])
 
 	const size_t len = path.dir.size();
 	for (size_t t=0; t<len; ++t)
-		if ((path.dir[t]!=1) && (path.posPath[1][t]==first))
+		if (path.posPath[1][t]==first)
 		{
 			path.dir.push_back(path.dir[t]);
 			path.posPath[0].push_back(path.posPath[0][t]);
