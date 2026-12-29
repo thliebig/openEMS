@@ -111,6 +111,9 @@ to what a user notices, in a few lines; the details belong in the commit.
 
 ### Fixed
 
+- Python: `CalcPort()` with both `ref_impedance` and `ref_plane_shift` moved the
+  reference plane with the wrong line impedance, which gave wrong S-parameters,
+  e.g. in the CRLH extraction tutorial.
 - Conducting sheets inside the sub-grid of a cylindrical multi-grid could be
   without loss, by chance.
 - A conducting sheet across the first alpha line of a closed cylindrical mesh

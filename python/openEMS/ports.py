@@ -209,11 +209,7 @@ class Port(object):
         """
         self.ReadUIData(sim_path, freq, signal_type)
 
-        if ref_impedance is not None:
-            self.Z_ref = ref_impedance
-        if self.Z_ref is None:
-            raise Exception('Port Z_ref should not be None!')
-
+        # first, while Z_ref is still the line impedance
         if ref_plane_shift is not None:
             if not hasattr(self, 'beta'):
                 raise Exception('Port has no beta attribute!')
@@ -226,6 +222,11 @@ class Port(object):
             if_tot = self.if_tot * np.cos(-phase) + 1j * self.uf_tot / self.Z_ref * np.sin(-phase)
             self.uf_tot = uf_tot
             self.if_tot = if_tot
+
+        if ref_impedance is not None:
+            self.Z_ref = ref_impedance
+        if self.Z_ref is None:
+            raise Exception('Port Z_ref should not be None!')
 
         self.uf_inc = 0.5 * ( self.uf_tot + self.if_tot * self.Z_ref )
         self.if_inc = 0.5 * ( self.if_tot + self.uf_tot / self.Z_ref )
@@ -622,8 +623,7 @@ class WaveguidePort(Port):
             self.ZL = k * Z0 / self.beta    #analytic waveguide impedance
         else:
             self.ZL = ZL
-        if ref_impedance is None:
-            self.Z_ref = self.ZL
+        self.Z_ref = self.ZL
         super(WaveguidePort, self).CalcPort(sim_path, freq, ref_impedance, ref_plane_shift, signal_type)
 
 class RectWGPort(WaveguidePort):

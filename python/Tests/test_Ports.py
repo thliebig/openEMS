@@ -858,5 +858,20 @@ class Test_ExciteAmplitude(unittest.TestCase):
         self._check(make_port)
 
 
+class Test_CalcPort_ShiftedPlane(unittest.TestCase):
+    def test_shifted_plane_with_a_reference_impedance(self):
+        # the plane is moved along the line, whatever the waves are referred to
+        with tempfile.TemporaryDirectory() as sim_path:
+            port = RectWGPort(_make_csx(), 1, [-10, -5, 0], [10, 5, 5], 'z', 0.02, 0.01, 'TE10')
+            for name, value in zip(port.U_filenames + port.I_filenames, (1, 0.002)):
+                np.savetxt(os.path.join(sim_path, name), [[0, 0], [1e-12, value], [2e-12, 0]])
+            port.CalcPort(sim_path, [10e9], ref_plane_shift=30)
+            uf, i_f = port.uf_tot, port.if_tot
+            port.CalcPort(sim_path, [10e9], ref_impedance=50, ref_plane_shift=30)
+            np.testing.assert_allclose(port.uf_tot, uf)
+            np.testing.assert_allclose(port.if_tot, i_f)
+            np.testing.assert_allclose(port.uf_inc, 0.5*(uf + 50*i_f))
+
+
 if __name__ == '__main__':
     unittest.main()
