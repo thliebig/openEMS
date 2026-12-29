@@ -30,7 +30,10 @@ def mesh_combine(mesh1: 'Sequence[Optional[Lines]]', mesh2: 'Sequence[Optional[L
         elif mesh2[ny] is None:
             mesh[ny] = mesh1[ny]
         else:
-            mesh[ny] = list(sorted(mesh1[ny] + mesh2[ny]))
+            # not with +, which adds numpy arrays element by element
+            mesh[ny] = list(mesh1[ny]) + list(mesh2[ny])
+            if sort:
+                mesh[ny].sort()
     return mesh
 
 def _has_transform(primitive):

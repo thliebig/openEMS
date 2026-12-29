@@ -24,6 +24,16 @@ from openEMS import openEMS
 from openEMS.automesh import mesh_hint_from_primitive, mesh_hint_from_box, mesh_combine
 
 
+class TestMeshCombine(unittest.TestCase):
+    def test_arrays_are_joined(self):
+        mesh = mesh_combine([np.array([2., 1.]), None, None], [np.array([20., 10.]), None, None])
+        self.assertEqual(mesh[0], [1, 2, 10, 20])
+
+    def test_unsorted(self):
+        mesh = mesh_combine([[2, 1], None, None], [[0], None, None], sort=False)
+        self.assertEqual(mesh[0], [2, 1, 0])
+
+
 class Test_MeshHintFromBox(unittest.TestCase):
     def setUp(self):
         self.csx = ContinuousStructure()
