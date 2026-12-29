@@ -2465,10 +2465,9 @@ double Operator::CalcTimestep_Var3()
 	return 0;
 }
 
-bool Operator::CalcPEC()
+// The primitives of metal that is meshed without gaps
+std::vector<CSPrimitives*> Operator::GetSeamlessMetal() const
 {
-	unsigned int numThreads = GetBuildThreads();
-
 	std::vector<CSPrimitives*> seamless;
 	for (CSProperties* prop : CSX->GetPropertyByType(CSProperties::METAL))
 	{
@@ -2478,6 +2477,14 @@ bool Operator::CalcPEC()
 			for (CSPrimitives* prim : metal->GetAllPrimitives())
 				seamless.push_back(prim);
 	}
+	return seamless;
+}
+
+bool Operator::CalcPEC()
+{
+	unsigned int numThreads = GetBuildThreads();
+
+	const std::vector<CSPrimitives*> seamless = GetSeamlessMetal();
 	std::unique_ptr<SurfaceSnap> snap;
 	if (!seamless.empty())
 	{
@@ -2610,7 +2617,7 @@ void Operator::CalcPEC_Curves()
 	}
 	if (!m_Snap)
 		return;
-	ForSegments(*m_Snap, [&](size_t segment, int n, const unsigned int pos[3]) {
+	ForSegments(*m_Snap, false, [&](size_t segment, int n, const unsigned int pos[3], CSPrimitives*) {
 		SetPEC(n, pos);
 		++m_Nr_PEC[n];
 		const int prio = m_Snap->GetPrimitive(m_Snap->GetSegments()[segment])->GetPriority();
@@ -2619,7 +2626,8 @@ void Operator::CalcPEC_Curves()
 	});
 }
 
-void Operator::ForSegments(const SurfaceSnap& snap, const std::function<void(size_t segment, int n, const unsigned int pos[3])>& func)
+void Operator::ForSegments(const SurfaceSnap& snap, bool isLossy,
+						   const std::function<void(size_t segment, int n, const unsigned int pos[3], CSPrimitives* owner)>& func)
 {
 	for (size_t s=0; s<snap.GetSegments().size(); ++s)
 	{
@@ -2634,10 +2642,11 @@ void Operator::ForSegments(const SurfaceSnap& snap, const std::function<void(siz
 			double coord[3];
 			GetYeeCoords(path.dir.at(t), pos, coord, false);
 			TransformCoordSystem(coord, coord, m_MeshType, CARTESIAN);
-			if (!snap.SegmentWins(seg, coord))
+			CSPrimitives* owner = snap.GetOwner(seg, coord);
+			if (!owner || (((owner->GetProperty()->GetType() & CSProperties::CONDUCTINGSHEET)!=0)!=isLossy))
 				continue;
-			snap.GetPrimitive(seg)->SetPrimitiveUsed(true);
-			func(s, path.dir.at(t), pos);
+			owner->SetPrimitiveUsed(true);
+			func(s, path.dir.at(t), pos, owner);
 		}
 	}
 }

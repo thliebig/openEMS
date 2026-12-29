@@ -44,7 +44,11 @@ class CSPrimitives;
 	is one cell thick where it holds a centre. A sheet (a 2D primitive) is metal without a thickness.
   - What metal is, is settled before, at the real positions: of the solids around a point the one with the highest
 	priority wins, as in CSXCAD's GetPropertyByCoordPriority(). A sheet is there unless solids that win over it are on
-	both sides of it, so it stays on the face of a substrate.
+	both sides of it, so it stays on the face of a substrate. Of several sheets in one place the one with the highest
+	priority gets the mesh face, also if only one below it is snapped: so metal is not cut by a sheet that is too small to
+	have mesh edges itself. The same goes for the edges of a thin strip that a sheet covers (GetOwner()).
+	Two limits: a film has to be longer than a cell along the current, 1.4 cells at 45 degrees, or the metal at its ends
+	may meet around it; and two sheets on the same curve in a Cartesian mesh are only in one place if they are equally wide.
   - Metal that no such line meets is left to the edges, see IsSnapped(). For a box, cylinder or wire thinner than
 	the cells in both directions across, only its centre line (GetSegments()) is to be meshed, as a curve.
 
@@ -64,8 +68,10 @@ public:
 	SurfaceSnap(ContinuousStructure* csx, const std::vector<double> lines[3], unsigned int numThreads,
 				CoordinateSystem mesh=CARTESIAN, bool closedAlpha=false);
 
-	//! Snap the conductors \a prims. \a surfaces: also find where they are open, for GetSurfaces()
-	void Run(const std::vector<CSPrimitives*>& prims, bool surfaces=false);
+	//! Snap the conductors \a prims. \a surfaces: also find where they are open, for GetSurfaces().
+	//! \a others: snapped conductors that are meshed elsewhere, only a sheet on them counts here
+	void Run(const std::vector<CSPrimitives*>& prims, bool surfaces=false,
+			 const std::vector<CSPrimitives*>& others={});
 
 	//! the primitive is meshed here, as faces or a curve; any other by its edges
 	bool IsSnapped(CSPrimitives* prim) const {return m_Snapped.count(prim)>0;}
@@ -110,13 +116,16 @@ public:
 		unsigned int prim;
 		double p[2][3];
 		double side[2][3];  //!< from the centre line to the surface, in two directions across
+		bool arc = false;   //!< it stands for an arc around the z axis
+		std::vector<CSPrimitives*> sheets;  //!< of a strip: the conducting sheets that may cover it, by priority
 	};
 	const std::vector<Segment>& GetSegments() const {return m_Segments;}
 	CSPrimitives* GetPrimitive(const Segment& seg) const {return m_Prims[seg.prim].prim;}
-	//! the surface around a segment, for the edges along its centre line
-	Surface GetSurface(const Segment& seg) const;
-	//! Where the segment is closest to \a pos: no other solid wins over all of its cross-section
-	bool SegmentWins(const Segment& seg, const double pos[3]) const;
+	//! the surface around a segment, for the edges along its centre line; \a owner: see GetOwner()
+	Surface GetSurface(const Segment& seg, CSPrimitives* owner) const;
+	//! Whose edge it is where the segment is closest to \a pos: that of the segment, or of a sheet that covers it.
+	//! NULL if another solid wins over all of its cross-section
+	CSPrimitives* GetOwner(const Segment& seg, const double pos[3]) const;
 
 protected:
 	struct Prim
@@ -127,7 +136,8 @@ protected:
 		bool snapped;       //!< a conductor to snap, else it only matters where it wins over one
 		bool curve;         //!< meshed as its centre line
 		bool metal;         //!< any conductor, snapped or not
-		bool layer;         //!< a conducting sheet that is not snapped: only the surface where it lies on a snapped conductor
+		bool layer;         //!< a conducting sheet, snapped or not: it replaces sheets, and is a surface on conductors
+		bool isOther;       //!< snapped, but meshed elsewhere
 	};
 	struct Crossing;
 	struct Winding;
@@ -146,12 +156,14 @@ protected:
 	{
 		double from, to;
 		unsigned int prim;
+		bool snapped;       //!< it makes mesh faces
 		Tilt tilt[2];       //!< of its surface at both ends
 	};
 	//! the pieces of metal on the line along \a axis through the cell \a i, in order; called from several threads
 	typedef std::function<void(int axis, const size_t i[3], const std::vector<Piece>& pieces)> LineFunc;
 
-	void CollectPrimitives(const std::vector<CSPrimitives*>& prims);
+	void CollectPrimitives(const std::vector<CSPrimitives*>& prims,
+						   const std::vector<CSPrimitives*>& others);
 	//! append the triangles that a line through the cell centres may cross
 	void AddCrossable(unsigned int prim, const std::vector<double>& V, const std::vector<unsigned int>& T);
 	//! (cylindrical) move the centres off coaxial surfaces; \a tol: the tolerance of the triangles
@@ -191,8 +203,9 @@ protected:
 	template <typename Func> bool AnyFace(int n, const unsigned int pos[3], Func func) const;
 
 	// thin boxes, cylinders and wires
-	//! append the centre line of a box, cylinder or wire, where it is thinner than the cells; true if it is only a line
-	bool AddSegments(CSPrimitives* prim);
+	//! append the centre line of a box, cylinder or wire, where it is thinner than the cells; true if it is only a line.
+	//! \a sheets: the conducting ones that win over it, by priority
+	bool AddSegments(CSPrimitives* prim, const std::vector<CSPrimitives*>& sheets);
 	//! a body around \a p is thinner than the cells there, along every axis; \a side: \a num vectors from \a p to the
 	//! surface of a box or an ellipse (\a round)
 	bool IsThin(const double p[3], const double side[][3], int num, bool round) const;

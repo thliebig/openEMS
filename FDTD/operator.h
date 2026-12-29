@@ -338,9 +338,13 @@ protected:
 	bool m_SeamlessMetal = false;
 	//! for the mesh of this operator
 	std::unique_ptr<SurfaceSnap> CreateSurfaceSnap() const;
-	//! call func(segment, n, pos) for the edges of the thin bodies in \a snap, by the number of the segment
-	//! (SurfaceSnap::GetSegments()): unlike a curve only where they win by their priority
-	void ForSegments(const SurfaceSnap& snap, const std::function<void(size_t segment, int n, const unsigned int pos[3])>& func);
+	//! the primitives of the seamless metal, see SetSeamlessMetal()
+	std::vector<CSPrimitives*> GetSeamlessMetal() const;
+	//! call func(segment, n, pos, owner) for the edges of the thin bodies in \a snap, by the number of the segment
+	//! (SurfaceSnap::GetSegments()): unlike a curve only where they win by their priority. The owner is a
+	//! conducting sheet (\a isLossy) or metal, see SurfaceSnap::GetOwner()
+	void ForSegments(const SurfaceSnap& snap, bool isLossy,
+					 const std::function<void(size_t segment, int n, const unsigned int pos[3], CSPrimitives* owner)>& func);
 	//! while CalcPEC() runs: the seamless metal, see SurfaceSnap
 	SurfaceSnap* m_Snap = NULL;
 

@@ -98,9 +98,9 @@ bool Operator_Ext_SurfaceImpedance::IsBorder(int n, const unsigned int pos[3]) c
 Operator_Ext_SurfaceImpedance::Wires Operator_Ext_SurfaceImpedance::FindWires(const SurfaceSnap& snap) const
 {
 	Wires wires;
-	m_Op->ForSegments(snap, [&](size_t segment, int n, const unsigned int pos[3]) {
+	m_Op->ForSegments(snap, true, [&](size_t segment, int n, const unsigned int pos[3], CSPrimitives* owner) {
 		// one wire per edge, the first one has the highest priority
-		wires.emplace(3*m_Op->GetECIndex(pos)+n, snap.GetSurface(snap.GetSegments()[segment]));
+		wires.emplace(3*m_Op->GetECIndex(pos)+n, snap.GetSurface(snap.GetSegments()[segment], owner));
 	});
 	return wires;
 }
@@ -254,7 +254,8 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 			if (IsHandled(m_Op, prim))
 				conductors.push_back(prim);
 	}
-	if (conductors.empty())
+	std::vector<CSPrimitives*> seamless = m_Op->GetSeamlessMetal();      // a sheet on it is meshed here
+	if (conductors.empty() && seamless.empty())
 		return false;
 	std::set<CSProperties*> lossless;
 	for (CSPrimitives* prim : conductors)
@@ -266,7 +267,7 @@ bool Operator_Ext_SurfaceImpedance::BuildExtension()
 	if (m_f_max<=0)
 		cerr << "Operator_Ext_SurfaceImpedance: Warning: no max. frequency of the excitation, conductors fall back to PEC!" << endl;
 	const std::unique_ptr<SurfaceSnap> snap = m_Op->CreateSurfaceSnap();
-	snap->Run(conductors, true);
+	snap->Run(conductors, true, seamless);
 	const Wires wires = FindWires(*snap);
 
 	// the edges, line by line on several threads and put together in order

@@ -109,10 +109,11 @@ SurfaceSnap::SurfaceSnap(ContinuousStructure* csx, const std::vector<double> lin
 	}
 }
 
-void SurfaceSnap::Run(const std::vector<CSPrimitives*>& prims, bool surfaces)
+void SurfaceSnap::Run(const std::vector<CSPrimitives*>& prims, bool surfaces,
+					  const std::vector<CSPrimitives*>& others)
 {
 	m_WantSurfaces = surfaces;
-	CollectPrimitives(prims);
+	CollectPrimitives(prims, others);
 	for (int axis=0; axis<3; ++axis)
 	{
 		size_t num = 1;
@@ -149,18 +150,23 @@ void SurfaceSnap::Run(const std::vector<CSPrimitives*>& prims, bool surfaces)
 
 // --- The triangles of the primitives ---
 
-void SurfaceSnap::CollectPrimitives(const std::vector<CSPrimitives*>& prims)
+void SurfaceSnap::CollectPrimitives(const std::vector<CSPrimitives*>& prims,
+									const std::vector<CSPrimitives*>& others)
 {
-	const std::set<CSPrimitives*> want(prims.begin(), prims.end());
+	const std::set<CSPrimitives*> want(prims.begin(), prims.end()), other(others.begin(), others.end());
 	std::vector<double> V;          // one primitive at a time, a fine one may have millions of triangles
 	std::vector<unsigned int> T;
+	std::vector<CSPrimitives*> layers;      // so far
 	for (CSPrimitives* p : m_CSX->GetAllPrimitives(true, (CSProperties::PropertyType)(CSProperties::MATERIAL | CSProperties::METAL)))
 	{
 		const int dim = p->GetDimension();     // also evaluated here, before the threads read it
-		Prim P = {p, p->GetProperty(), dim==3, want.count(p)>0, false, (p->GetProperty()->GetType() & CSProperties::METAL)!=0, false};
-		P.layer = m_WantSurfaces && !P.snapped && (dim==2) && (P.prop->GetType() & CSProperties::CONDUCTINGSHEET);
-		P.curve = P.snapped && AddSegments(p);
-		if (!P.curve && (P.solid || P.layer || (P.snapped && (dim==2))))
+		Prim P = {p, p->GetProperty(), dim==3, (want.count(p)+other.count(p))>0, false,
+				  (p->GetProperty()->GetType() & CSProperties::METAL)!=0, false, other.count(p)>0};
+		P.layer = (dim==2) && (P.prop->GetType() & CSProperties::CONDUCTINGSHEET);
+		P.curve = P.snapped && AddSegments(p, (dim==2) ? layers : std::vector<CSPrimitives*>());
+		if (P.layer)
+			layers.push_back(p);
+		if (P.layer || (!P.curve && (P.solid || (P.snapped && (dim==2)))))
 		{
 			V.clear();
 			T.clear();
@@ -319,7 +325,10 @@ void SurfaceSnap::FindCrossings(int axis, size_t plane0, size_t plane1, std::vec
 		double N[3] = {0, 0, 0};
 		for (int n=0; m_WantSurfaces && (n<3); ++n)
 			N[n] = (P[1][(n+1)%3]-P[0][(n+1)%3])*(P[2][(n+2)%3]-P[0][(n+2)%3]) - (P[1][(n+2)%3]-P[0][(n+2)%3])*(P[2][(n+1)%3]-P[0][(n+1)%3]);
-		const bool round = m_WantSurfaces && m_Cyl && IsRound(P);
+		const bool round = m_Cyl && IsRound(P);
+		// a surface around the z axis is where its corners are, the triangles are a bit inside, depending on where they begin
+		const auto radius = std::minmax({std::hypot(P[0][0], P[0][1]), std::hypot(P[1][0], P[1][1]), std::hypot(P[2][0], P[2][1])});
+		const bool coaxial = round && (axis==0) && (radius.second-radius.first<=m_Tol[0]);
 		for (size_t i=i0; i<i1; ++i)
 		{
 			double e[2][3];
@@ -339,6 +348,8 @@ void SurfaceSnap::FindCrossings(int axis, size_t plane0, size_t plane1, std::vec
 			else if (!Cut(P, p, C[i], e))
 				continue;
 			auto add = [&](size_t j, double w, bool in) {
+				if (coaxial && (w>0))
+					w = radius.second;
 				if (!half || (axis==2) || (w>0))
 					cross.push_back(Crossing{i*Q.size()+j, w, m_TriPrim[t], in,
 											 m_WantSurfaces ? GetTilt(axis, N, round, half ? C[i] : w) : Tilt{1, 1}});
@@ -438,10 +449,11 @@ void SurfaceSnap::ScanLine(int axis, const Crossing* c, const Crossing* end, Win
 	const std::vector<double> &C = m_Centres[axis], &L = m_Lines[axis];
 	const bool circle = m_Cyl && (axis==1);
 	const double tol = m_Tol[axis], stop = circle ? AlphaBegin()+2*PI : INF;
-	auto metal = [&](double from, double to, unsigned int prim, const Tilt& tilt0, const Tilt& tilt1) {
-		if ((m_Prims[prim].snapped || (m_WantSurfaces && m_Prims[prim].metal)) && ((circle && m_Closed) || ((to>=L.front()-tol) && (from<=L.back()+tol))))
-			pieces.push_back(Piece{from, to, prim, {tilt0, tilt1}});
+	auto metal = [&](double from, double to, unsigned int prim, bool snapped, const Tilt& tilt0, const Tilt& tilt1) {
+		if (m_Prims[prim].metal && ((circle && m_Closed) || ((to>=L.front()-tol) && (from<=L.back()+tol))))
+			pieces.push_back(Piece{from, to, prim, snapped, {tilt0, tilt1}});
 	};
+	auto isSnapped = [&](unsigned int prim) {return m_Prims[prim].snapped && !m_Prims[prim].curve;};
 	// What is around the begin: the winding of a circle is known at its first centre. The other lines end outside of
 	// everything; they begin there as well, but those along r at the axis.
 	for (const Crossing* b=c; (b<end) && (!circle || (b->w<C.front())); ++b)
@@ -455,7 +467,7 @@ void SurfaceSnap::ScanLine(int axis, const Crossing* c, const Crossing* end, Win
 	{
 		const double here = (c<end) ? c->w : stop;
 		if (before!=NO_PRIM)
-			metal(from, here, before, tilt, (c<end) ? c->tilt : tilt);
+			metal(from, here, before, isSnapped(before) && !m_Prims[before].isOther, tilt, (c<end) ? c->tilt : tilt);
 		if (c<end)
 			tilt = c->tilt;
 		for (; around && (k<C.size()) && (C[k]<here); ++k)
@@ -469,10 +481,23 @@ void SurfaceSnap::ScanLine(int axis, const Crossing* c, const Crossing* end, Win
 			if (m_Prims[c->prim].solid)
 				wind.Add(c->prim, c->in ? 1 : -1);
 		const unsigned int after = wind.First();
-		// one that is only here has no thickness, as a sheet: it is there if it wins on one side
+		// one that is only here has no thickness, as a sheet: it is there if it wins on one side. The first of several gets
+		// the mesh face, also if only one below it is snapped: the face is not lost then, it changes its material
+		const Crossing* sheet = NULL;
+		bool below = false;      // or this one itself
 		for (; c0<c; ++c0)
 			if ((c0->prim<std::max(before, after)) && !old.Has(c0->prim) && !wind.Has(c0->prim))
-				metal(c0->w, c0->w, c0->prim, c0->tilt, c0->tilt);
+			{
+				if (!sheet || (c0->prim<sheet->prim))
+					sheet = c0;
+				below |= isSnapped(c0->prim);
+			}
+		if (sheet)
+		{
+			const Prim& P = m_Prims[sheet->prim];
+			const bool takes = m_WantSurfaces && P.layer;
+			metal(here, here, sheet->prim, takes ? below : (isSnapped(sheet->prim) && !P.isOther), sheet->tilt, sheet->tilt);
+		}
 		from = here;
 		before = after;
 	}
@@ -493,7 +518,7 @@ void SurfaceSnap::ForFaces(int axis, const size_t i[3], const std::vector<Piece>
 	size_t f[3] = {i[0], i[1], i[2]};
 	for (const Piece& piece : pieces)
 	{
-		if (!m_Prims[piece.prim].snapped)
+		if (!piece.snapped)
 			continue;
 		const std::pair<size_t,size_t> faces = GetFaces(axis, piece);
 		for (f[axis]=faces.first; f[axis]<faces.second; ++f[axis])
@@ -528,7 +553,7 @@ void SurfaceSnap::AddOpenFaces(int axis, const size_t i[3], const std::vector<Pi
 	for (size_t p=0; p<pieces.size(); ++p)
 	{
 		const Prim& P = m_Prims[pieces[p].prim];
-		if (!P.snapped && !P.layer)
+		if (!pieces[p].snapped && !P.layer)
 			continue;
 		const std::pair<size_t,size_t> faces = GetFaces(axis, pieces[p]);
 		// only the first and the last face can be open
@@ -760,6 +785,7 @@ std::vector<SurfaceSnap::Segment> CentreLine(CSPrimitives* prim, double tiny)
 			halves();
 			for (int k=0; k<2; ++k)
 				std::copy_n(half[(l+1+k)%3], 3, seg.side[k]);
+			seg.arc = polar && (l==1) && !prim->HasTransform();
 			line.push_back(seg);
 		}
 	}
@@ -821,7 +847,7 @@ bool SurfaceSnap::IsThin(const double p[3], const double side[][3], int num, boo
 	return true;
 }
 
-bool SurfaceSnap::AddSegments(CSPrimitives* prim)
+bool SurfaceSnap::AddSegments(CSPrimitives* prim, const std::vector<CSPrimitives*>& sheets)
 {
 	const std::vector<Segment> line = CentreLine(prim, 1e-5*m_Cell);
 	const bool box = prim->ToBox()!=NULL;
@@ -857,6 +883,8 @@ bool SurfaceSnap::AddSegments(CSPrimitives* prim)
 		all += Length(d);
 		thin += Length(d)*num/N;
 		seg.prim = (unsigned int)m_Prims.size();
+		const double box[6] = {seg.p[0][0], seg.p[1][0], seg.p[0][1], seg.p[1][1], seg.p[0][2], seg.p[1][2]};
+		seg.sheets = m_Cyl ? sheets : m_CSX->GetPrimitivesByBoundBox(box, sheets);
 		if (num>0)
 			m_Segments.push_back(seg);
 	}
@@ -865,7 +893,7 @@ bool SurfaceSnap::AddSegments(CSPrimitives* prim)
 	return thin>all/2;
 }
 
-SurfaceSnap::Surface SurfaceSnap::GetSurface(const Segment& seg) const
+SurfaceSnap::Surface SurfaceSnap::GetSurface(const Segment& seg, CSPrimitives* owner) const
 {
 	const double a = Length(seg.side[0]), b = Length(seg.side[1]);
 	// the thickness of a slab with this area and circumference: a strip has its own, a wire its radius
@@ -874,10 +902,10 @@ SurfaceSnap::Surface SurfaceSnap::GetSurface(const Segment& seg) const
 	// the way along the edges is longer
 	const double d[3] = {seg.p[1][0]-seg.p[0][0], seg.p[1][1]-seg.p[0][1], seg.p[1][2]-seg.p[0][2]};
 	const double alpha = m_Cyl ? std::atan2(seg.p[0][1]+seg.p[1][1], seg.p[0][0]+seg.p[1][0]) : 0;
-	return Surface{GetPrimitive(seg), 2*area/around, true, around, GetTilt(2, d, false, alpha).steps};
+	return Surface{owner, 2*area/around, true, around, GetTilt(2, d, false, alpha).steps};
 }
 
-bool SurfaceSnap::SegmentWins(const Segment& seg, const double pos[3]) const
+CSPrimitives* SurfaceSnap::GetOwner(const Segment& seg, const double pos[3]) const
 {
 	double len2 = 0, t = 0, d[3];
 	for (int n=0; n<3; ++n)
@@ -887,6 +915,8 @@ bool SurfaceSnap::SegmentWins(const Segment& seg, const double pos[3]) const
 		t += d[n]*(pos[n]-seg.p[0][n]);
 	}
 	t = std::min(std::max(t/len2, 1e-6), 1-1e-6);     // not on an end, it may touch the next body
+	const auto self = m_Prims.begin()+seg.prim;
+	bool wins = false;
 	for (double s : {-0.99, 0.99})                    // just inside the surface
 		for (const double* side : seg.side)
 		{
@@ -895,10 +925,18 @@ bool SurfaceSnap::SegmentWins(const Segment& seg, const double pos[3]) const
 				q[n] = seg.p[0][n]+t*d[n]+s*side[n];
 			if (m_Cyl)       // the primitives take the coordinates of the mesh
 				TransformCoordSystem(q, q, CARTESIAN, CYLINDRICAL);
-			const auto self = m_Prims.begin()+seg.prim;
 			const auto first = std::find_if(m_Prims.begin(), self, [&](const Prim& P) {return P.solid && P.prim->IsInside(q);});
-			if ((first==self) || (first->prop->GetType()==CSProperties::METAL))
-				return true;
+			wins |= (first==self) || (first->prop->GetType()==CSProperties::METAL);
 		}
-	return false;
+	if (!wins)
+		return NULL;
+	// a strip belongs to the sheet that covers it there
+	double line[3] = {seg.p[0][0]+t*d[0], seg.p[0][1]+t*d[1], seg.p[0][2]+t*d[2]};
+	const double out = seg.arc ? std::hypot(seg.p[0][0], seg.p[0][1])/std::hypot(line[0], line[1]) : 1;
+	line[0] *= out;
+	line[1] *= out;
+	TransformCoordSystem(line, line, CARTESIAN, m_Cyl ? CYLINDRICAL : CARTESIAN);
+	const double tol = m_CSX->GetDrawingTolerance();
+	const auto sheet = std::find_if(seg.sheets.begin(), seg.sheets.end(), [&](CSPrimitives* prim) {return prim->IsInside(line, tol);});
+	return (sheet!=seg.sheets.end()) ? *sheet : self->prim;
 }
