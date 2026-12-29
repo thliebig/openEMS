@@ -581,6 +581,10 @@ class Test_Run(unittest.TestCase):
         self.fdtd.Run('sim', setup_only=True, verbose=0)
         self.assertInDir(os.path.join(self.tmp.name, 'sim'))
 
+    def test_sim_path_with_missing_parents(self):
+        self.fdtd.Run(os.path.join('a', 'b'), setup_only=True, verbose=0)
+        self.assertInDir(os.path.join(self.tmp.name, 'a', 'b'))
+
     def test_sim_path_through_symlink(self):
         os.mkdir('real')
         try:

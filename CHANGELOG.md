@@ -122,6 +122,7 @@ to what a user notices, in a few lines; the details belong in the commit.
 - Python: `AddEdges2Grid()` warns about primitives it adds no mesh lines for,
   i.e. everything but boxes and points, and those with a transform.
 - Python: `Run()` rejects abbreviated option names, e.g. `verbos=1`.
+- Python: `Run()` creates `sim_path` with its missing parent folders.
 
 ### Fixed
 

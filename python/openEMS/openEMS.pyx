@@ -1455,8 +1455,7 @@ cdef class openEMS:
         sim_path = os.path.abspath(sim_path)
         if cleanup and os.path.exists(sim_path):
             self._cleanup_sim_path(sim_path, verbose=verbose)
-        if not os.path.exists(sim_path):
-            os.mkdir(sim_path)
+        os.makedirs(sim_path, exist_ok=True)
         os.chdir(sim_path)
 
         named = dict(verbose=verbose, numThreads=numThreads, engine=engine,
