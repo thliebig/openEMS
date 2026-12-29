@@ -119,6 +119,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   e.g. in the CRLH extraction tutorial.
 - Python: a numpy number as port resistance or reference impedance left the
   port without `ut_inc`, `ut_ref`, `it_inc` and `it_ref`.
+- Python: coaxial, stripline and CPW ports had no `u_time` and `i_time`, unlike
+  the other ports.
 - Conducting sheets inside the sub-grid of a cylindrical multi-grid could be
   without loss, by chance.
 - A conducting sheet across the first alpha line of a closed cylindrical mesh

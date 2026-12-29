@@ -1002,6 +1002,8 @@ class CoaxialPort(Port):
         self.ut_tot = self.u_data.ui_val[1]
 
         self.i_data = UI_data(self.I_filenames, sim_path, freq, signal_type)
+        self.u_time = self.u_data.ui_time[0]
+        self.i_time = self.i_data.ui_time[0]
         self.if_tot = 0.5 * (self.i_data.ui_f_val[0] + self.i_data.ui_f_val[1])
         self.it_tot = 0.5 * (self.i_data.ui_val[0]   + self.i_data.ui_val[1])
 
@@ -1197,7 +1199,7 @@ class StripLinePort(Port):
         As :meth:`Port.ReadUIData`, taking the total voltage and current from
         the probe at the measurement plane.
         """
-        all_u = UI_data(self.U_filenames, sim_path, freq, signal_type)
+        all_u = self.u_data = UI_data(self.U_filenames, sim_path, freq, signal_type)
 
         # Sum paired (upper+lower) probes at each of the three positions
         uf_A = all_u.ui_f_val[0] + all_u.ui_f_val[1]
@@ -1209,6 +1211,8 @@ class StripLinePort(Port):
         self.ut_tot = ut_B
 
         self.i_data = UI_data(self.I_filenames, sim_path, freq, signal_type)
+        self.u_time = self.u_data.ui_time[0]
+        self.i_time = self.i_data.ui_time[0]
         self.if_tot = 0.5 * (self.i_data.ui_f_val[0] + self.i_data.ui_f_val[1])
         self.it_tot = 0.5 * (self.i_data.ui_val[0]   + self.i_data.ui_val[1])
 
@@ -1402,7 +1406,7 @@ class CPWPort(Port):
         As :meth:`Port.ReadUIData`, taking the total voltage and current from
         the probe at the measurement plane.
         """
-        all_u = UI_data(self.U_filenames, sim_path, freq, signal_type)
+        all_u = self.u_data = UI_data(self.U_filenames, sim_path, freq, signal_type)
 
         # Sum paired (left+right gap) probes at each of the three positions
         uf_A = all_u.ui_f_val[0] + all_u.ui_f_val[1]
@@ -1414,6 +1418,8 @@ class CPWPort(Port):
         self.ut_tot = ut_B
 
         self.i_data = UI_data(self.I_filenames, sim_path, freq, signal_type)
+        self.u_time = self.u_data.ui_time[0]
+        self.i_time = self.i_data.ui_time[0]
         self.if_tot = 0.5 * (self.i_data.ui_f_val[0] + self.i_data.ui_f_val[1])
         self.it_tot = 0.5 * (self.i_data.ui_val[0]   + self.i_data.ui_val[1])
 

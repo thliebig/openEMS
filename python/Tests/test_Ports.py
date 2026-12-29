@@ -24,7 +24,7 @@ import numpy as np
 from CSXCAD import ContinuousStructure
 from CSXCAD.CSProperties import CSPropExcitation, CSPropProbeBox
 from CSXCAD.CSRectGrid import CoordinateSystem
-from openEMS.ports import (LumpedPort, RectWGPort, WaveguidePort,
+from openEMS.ports import (LumpedPort, MSLPort, RectWGPort, WaveguidePort,
                             CircWGPort, CoaxialPort, StripLinePort, CPWPort, CurvePort)
 
 C0 = 299792458.0  # speed of light
@@ -159,6 +159,34 @@ class Test_CalcPort_TimeDomain(unittest.TestCase):
                     np.savetxt(os.path.join(sim_path, name), [[0, 0], [1e-12, 1], [2e-12, 0]])
                 port.CalcPort(sim_path, [1e9])
                 np.testing.assert_allclose(port.ut_inc + port.ut_ref, port.ut_tot)
+
+
+class Test_CalcPort_Results(unittest.TestCase):
+    """Every port has the same results after CalcPort()."""
+
+    RESULTS = ('uf_tot', 'if_tot', 'uf_inc', 'uf_ref', 'if_inc', 'if_ref', 'ut_tot', 'it_tot',
+               'u_time', 'i_time', 'u_data', 'i_data', 'P_inc', 'P_ref', 'P_acc')
+
+    def test_line_ports(self):
+        line = dict(start=[0, -3, 0], stop=[100, 3, 0], prop_dir='x', excite=1)
+        makers = {
+            'MSL': lambda csx: MSLPort(csx, 1, csx.AddMetal('m'), [0, -3, 2.5], [100, 3, 0],
+                                       'x', 'z', excite=1),
+            'Coax': lambda csx: CoaxialPort(csx, 1, csx.AddMetal('m'), None, [0, 0, 0], [100, 0, 0],
+                                            'x', 1, 2, 3, excite=1),
+            'StripLine': lambda csx: StripLinePort(csx, 1, csx.AddMetal('m'), exc_dir='z',
+                                                   height=8, **line),
+            'CPW': lambda csx: CPWPort(csx, 1, csx.AddMetal('m'), exc_dir='y', gap_width=1, **line),
+        }
+        rng = np.random.RandomState(1)
+        for name, make in makers.items():
+            with self.subTest(port=name), tempfile.TemporaryDirectory() as sim_path:
+                port = make(_make_csx_tl())
+                for fn in port.U_filenames + port.I_filenames:
+                    t = 1e-12*np.arange(20)
+                    np.savetxt(os.path.join(sim_path, fn), np.column_stack([t, rng.rand(20)]))
+                port.CalcPort(sim_path, [1e9, 2e9])
+                self.assertEqual([r for r in self.RESULTS if not hasattr(port, r)], [])
 
 
 class Test_RectWGPort(unittest.TestCase):
