@@ -113,7 +113,7 @@ if ~isnan(ref_shift)
     ref_shift = ref_shift * port.drawingunit;
 
     % store the shifted frequency domain waveforms
-    phase = real(beta)*ref_shift;
+    phase = real(port.beta)*ref_shift;
     u_f_shift = u_f .* cos(-phase) + 1i * i_f.*port.ZL .* sin(-phase);
     i_f_shift = i_f .* cos(-phase) + 1i * u_f./port.ZL .* sin(-phase);
 
