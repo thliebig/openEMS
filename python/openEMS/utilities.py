@@ -36,6 +36,36 @@ from openEMS.physical_constants import C0
 
 def DFT_time2freq(t: 'FloatArray', val: 'FloatArray', freq: 'Lines',
                   signal_type: 'SignalType'='pulse') -> 'ComplexArray':
+    """
+    The single-sided Fourier transform of a time signal at the given frequencies.
+
+    Parameters
+    ----------
+    t : array
+        Times in s, equidistant for a pulse.
+    val : array
+        Values at these times.
+    freq : sequence of float
+        Frequencies in Hz.
+    signal_type : {'pulse', 'periodic'}, optional
+        'pulse' (default): the integral over time, for a signal that has decayed.
+        'periodic': the mean, i.e. the peak amplitude of a steady sine, if `t`
+        covers whole periods.
+
+    Returns
+    -------
+    array of complex
+        One value per frequency.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> from openEMS.utilities import DFT_time2freq
+    >>> t = np.arange(100)*1e-11                       # one period of 1 GHz
+    >>> u = DFT_time2freq(t, np.cos(2*np.pi*1e9*t), [1e9], signal_type='periodic')
+    >>> round(float(abs(u[0])), 3)
+    1.0
+    """
     assert len(t)==len(val)
     assert len(freq)>0
     f_val = np.zeros(len(freq))*1j
@@ -52,6 +82,22 @@ def DFT_time2freq(t: 'FloatArray', val: 'FloatArray', freq: 'Lines',
     return 2*f_val  # single-sided spectrum
 
 def Check_Array_Equal(a: 'Lines', b: 'Lines', tol: float, relative: bool=False) -> bool:
+    """
+    Whether two arrays have the same shape and agree within a tolerance.
+
+    Parameters
+    ----------
+    a, b : array
+        The arrays.
+    tol : float
+        Largest allowed difference, 0 for identical.
+    relative : bool, optional
+        The difference is relative to `a`, default False.
+
+    Returns
+    -------
+    bool
+    """
     a = np.array(a)
     b = np.array(b)
     if a.shape!=b.shape:
@@ -68,32 +114,47 @@ def DelayFidelity(nf2ff: 'NF2FF', port: 'Port', sim_path: 'PathLike', weight_the
                   weight_phi: complex, theta: 'Angles', phi: 'Angles', f_0: float, f_c: float,
                   center: 'Vec3'=[0, 0, 0], radius: float=1, read_cached: bool=False,
                   verbose: int=0) -> 'tuple[FloatArray, FloatArray, nf2ff_results]':
-    """Time delay from the source port to the antenna phase centre, and fidelity.
+    """
+    Time delay from the source port to the antenna phase center, and fidelity.
 
     The fidelity is the similarity between the excitation pulse and the radiated
     pulse, as a normalised scalar product. With Gaussian excitation the delay
     resolution is at or below ``((f_0+f_c)*OverSampling)**-1``, where
-    `OverSampling` is the :class:`openEMS.openEMS` parameter.
+    `OverSampling` is that of :class:`openEMS.openEMS.openEMS`.
 
-    `weight_theta` and `weight_phi` weight the two far-field components and may
-    be complex, so any polarisation can be examined: ``(sin(t), cos(t))`` for a
-    linear tilt of `t`, ``(-1j, 1)`` for right hand circular.
+    Parameters
+    ----------
+    nf2ff : openEMS.nf2ff.nf2ff
+        The recording returned by ``CreateNF2FFBox``.
+    port : openEMS.ports.Port
+        The port the antenna is fed from, after its ``CalcPort``.
+    sim_path : str
+        Simulation directory.
+    weight_theta, weight_phi : complex
+        Weights of the two far field components, so any polarisation can be
+        examined: ``(sin(t), cos(t))`` for a linear tilt of `t`, ``(-1j, 1)`` for
+        right hand circular.
+    theta, phi : float or sequence of float
+        Angles in degrees.
+    f_0, f_c : float
+        Center and cutoff frequency given to ``SetGaussExcite``, in Hz.
+    center : sequence of 3 floats, optional
+        Phase center in m, as in ``CalcNF2FF``.
+    radius : float, optional
+        Far field distance in m, as in ``CalcNF2FF``.
+    read_cached : bool, optional
+        As in ``CalcNF2FF``, default False.
+    verbose : int, optional
+        Verbosity, default 0.
 
-    :param nf2ff: the box returned by `CreateNF2FFBox`
-    :param port: the port the antenna is fed from
-    :param sim_path: str -- path of the simulation results
-    :param weight_theta/weight_phi: complex -- weights of E_theta / E_phi
-    :param theta/phi: array like -- angles to evaluate, in degrees
-    :param f_0: float -- center frequency of `SetGaussExcite`
-    :param f_c: float -- cutoff frequency of `SetGaussExcite`
-    :param center: (3,) array -- phase center, forwarded to `CalcNF2FF`
-    :param radius: float -- radius, forwarded to `CalcNF2FF`
-    :returns: (delay, fidelity, nf2ff_results) -- delay in s and fidelity in
-              0..1, both with theta along the rows and phi along the columns
-
-    See Also
-    --------
-    openEMS.nf2ff.nf2ff.CalcNF2FF
+    Returns
+    -------
+    delay : array
+        Delay in s, over (theta, phi).
+    fidelity : array
+        Fidelity, 0 to 1, over (theta, phi).
+    nf2ff_results : openEMS.nf2ff.nf2ff_results
+        The far field used.
     """
     # deferred: openEMS.ports imports this module
     from openEMS.ports import _load_ui_file
@@ -213,18 +274,24 @@ class HDF5Dump:
 
     Examples
     --------
-    >>> with HDF5Dump('Ef.h5') as dump:
-    ...     print(dump)
-    ...     dump.SetPlane('z', pos=10e-3)          # nearest z-line to 10 mm
-    ...     dump.SetSampling(2, 2, 1)              # every other x and y line
-    ...     for freq, field in dump.IterFD():
-    ...         pass
+    With the dumps of a simulation in `sim_path`:
+
+    .. code-block:: python
+
+        with HDF5Dump(os.path.join(sim_path, 'Ef.h5')) as dump:
+            print(dump)
+            dump.SetPlane('z', pos=10e-3)          # nearest z-line to 10 mm
+            dump.SetSampling(2, 2, 1)              # every other x and y line
+            for freq, field in dump.IterFD():      # field: (3, Nx, Ny)
+                pass
 
     A time domain dump can be evaluated at a frequency directly; the DFT is
     then done on the fly, holding only one timestep in memory at a time:
 
-    >>> with HDF5Dump('Et.h5') as dump:
-    ...     E = dump.GetFieldAtFrequency(2.4e9)
+    .. code-block:: python
+
+        with HDF5Dump(os.path.join(sim_path, 'Et.h5')) as dump:
+            E = dump.GetFieldAtFrequency(2.4e9)
 
     See Also
     --------
@@ -591,8 +658,10 @@ class HDF5Dump:
 
         Examples
         --------
-        >>> dump.SetLine('x', idx=(None, 3, 5))       # along x at y=3, z=5
-        >>> dump.SetLine('z', pos=(0.0, 1e-3, None))  # along z at x=0, y=1 mm
+        .. code-block:: python
+
+            dump.SetLine('x', idx=(None, 3, 5))       # along x at y=3, z=5
+            dump.SetLine('z', pos=(0.0, 1e-3, None))  # along z at x=0, y=1 mm
         """
         ny = self._CheckDir(ny)
         if (pos is None) == (idx is None):
@@ -936,13 +1005,32 @@ class HDF5Dump:
 
 def get_resource_path(*parts: str) -> str:
     """
-    Absolute path of a data file shipped with openEMS, e.g.
+    The path of a data file shipped with openEMS.
 
-    >>> get_resource_path('phantoms', 'phantom_head_298MHz.h5')
+    The files are bundled with the Python package, so scripts using them work from
+    any directory. A source tree next to the package and an openEMS installation
+    (``OPENEMS_INSTALL_PATH``) are searched as a fallback.
 
-    The data files are bundled with this python package, so scripts using them
-    work from any directory.  A source tree next to this package and an openEMS
-    installation (``OPENEMS_INSTALL_PATH``) are searched as a fallback.
+    Parameters
+    ----------
+    *parts : str
+        Folder and file name of the data file.
+
+    Returns
+    -------
+    str
+        Absolute path.
+
+    Raises
+    ------
+    FileNotFoundError
+        If there is no such file.
+
+    Examples
+    --------
+    .. code-block:: python
+
+        get_resource_path('phantoms', 'phantom_head_298MHz.h5')
     """
     here = os.path.dirname(os.path.abspath(__file__))
     roots = [os.path.join(here, 'resources'),               # bundled in the wheel

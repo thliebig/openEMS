@@ -206,7 +206,7 @@ class Test_LibraryArguments(unittest.TestCase):
 
     def test_no_abbreviated_option(self):
         # the documented names are complete, and a part of one is a typo, not the option
-        names = re.findall(r'^ *\* (\w+) \(', openEMS.Run.__doc__, re.M)
+        names = [n for n, p in inspect.signature(openEMS.Run).parameters.items() if p.kind == p.KEYWORD_ONLY]
         self.assertIn('verbose', names)
         for name in names:
             openEMS()._SetLibraryArguments({name: {'engine': 'fastest', 'verbose': 0}.get(name, 1)})

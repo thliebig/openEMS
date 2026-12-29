@@ -21,23 +21,33 @@ cimport openEMS.sar_calculation
 import os
 
 cdef class SAR_Calculation:
-    """SAR averaging and calculation.
+    """
+    The specific absorption rate (SAR), local or averaged over a mass, from a raw
+    SAR dump of a simulation (CSXCAD ``AddDump`` with `dump_type` 29, and
+    ``openEMS(CellConstantMaterial=True)``).
 
-    Keyword arguments accepted by the constructor (all optional):
+    Parameters
+    ----------
+    mass : float, optional
+        Averaging mass in grams, default 0: local SAR.
+    method : {'SIMPLE', 'IEEE_C95_3', 'IEEE_62704'}, optional
+        Spatial averaging method, default 'SIMPLE', see
+        :meth:`SetAveragingMethod`. No effect with `mass` 0.
+    verbose : int, optional
+        Verbosity, default 0; `debug` is another name for it.
+    autoRange : float, optional
+        Only the cells within this many dB of the peak local SAR.
+    EnableCubeStats : bool, optional
+        Store how each averaging cube was found in the result file.
 
-    mass : float
-        Averaging mass in grams (0 = local SAR, default 0).
-    method : str
-        Spatial averaging method: 'SIMPLE' (default), 'IEEE_C95_3', or
-        'IEEE_62704'. All three average over a cubical mass; see
-        :meth:`SetAveragingMethod`. Has no effect when `mass` is 0.
-    verbose : int
-        Debug verbosity level.
-    autoRange : float
-        Restrict the calculation to the cells within this many dB of the
-        peak local SAR.
-    EnableCubeStats : bool
-        Record per-cube averaging statistics in the output file.
+    Examples
+    --------
+    .. code-block:: python
+
+        sar = SAR_Calculation(mass=1, method='IEEE_62704')
+        sar.CalcFromHDF5(os.path.join(sim_path, 'SAR_raw.h5'),
+                         os.path.join(sim_path, 'SAR_1g.h5'))
+        values, mesh, data = readSAR(os.path.join(sim_path, 'SAR_1g.h5'))   # W/kg
     """
     def __cinit__(self, *args, **kw):
         self.thisptr = new _SAR_Calculation()
@@ -206,9 +216,26 @@ cdef class SAR_Calculation:
 
     def CalcFromHDF5(self, h5_fn: str, out_name: str, export_cube_stats: bool | int=False,
                      numThreads: int=0) -> bool:
-        """Read raw field data from h5_fn, run the SAR calculation, and write
-        results to out_name. Returns True on success.
-        numThreads=0 uses all available hardware threads."""
+        """
+        Calculate the SAR from a raw SAR dump and write it to a file, which
+        :func:`openEMS.sar_utils.readSAR` reads.
+
+        Parameters
+        ----------
+        h5_fn : str
+            The raw SAR dump of the simulation.
+        out_name : str
+            Result file to write.
+        export_cube_stats : bool, optional
+            As :meth:`EnableCubeStats`, default False.
+        numThreads : int, optional
+            Number of threads, default 0: all.
+
+        Returns
+        -------
+        bool
+            True on success.
+        """
         if not os.path.exists(h5_fn):
             raise Exception('File "{}" does not exist'.format(h5_fn))
         cdef string in_fn = h5_fn.encode('UTF-8')

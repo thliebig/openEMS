@@ -59,6 +59,27 @@ def _load_ui_file(filepath):
 
 
 class UI_data:
+    """
+    Time signals of probe files and their spectra.
+
+    Parameters
+    ----------
+    fns : str or list of str
+        Probe file names in `path`.
+    path : str
+        Simulation directory.
+    freq : float or sequence of float
+        Frequencies to evaluate, in Hz.
+    signal_type : {'pulse', 'periodic'}, optional
+        See :func:`openEMS.utilities.DFT_time2freq`.
+
+    Attributes
+    ----------
+    ui_time, ui_val : list of array
+        Per file: time in s and the value there.
+    ui_f_val : list of array
+        Per file: the spectrum at `freq`.
+    """
     def __init__(self, fns: Union[str, Sequence[str]], path: 'PathLike', freq: 'Frequencies',
                  signal_type: 'SignalType'='pulse') -> None:
         self.path = path
@@ -89,24 +110,25 @@ class UI_data:
 # Port Base-Class
 class Port(object):
     """
-    The port base class.
+    Base class of the ports. A port is a source, probes and possibly a resistor or
+    a piece of line in the structure. Do not create it directly: use the
+    ``Add...Port`` methods of :class:`openEMS.openEMS.openEMS`.
 
-    :param CSX: Continuous Structure
-    :param port_nr: int -- port number, must be unique among all ports with the
-        same PortNamePrefix, as openEMS writes each port probe to a file named
-        after the port number
-    :param R: float -- port reference impedance, e.g. 50 (Ohms)
-    :param start, stop: (3,) array -- Start/Stop box coordinates
-    :param p_dir: int -- port direction
-    :param excite: float -- port excitation amplitude
-    :param priority: int -- priority of all contained primtives
-    :param PortNamePrefix: str -- a prefix for all ports-names
-    :param delay: float -- a positive delay value to e.g. emulate a phase shift
+    After the simulation, :meth:`CalcPort` reads the probes and sets the results:
 
-    The results are set by :meth:`CalcPort`, one value per frequency or time
-    step: `uf_*`/`ut_*` voltages in V, `if_*`/`it_*` currents in A, `P_*`
-    powers in W. Incident and reflected time signals (`ut_inc`, ...) exist for
-    a real, scalar reference impedance only.
+    * `uf_tot`, `uf_inc`, `uf_ref`: total, incident and reflected voltage in V,
+      over frequency; `if_tot`, `if_inc`, `if_ref` the currents in A
+    * `ut_tot` over `u_time` and `it_tot` over `i_time` in s: the time signals, and
+      for a real, scalar reference impedance also `ut_inc`, `ut_ref`, `it_inc`,
+      `it_ref`. The time signals are those at the measurement plane
+    * `P_inc`, `P_ref`, `P_acc`: incident, reflected and accepted power in W,
+      over frequency
+    * `Z_ref`: the reference impedance in ohm
+
+    Over frequency, the values of a pulse (`signal_type` 'pulse') are its
+    single-sided Fourier transform, i.e. a voltage in V*s, so compare them as
+    ratios, e.g. S-parameters or ``P_acc/P_inc``; the values of a periodic signal
+    are peak amplitudes. A power is ``0.5*Re(u*conj(i))``.
     """
     # set by ReadUIData(): totals, and the probe data they come from
     uf_tot: 'ComplexArray'      # V, over frequency
@@ -180,14 +202,18 @@ class Port(object):
 
     def SetEnabled(self, val: Union[bool, int]) -> None:
         """
-        Enable or disable this port's excitation, so the same structure can be
-        run once per active port without rebuilding it. A passive port still
-        records what arrives at it.
+        Switch this port's source on or off, so that the same structure can be run once
+        per port without building it again. A port that is off still records.
 
-        :param val: bool -- True to excite from this port
+        Parameters
+        ----------
+        val : bool
+            True to excite from this port.
 
-        Raises an exception when enabling a port that was created with
-        ``excite=0`` and therefore has no excitation to enable.
+        Raises
+        ------
+        Exception
+            If the port was created with ``excite=0`` and so has no source.
         """
         from CSXCAD.CSProperties import CSPropExcitation
         found_any = False
@@ -202,15 +228,19 @@ class Port(object):
     def ReadUIData(self, sim_path: 'PathLike', freq: 'Frequencies',
                    signal_type: 'SignalType'='pulse') -> None:
         """
-        Read the voltage and current probe files this port wrote and sum them
-        into the total voltage and current, in the time domain (`ut_tot`,
-        `it_tot`) and the frequency domain (`uf_tot`, `if_tot`). Called by
-        :meth:`CalcPort`; call it directly only to inspect the raw probe data.
+        Read the probe files of the port and sum them into the total voltage and
+        current, over time (`ut_tot`, `it_tot`) and over frequency (`uf_tot`,
+        `if_tot`). :meth:`CalcPort` calls this; call it only to look at the probe data.
 
-        :param sim_path: str -- simulation directory holding the probe files
-        :param freq: array -- frequencies to evaluate
-        :param signal_type: str -- 'pulse' (default) or 'periodic', see
-            :func:`openEMS.utilities.DFT_time2freq`
+        Parameters
+        ----------
+        sim_path : str
+            Simulation directory with the probe files.
+        freq : float or sequence of float
+            Frequencies to evaluate, in Hz.
+        signal_type : {'pulse', 'periodic'}, optional
+            'pulse' (default) for a signal that has decayed, 'periodic' for a steady
+            state, e.g. a sine excitation.
         """
         self.u_data = UI_data(self.U_filenames, sim_path, freq, signal_type )
         self.uf_tot = 0
@@ -237,26 +267,40 @@ class Port(object):
                  ref_impedance: 'Impedance | None'=None, ref_plane_shift: Optional[float]=None,
                  signal_type: 'SignalType'='pulse') -> None:
         """
-        Post-process this port: read its probe files and separate the total
-        voltage and current into incident and reflected waves. Run it after
-        the simulation, once per port, before reading any of the results.
+        Read the probe files of the port and split voltage and current into incident
+        and reflected waves. Call it after :meth:`openEMS.openEMS.openEMS.Run`, once
+        per port; the results are listed at :class:`Port`.
 
-        The results are attributes of the port: `uf_inc`, `uf_ref`, `uf_tot`
-        and the matching `if_*` currents in the frequency domain, `ut_*` and
-        `it_*` in the time domain (incident and reflected only for a scalar
-        reference impedance), and the powers `P_inc`, `P_ref` and `P_acc`.
-        S-parameters follow from the ratios, e.g.
-        ``s11 = port[0].uf_ref / port[0].uf_inc``.
+        Parameters
+        ----------
+        sim_path : str
+            Simulation directory with the probe files.
+        freq : float or sequence of float
+            Frequencies to evaluate, in Hz.
+        ref_impedance : float, complex or array, optional
+            Impedance to refer the waves to, in ohm. Default: the resistance of a
+            lumped or curve port, the measured line impedance of a transmission line
+            port, the wave impedance of a waveguide port.
+        ref_plane_shift : float, optional
+            Move the reference plane to this distance from the port's `start`, in
+            drawing units. Transmission line and waveguide ports only; by default it is
+            the measurement plane. Moves the results over frequency, not the time
+            signals.
+        signal_type : {'pulse', 'periodic'}, optional
+            'pulse' (default) for a signal that has decayed, 'periodic' for a steady
+            state, e.g. a sine excitation.
 
-        :param sim_path: str -- simulation directory holding the probe files
-        :param freq: array -- frequencies to evaluate
-        :param ref_impedance: float or array -- reference impedance to
-            normalize to, e.g. 50. Defaults to the port resistance for a
-            lumped port, or the extracted line impedance for a transmission
-            line or waveguide port.
-        :param ref_plane_shift: float -- move the reference plane by this
-            distance in drawing units (transmission line and waveguide ports)
-        :param signal_type: str -- 'pulse' (default) or 'periodic'
+        Examples
+        --------
+        A two port measurement, `port1` excited:
+
+        .. code-block:: python
+
+            freq = np.linspace(1e9, 6e9, 501)
+            for port in (port1, port2):
+                port.CalcPort(sim_path, freq, ref_impedance=50)
+            s11 = port1.uf_ref / port1.uf_inc
+            s21 = port2.uf_ref / port1.uf_inc
         """
         self.ReadUIData(sim_path, freq, signal_type)
 
@@ -300,11 +344,12 @@ class Port(object):
 
 class LumpedPort(Port):
     """
-    The lumped port.
+    A resistance between two points with a voltage probe, a current probe and, if
+    excited, a source.
 
-    See Also
-    --------
-    Port
+    Create it with :meth:`openEMS.openEMS.openEMS.AddLumpedPort`, which also passes the
+    structure; the parameters are described there. Note that the direction argument is called
+    `exc_dir` here.
     """
     def __init__(self, CSX: ContinuousStructure, port_nr: int, R: float, start: 'Vec3',
                  stop: 'Vec3', exc_dir: 'Direction', excite: float=0, *, priority: int=0,
@@ -354,9 +399,9 @@ class LumpedPort(Port):
                  ref_impedance: 'Impedance | None'=None, ref_plane_shift: Optional[float]=None,
                  signal_type: 'SignalType'='pulse') -> None:
         """
-        As :meth:`Port.CalcPort`, with the reference impedance defaulting to
-        the port resistance `R`. A lumped port has no reference plane to move,
-        so `ref_plane_shift` is ignored.
+        As :meth:`Port.CalcPort`, the reference impedance being the port resistance `R`
+        by default. A lumped port has no reference plane to move: do not give
+        `ref_plane_shift`.
         """
         if ref_impedance is None:
             self.Z_ref = self.R
@@ -366,13 +411,17 @@ class LumpedPort(Port):
 
 class MSLPort(Port):
     """
-    The microstrip transmission line port.
+    A microstrip line with three voltage and two current probes, from which the
+    line impedance and `beta`, the propagation constant in 1/m, are measured.
 
-    :param prop_dir: int/str -- direction of propagation
+    Create it with :meth:`openEMS.openEMS.openEMS.AddMSLPort`, which also passes the
+    structure; the parameters are described there.
 
-    See Also
-    --------
-    Port
+    Attributes
+    ----------
+    measplane_shift : float
+        Distance of the measurement plane from `start`, in drawing units, on a mesh
+        line.
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
 
@@ -507,51 +556,42 @@ class MSLPort(Port):
 
 class WaveguidePort(Port):
     """
-    Base class for any waveguide port.
+    A waveguide port with a mode given by formulas or by files: a source plane at
+    `start`, mode matching probes at `stop`.
 
-    The mode shape can be supplied either as analytic expressions (E_WG_func /
-    H_WG_func) or as an HDF5 mode file (E_WG_file / H_WG_file).  Exactly one
-    of the two sources must be provided.
+    Create it with :meth:`openEMS.openEMS.openEMS.AddWaveGuidePort`, which also passes the
+    structure; the parameters are described there. There the direction is `p_dir` and the mode
+    `E_func`, `H_func`, `E_file`, `H_file`; here they are `exc_dir`, `E_WG_func`,
+    `H_WG_func`, `E_WG_file` and `H_WG_file`.
 
-    Parameters
+    Notes
+    -----
+    `local_origin` is a Cartesian point for any mesh type. The mesh coordinates are
+    converted to Cartesian, shifted by it, and only then are ``x``, ``y``, ``z``,
+    ``rho``, ``a``, ``r`` and ``t`` of the mode formulas or files derived from
+    them, so ``rho`` and ``a`` are measured from that point. The source and both
+    probes get the same origin, which keeps the excited and the probed mode the
+    same. ``'corner'`` is the smaller of `start` and `stop` per axis, ``'center'``
+    the middle. Both derive from mesh coordinates and therefore work on a Cartesian
+    mesh only; on a cylindrical mesh give the point, ``[0, 0, z]`` to stay on the
+    axis.
+
+    Attributes
     ----------
-    exc_dir : int or str
-        Propagation direction of the waveguide (0/'x', 1/'y', 2/'z').
-    E_WG_func : list of str or None
-        Electric field mode profile as a list of three fparser expressions,
-        one per Cartesian component.  Use ``None`` when supplying a mode file.
-    H_WG_func : list of str or None
-        Magnetic field mode profile as a list of three fparser expressions.
-        Use ``None`` when supplying a mode file.
     kc : float
-        Cut-off wavenumber of the mode in drawing units (e.g. pi/a for TE10).
-        Used by :meth:`~openEMS.ports.Port.CalcPort` to compute the propagation constant beta and
-        the analytic waveguide impedance.
-    E_WG_file : str or None
-        Path to an HDF5 file containing the electric field mode profile.
-        Required when E_WG_func / H_WG_func are ``None``.
-    H_WG_file : str or None
-        Path to an HDF5 file containing the magnetic field mode profile.
-        Required when E_WG_func / H_WG_func are ``None``.
-    local_origin : array-like, 'corner', 'center', or None
-        Coordinate origin used when evaluating mode functions or looking up
-        mode file data, given as a **Cartesian** point for any mesh type.
-        Coordinates are converted to Cartesian and shifted by this amount, and
-        only then are ``x``/``y``/``z``/``rho``/``a``/``r``/``t`` derived, so
-        that ``rho`` and ``a`` are measured from this point.  Both the
-        excitation and the two mode-match probes receive the same origin, which
-        is what keeps the excited and the probed mode identical.  Shorthands:
-        ``'corner'`` resolves to ``min(start, stop)`` per axis; ``'center'``
-        resolves to the midpoint.  Because they derive from ``start``/``stop``,
-        which are given in mesh coordinates, the shorthands are Cartesian-mesh
-        only -- on a cylindrical mesh pass an explicit vector (``[0, 0, z]``
-        keeps the mode centered on the mesh axis).  Default ``None`` means no
-        shift (global coordinates are used as-is).
+        Cutoff wavenumber in 1/m.
+    beta : array
+        Propagation constant in 1/m, set by CalcPort, imaginary below cutoff only if
+        `freq` is complex.
+    ZL : array or float
+        Wave impedance in ohm, set by CalcPort.
+    u_mode_purity, i_mode_purity : list
+        Per probe, over time: how much of the field is in the mode, 1 for a pure
+        mode, or None.
 
     See Also
     --------
-    Port, RectWGPort
-
+    RectWGPort, CircWGPort
     """
     beta: 'FloatArray'          # 1/m, propagation constant, set by CalcPort()
     ZL: 'Impedance'             # Ohm, wave impedance, set by CalcPort()
@@ -680,12 +720,15 @@ class WaveguidePort(Port):
                  ref_impedance: 'Impedance | None'=None, ref_plane_shift: Optional[float]=None,
                  signal_type: 'SignalType'='pulse', ZL: float=-1) -> None:
         """
-        As :meth:`Port.CalcPort`, but the propagation constant `beta` and the
-        wave impedance `ZL` are calculated analytically from the mode's cutoff
-        wavenumber, and the S-parameters are normalized to `ZL` unless
-        `ref_impedance` is given.
+        As :meth:`Port.CalcPort`; the propagation constant `beta` and the wave
+        impedance `ZL` follow from the cutoff wavenumber `kc`, and the waves are
+        referred to `ZL` unless `ref_impedance` is given. Only above the cutoff
+        frequency.
 
-        :param ZL: float -- override the analytic wave impedance
+        Parameters
+        ----------
+        ZL : float, optional
+            Wave impedance in ohm to use instead of the analytic one.
         """
         k = 2.0*np.pi*np.asarray(freq)/C0*self.ref_index
         self.beta = np.sqrt(k**2 - self.kc**2)
@@ -698,30 +741,16 @@ class WaveguidePort(Port):
 
 class RectWGPort(WaveguidePort):
     """
-    Rectangular waveguide port with automatic TE mode profile generation.
+    A port for a TE mode of a rectangular waveguide, with the mode formulas of
+    Pozar, Microwave Engineering.
 
-    Constructs the analytic TE_mn mode functions (Pozar, Microwave Engineering)
-    and forwards them to :class:`WaveguidePort`.  Only TE modes are currently
-    supported.
-
-    Parameters
-    ----------
-    a : float
-        Waveguide width in metres (dimension along the first transverse axis).
-    b : float
-        Waveguide height in metres (dimension along the second transverse axis).
-    mode_name : str
-        Four-character mode string, e.g. ``'TE10'`` or ``'TE11'``.
-    local_origin : array-like, 'corner', 'center', or None
-        Defaults to ``'corner'`` so that the generated mode functions, which
-        are defined relative to the lower-left corner of the port, are
-        evaluated correctly regardless of where the port is placed in the mesh.
-        See :class:`WaveguidePort` for the full description.
+    Create it with :meth:`openEMS.openEMS.openEMS.AddRectWaveGuidePort`, which also passes the
+    structure; the parameters are described there. There the direction is `p_dir`, here
+    `exc_dir`.
 
     See Also
     --------
-    Port, WaveguidePort
-
+    WaveguidePort
     """
     def __init__(self, CSX: ContinuousStructure, port_nr: int, start: 'Vec3', stop: 'Vec3',
                  exc_dir: 'Direction', a: float, b: float, mode_name: str, excite: float=0,
@@ -776,54 +805,30 @@ class RectWGPort(WaveguidePort):
                                          priority=priority, PortNamePrefix=PortNamePrefix, delay=delay)
 
 class CircWGPort(WaveguidePort):
-    """Circular waveguide port with analytic TE mode profile.
+    """
+    A port for a TE mode of a circular waveguide, with the mode formulas of Pozar,
+    Microwave Engineering.
 
-    Generates Bessel-function mode functions (Pozar 3rd ed.) and forwards
-    them to :class:`WaveguidePort`.  Only TE modes with the listed (n, m)
-    indices are supported.
-
-    Parameters
-    ----------
-    exc_dir : int or str
-        Propagation direction: 0/'x', 1/'y', or 2/'z'.  The mode functions
-        are expressed in the two transverse Cartesian coordinates, so all
-        three directions are supported.
-    radius : float
-        Waveguide radius in metres.
-    mode_name : str
-        Four-character TE mode string, e.g. ``'TE11'`` or ``'TE21'``.
-    pol_ang : float, optional
-        Polarisation angle in radians (0 = horizontal, pi/2 = vertical).
-    local_origin : array-like, 'corner', or 'center', optional
-        Forwarded to :class:`WaveguidePort`.  Defaults to ``'center'`` so
-        that the mode functions are evaluated relative to the port midpoint.
-        Ignored on a cylindrical mesh, see the notes below.
+    Create it with :meth:`openEMS.openEMS.openEMS.AddCircWaveGuidePort`, which also passes the
+    structure; the parameters are described there.
 
     Notes
     -----
-    On a **cylindrical** mesh the mode profile is used in its native
-    (rho, a, z) form and the propagation direction must be ``'z'``.  ``rho``
-    and ``a`` are then the mesh coordinates themselves, already measured from
-    the mesh axis = the waveguide axis, so no ``local_origin`` shift is
-    applied (the port box spans the full 0..2*pi in ``a``, whose midpoint is
-    not a point on the axis).  On a Cartesian mesh the profile is converted
-    to the two transverse Cartesian components and masked to ``rho < radius``.
+    The modes are named 'TEnm', with the zeros p'_nm of J_n':
 
-    Supported modes and their Bessel zeros p'_nm (zeros of J_n'):
+    ====  ======  ====  =====  ====  =====
+    TE01   3.832  TE11  1.841  TE21  3.054
+    TE02   7.016  TE12  5.331  TE22  6.706
+    TE03  10.174  TE13  8.536  TE23  9.970
+    ====  ======  ====  =====  ====  =====
 
-      TE01 3.832  TE11 1.841  TE21 3.054
-      TE02 7.016  TE12 5.331  TE22 6.706
-      TE03 10.174 TE13 8.536  TE23 9.970
-
-    For each propagation direction the two transverse Cartesian coordinates
-    (u, v) are determined by ``ny_P = (exc_ny+1)%3`` and
-    ``ny_PP = (exc_ny+2)%3``.  The transverse radius and angle are then
-    ``rho_t = sqrt(u²+v²)`` and ``a_t = atan2(v, u)``, which replace the
-    xy-plane built-ins ``rho`` and ``a`` used in earlier versions.
+    On a cylindrical mesh the guide runs along z, around the mesh axis. On a
+    Cartesian mesh it can run along any axis, centered at `local_origin`, and the
+    mode is zero outside of `radius`.
 
     See Also
     --------
-    Port, WaveguidePort, RectWGPort
+    WaveguidePort
     """
 
     _pnm = {
@@ -911,42 +916,12 @@ class CircWGPort(WaveguidePort):
 
 
 class CoaxialPort(Port):
-    """Coaxial transmission line port.
+    """
+    A coaxial line with three voltage and two current probes, from which the line
+    impedance and `beta`, the propagation constant in 1/m, are measured.
 
-    Creates the coaxial geometry (inner conductor, outer shell, optional
-    dielectric fill), voltage/current probes for the differential TL method,
-    and an optional weighted radial-field excitation.
-
-    Parameters
-    ----------
-    pec_prop : CSProperties
-        Metal property for the inner conductor and outer shell.
-    mat_prop : CSProperties or None
-        Dielectric property for the filling between the conductors.  Pass
-        ``None`` for an air-filled coaxial line.
-    prop_dir : int or str
-        Direction of wave propagation (0/1/2 or 'x'/'y'/'z').
-    r_i : float
-        Inner conductor radius in drawing units.
-    r_o : float
-        Outer conductor inner radius in drawing units.
-    r_os : float
-        Outer conductor outer radius in drawing units.
-    excite : float, optional
-        Excitation amplitude of the transverse E-field profile.  Set to 0
-        (default) for a passive port.
-    FeedShift : float, optional
-        Distance in drawing units to shift the excitation from ``start``.
-    Feed_R : float, optional
-        Lumped port resistance.  Default is ``numpy.inf`` (open).  Only 0
-        (short/metal termination) and ``inf`` (open) are currently supported.
-    MeasPlaneShift : float, optional
-        Distance in drawing units from ``start`` to the measurement plane.
-        Default is the midpoint of the port.
-
-    See Also
-    --------
-    Port, MSLPort
+    Create it with :meth:`openEMS.openEMS.openEMS.AddCoaxialPort`, which also passes the
+    structure; the parameters are described there.
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
 
@@ -1104,34 +1079,13 @@ class CoaxialPort(Port):
 
 
 class StripLinePort(Port):
-    """Stripline transmission line port.
+    """
+    A stripline with voltage probes to both ground planes and current probes around
+    the strip, from which the line impedance and `beta`, the propagation constant
+    in 1/m, are measured.
 
-    Creates the stripline metal, symmetric voltage probes (above and below the
-    strip toward the upper and lower ground planes), current probes spanning the
-    full strip width, and an optional symmetric excitation.
-
-    Parameters
-    ----------
-    metal_prop : CSProperties
-        Metal property for the stripline conductor.
-    prop_dir : int or str
-        Direction of wave propagation (0/1/2 or 'x'/'y'/'z').
-    exc_dir : int or str
-        E-field direction (0/1/2 or 'x'/'y'/'z').
-    height : float
-        Distance from the strip to each ground plane, in drawing units.
-    excite : bool or float, optional
-        Set to True (or non-zero) to enable the port excitation.
-    FeedShift : float, optional
-        Excitation shift from ``start`` in drawing units.
-    Feed_R : float, optional
-        Lumped resistance in Ohms.  Default ``inf`` (open).
-    MeasPlaneShift : float, optional
-        Measurement plane distance from ``start`` in drawing units.
-
-    See Also
-    --------
-    Port, MSLPort, CPWPort
+    Create it with :meth:`openEMS.openEMS.openEMS.AddStripLinePort`, which also passes the
+    structure; the parameters are described there.
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
 
@@ -1317,35 +1271,13 @@ class StripLinePort(Port):
 
 
 class CPWPort(Port):
-    """Coplanar waveguide (CPW) port.
+    """
+    A coplanar waveguide with voltage probes across both gaps and current probes,
+    from which the line impedance and `beta`, the propagation constant in 1/m, are
+    measured. The CPW lies in the plane normal to ``prop_dir x exc_dir``.
 
-    Creates the CPW metal, gap-spanning voltage probes (left and right gaps),
-    current probes, and an optional symmetric excitation across the two gaps.
-
-    Parameters
-    ----------
-    metal_prop : CSProperties
-        Metal property for the CPW conductor.
-    prop_dir : int or str
-        Direction of wave propagation (0/1/2 or 'x'/'y'/'z').
-    exc_dir : int or str
-        E-field direction across the gaps (0/1/2 or 'x'/'y'/'z'), i.e. the
-        width direction of the CPW. The CPW plane is normal to the cross
-        product of ``prop_dir`` and ``exc_dir``.
-    gap_width : float
-        Width of each CPW gap in drawing units.
-    excite : bool or float, optional
-        Enable port excitation.
-    FeedShift : float, optional
-        Excitation shift from ``start``.
-    Feed_R : float, optional
-        Lumped resistance in Ohms (applied to each gap as 2*R).
-    MeasPlaneShift : float, optional
-        Measurement plane distance from ``start``.
-
-    See Also
-    --------
-    Port, MSLPort, StripLinePort
+    Create it with :meth:`openEMS.openEMS.openEMS.AddCPWPort`, which also passes the
+    structure; the parameters are described there.
     """
     beta: 'ComplexArray'        # 1/m, propagation constant, set by CalcPort()
 
@@ -1528,23 +1460,12 @@ class CPWPort(Port):
 
 
 class CurvePort(Port):
-    """One-dimensional curve-based lumped port.
+    """
+    A lumped port on a single mesh edge, connected to two points by thin metal
+    wires.
 
-    Creates a single-cell lumped port aligned with the nearest mesh edge.
-    When ``start`` and ``stop`` span more than one mesh cell, PEC curves are
-    added to connect the user coordinates to the one-cell port location at the
-    midpoint.
-
-    Parameters
-    ----------
-    R : float
-        Port reference impedance in Ohms.
-    excite : bool or float, optional
-        Enable port excitation.
-
-    See Also
-    --------
-    Port, LumpedPort
+    Create it with :meth:`openEMS.openEMS.openEMS.AddCurvePort`, which also passes the
+    structure; the parameters are described there.
     """
 
     def __init__(self, CSX: ContinuousStructure, port_nr: int, R: float, start: 'Vec3',
@@ -1660,9 +1581,9 @@ class CurvePort(Port):
                  ref_impedance: 'Impedance | None'=None, ref_plane_shift: Optional[float]=None,
                  signal_type: 'SignalType'='pulse') -> None:
         """
-        As :meth:`Port.CalcPort`, with the reference impedance defaulting to
-        the port resistance `R`. A curve port has no reference plane to move,
-        so `ref_plane_shift` is ignored.
+        As :meth:`Port.CalcPort`, the reference impedance being the port resistance `R`
+        by default. A curve port has no reference plane to move, `ref_plane_shift` is
+        ignored.
         """
         if ref_impedance is None:
             self.Z_ref = self.R

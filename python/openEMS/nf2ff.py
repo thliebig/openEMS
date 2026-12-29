@@ -34,18 +34,32 @@ from openEMS import utilities
 
 class nf2ff:
     """
-    Create an nf2ff recording box. The nf2ff can either record in time-domain
-    or frequency-domain. Further more certain directions and boundary condition
-    mirroring can be enabled/disabled.
+    The recording of the fields on a box from which the far field is calculated.
+    Create it with :meth:`openEMS.openEMS.openEMS.CreateNF2FFBox`, before the
+    simulation; the parameters are described there.
 
-    :param name: str -- Name for this recording box.
-    :param start/stop: (3,) array -- Box start/stop coordinates.
-    :param directions: (6,) bool array -- Enable/Disables directions.
-    :param mirror: (6,) int array -- 0 (Off), 1 (PEC) or 2 (PMC) boundary mirroring
-    :param frequency: array like -- List of frequencies (FD-domain recording)
-    :param sub_sampling: (3,) int array -- record only every n-th mesh line
-    :param opt_resolution: (3,) float array -- resolution of the recording, in drawing units
-    :param over_sampling: int -- sample at this multiple of the Nyquist rate, if that is more than openEMS does
+    Parameters
+    ----------
+    CSX : CSXCAD.ContinuousStructure
+        The structure the field dumps are added to.
+    name : str
+        Name of the recording and of its files.
+    start, stop : sequence of 3 floats
+        Corners of the box, in drawing units.
+    directions : sequence of 6 bool, optional
+        Faces to record: xmin, xmax, ymin, ymax, zmin, zmax.
+    mirror : sequence of 6 int, optional
+        Mirroring at these faces: 0 none, 1 PEC, 2 PMC.
+    frequency : float or sequence of float, optional
+        Record at these frequencies in Hz only.
+    sub_sampling : sequence of 3 int, optional
+        Record every n-th mesh line per direction.
+    opt_resolution : sequence of 3 floats, optional
+        Resolution of the recording per direction, in drawing units.
+    over_sampling : int, optional
+        Multiple of the Nyquist rate for this recording. In time domain it
+        replaces the `OverSampling` of the solver (default 4), also with less;
+        with `frequency` it can only raise the rate.
     """
     CSX: ContinuousStructure
     name: str
@@ -131,19 +145,52 @@ class nf2ff:
                   radius: float=1, center: 'Vec3'=[0,0,0], outfile: Optional[str]=None,
                   read_cached: Union[bool, int]=True, verbose: int=0) -> 'nf2ff_results':
         """
-        Calculate the far-field after the simulation is done.
+        Calculate the far field from the recorded fields, after the simulation.
 
-        :param sim_path: str -- Simulation path
-        :param freq: array like -- list of frequency for transformation
-        :param theta/phi: array like -- Theta/Phi angles to calculate the far-field
-        :param radius: float -- Radius to calculate the far-field (default is 1m)
-        :param center: (3,) array -- phase center, must be inside the recording box
-        :param outfile: str -- File to save results in. (defaults to recording name)
-        :param read_cached: bool -- use the result stored in the file, if it is the requested one and the
-            recorded fields are still the same files (default on). Otherwise it is calculated and stored again.
-        :param verbose: int -- set verbose level (default 0)
+        Parameters
+        ----------
+        sim_path : str
+            Simulation directory with the recordings.
+        freq : float or sequence of float
+            Frequencies in Hz.
+        theta : float or sequence of float
+            Polar angles in degrees, measured from +z.
+        phi : float or sequence of float
+            Azimuth angles in degrees, measured from +x.
+        radius : float, optional
+            Distance in m at which the fields are given, default 1.
+        center : sequence of 3 floats, optional
+            Phase center in m (not drawing units), inside the recording box, default
+            the origin. On a cylindrical mesh (r, alpha, z), alpha in radians.
+        outfile : str, optional
+            Result file in `sim_path`, default ``<name>.h5``.
+        read_cached : bool, optional
+            Return the result in the file if it is the requested one and the recorded
+            fields are still the same, default True.
+        verbose : int, optional
+            Verbosity, default 0.
 
-        :returns: nf2ff_results class instance
+        Returns
+        -------
+        nf2ff_results
+            The far field. Its angles are in radians.
+
+        Raises
+        ------
+        FileNotFoundError
+            If the fields are not recorded in `sim_path`.
+
+        Examples
+        --------
+        A cut through the E-plane, with `nf2ff` from
+        :meth:`openEMS.openEMS.openEMS.CreateNF2FFBox`:
+
+        .. code-block:: python
+
+            theta = np.arange(-180, 181, 2)                      # degrees
+            result = nf2ff.CalcNF2FF(sim_path, 2.4e9, theta, phi=0)
+            D_dBi = 10*np.log10(result.Dmax[0])                  # at the 1st frequency
+            pattern = result.E_norm[0][:, 0]                     # over theta, at phi=0
         """
         if np.isscalar(freq):
             freq = [freq]
@@ -221,28 +268,45 @@ class nf2ff:
 
 class nf2ff_results:
     """
-    nf2ff result class containing all results obtained by the nf2ff calculation.
-    Usueally returned from nf2ff.CalcNF2FF
+    A far field, as returned by :meth:`nf2ff.CalcNF2FF`, or read from its file.
 
-    Available attributes:
+    Parameters
+    ----------
+    fn : str
+        Result file of CalcNF2FF.
 
-    * `fn`   : file name
-    * `theta`: theta angles
-    * `phi`  : phi angles
-    * `r`    : radius
-    * `freq` : frequencies
-    * `center`: phase center, None in a file not written by CalcNF2FF
-    * `mirror`: boundary mirroring, None in a file not written by CalcNF2FF
-    * `recorded`: `data_id` of each file with recorded fields, None in a file of openEMS v0.37 or older
-    * `Dmax` : directivity over frequency
-    * `Prad` : total radiated power over frequency
-
-    * `E_theta` : theta component of electric field over frequency/theta/phi
-    * `E_phi`   : phi   component of electric field over frequency/theta/phi
-    * `E_norm`  : abs   component of electric field over frequency/theta/phi
-    * `E_cprh`  : theta component of electric field over frequency/theta/phi
-    * `E_cplh`  : theta component of electric field over frequency/theta/phi
-    * `P_rad`   : radiated power (S) over frequency/theta/phi
+    Attributes
+    ----------
+    freq : array
+        Frequencies in Hz.
+    theta, phi : array
+        Angles in **radians** (CalcNF2FF takes degrees).
+    r : array
+        Distance in m at which the fields are given.
+    Dmax : array
+        Maximum directivity per frequency, as a ratio (``10*log10`` for dBi).
+    Prad : array
+        Radiated power per frequency, in W for a periodic signal. For a pulse the
+        fields and powers are Fourier transforms, as the port values are: compare
+        them with each other, e.g. ``Prad/port.P_acc``.
+    E_theta, E_phi : list of array
+        Per frequency: the complex field components in V/m, over (theta, phi).
+    E_norm : list of array
+        Per frequency: the magnitude of the field, over (theta, phi).
+    E_cprh, E_cplh : list of array
+        Per frequency: the right and left hand circular components, over
+        (theta, phi).
+    P_rad : list of array
+        Per frequency: the radiated power density in W/m^2, over (theta, phi).
+    center : array or None
+        Phase center in m, None in a file not written by CalcNF2FF.
+    mirror : array or None
+        Mirroring at the six faces, None in a file not written by CalcNF2FF.
+    recorded : sequence of bytes or None
+        The ``data_id`` of each file with recorded fields, None in a file of openEMS
+        v0.37 or older.
+    fn : str
+        The file.
     """
     fn: 'PathLike'
     theta: 'FloatArray'

@@ -32,51 +32,74 @@ _SETTINGS = ('NrTS', 'EndCriteria', 'MaxTime', 'OverSampling', 'CoordSystem', 'M
              'SeamlessMetal')
 
 cdef class openEMS:
-    """ openEMS
+    """
+    The FDTD solver: its settings, the excitation, the boundary conditions, the
+    ports, and the simulation run.
 
-    This class is the main control class for the FDTD options and setup and
-    to run the final simulation.
+    The order in a script: create it, set the excitation and the boundary
+    conditions, link a CSXCAD structure with :meth:`SetCSX`, add the materials and
+    the mesh with CSXCAD, add the ports, :meth:`Run`, evaluate the ports and the
+    far field. ``help(openEMS)`` for the package says more.
+
+    Parameters
+    ----------
+    NrTS : float, optional
+        Maximum number of timesteps, default 1e9.
+    EndCriteria : float, optional
+        Stop once the field energy has fallen to this fraction of its maximum,
+        default 1e-6 (-60 dB). 0 runs all timesteps.
+    MaxTime : float, optional
+        Maximum simulated time in s (not the run time of the computer). No limit
+        by default.
+    OverSampling : int, optional
+        Sampling of the time domain probes and dumps as a multiple of the Nyquist
+        rate, default 4, see :meth:`SetOverSampling`.
+    CoordSystem : {0, 1}, optional
+        0 Cartesian (default), 1 cylindrical.
+    MultiGrid : sequence of float, optional
+        Radii of the cylindrical sub-grids, in drawing units, see
+        :meth:`SetMultiGrid`.
+    TimeStep : float, optional
+        Force this timestep, in s. The simulation is unstable if it is too large.
+    TimeStepFactor : float, optional
+        Reduce the computed timestep by this factor, ``0 < factor <= 1``.
+    TimeStepMethod : {1, 3}, optional
+        How the timestep is computed: 1 CFL, 3 Rennings (default).
+    CellConstantMaterial : bool, optional
+        One material per mesh cell, needed for SAR, default False, see
+        :meth:`SetCellConstantMaterial`.
+    SeamlessMetal : bool, optional
+        Mesh metal without gaps, default False, see :meth:`SetSeamlessMetal`.
 
     Examples
     --------
+    A dipole feed in free space, all in mm, and its reflection coefficient:
 
-    >>> CSX = CSXCAD.ContinuousStructure()
-    >>>
-    >>> grid = CSX.GetGrid()
-    >>> grid.SetLines('x', np.arange(-50,50,1))
-    >>> grid.SetLines('y', np.arange(-50,50,1))
-    >>> grid.SetLines('z', np.arange(-2,2.1,1))
-    >>> grid.SetDeltaUnit(1e-3)
-    >>>
-    >>> FDTD = openEMS(NrTS=1e4, EndCriteria=1e-4)
-    >>>
+    >>> import os
+    >>> import numpy as np
+    >>> from CSXCAD import ContinuousStructure
+    >>> from openEMS import openEMS
+    >>> FDTD = openEMS(NrTS=100, EndCriteria=1e-4)
+    >>> FDTD.SetGaussExcite(2e9, 1e9)
+    >>> FDTD.SetBoundaryCond(['MUR']*6)
+    >>> CSX = ContinuousStructure()
     >>> FDTD.SetCSX(CSX)
-    >>> FDTD.SetBoundaryCond(['PML_8', 'PML_8', 'PML_8', 'PML_8', 'PEC', 'PEC'])
-    >>> FDTD.SetGaussExcite(0, 10e9)
-    >>>
-    >>> FDTD.AddLumpedPort(port_nr=1, R=50, start=[10, 0, -2], stop=[10, 0, 2], p_dir='z', excite=1)
-    >>>
-    >>> FDTD.Run(sim_path='/tmp/test')
-
-    :param NrTS:           max. number of timesteps to simulate (e.g. default=1e9)
-    :param EndCriteria:    end criteria, e.g. 1e-5, simulations stops if energy has decayed by this value (<1e-4 is recommended, default=1e-6), 0: none, run all timesteps
-    :param MaxTime:        max. real time in seconds to simulate
-    :param OverSampling:   nyquist oversampling of the time domain dumps and probes (default 4).
-                            Frequency-domain dumps/probes at a frequency f are sampled at the rate
-                            f + 2*f_max or more, f_max being the highest excited frequency. A box can
-                            ask for more with its own ``over_sampling`` (CSXCAD AddDump/AddProbe).
-    :param CoordSystem:    choose coordinate system (0 Cartesian, 1 Cylindrical)
-    :param MultiGrid:      define a cylindrical sub-grid radius
-    :param TimeStep:       force to use a given timestep (dangerous!)
-    :param TimeStepFactor: reduce the timestep by a given factor (>0 to <=1)
-    :param TimeStepMethod: 1 or 3 chose timestep method (1=CFL, 3=Rennigs (default))
-    :param CellConstantMaterial: set to 1 to assume a material is constant inside a cell (material probing in cell center). Required for SAR, see :meth:`SetCellConstantMaterial`.
-    :param SeamlessMetal:  set to True to mesh metal without gaps, see :meth:`SetSeamlessMetal`.
+    >>> mesh = CSX.GetGrid()
+    >>> mesh.SetDeltaUnit(1e-3)
+    >>> for direction in 'xyz':
+    ...     mesh.SetLines(direction, np.arange(-20, 21, 2))
+    >>> port = FDTD.AddLumpedPort(1, 50, [0, 0, -2], [0, 0, 2], 'z', excite=1)
+    >>> sim_path = os.path.abspath('dipole')     # Run() changes into it
+    >>> FDTD.Run(sim_path)
+    >>> port.CalcPort(sim_path, np.linspace(1e9, 3e9, 11))
+    >>> s11 = port.uf_ref / port.uf_inc
+    >>> s11.shape
+    (11,)
     """
     @staticmethod
     def WelcomeScreen() -> None:
         """
-        Show the openEMS welcome screen.
+        Print the openEMS welcome screen.
         """
         _openEMS.WelcomeScreen()
 
@@ -125,79 +148,111 @@ cdef class openEMS:
         del self.thisptr
 
     def Reset(self) -> None:
+        """
+        Delete the structure and the excitation, and set all settings back to their
+        defaults.
+        """
         # Reset destroys the structure, which invalidates its wrapper
         self.__CSX = None
         self.thisptr.Reset()
 
     def SetNumberOfTimeSteps(self, val: float) -> None:
         """
-        Set the number of timesteps. E.g. 5e4 (default is 1e9)
+        Set the maximum number of timesteps.
+
+        Parameters
+        ----------
+        val : float
+            Number of timesteps, default 1e9. The simulation stops earlier if the end
+            criteria (:meth:`SetEndCriteria`) or :meth:`SetMaxTime` is reached.
         """
         self.thisptr.SetNumberOfTimeSteps(val)
 
     def SetEndCriteria(self, val: float) -> None:
         """
-        Set the end criteria value. E.g. 1e-6 for -60dB, 0 for none (run all timesteps)
+        Stop the simulation once the energy of the fields has decayed, or with a
+        sine excitation once the steady state is reached.
+
+        Parameters
+        ----------
+        val : float
+            Fraction of the maximum energy (sine: of the change from one period to
+            the next), default 1e-6 (-60 dB). 1e-4 or less is recommended, 0 runs
+            all timesteps.
         """
         self.thisptr.SetEndCriteria(val)
 
     def SetOverSampling(self, val: int) -> None:
         """
-        Set the sampling of the time domain dumps and probes as a multiple of
-        the Nyquist rate (default 4). Frequency-domain dumps/probes at a
-        frequency f are sampled at the rate f + 2*f_max or more, f_max being the
-        highest excited frequency. A box can ask for more with its own
-        ``over_sampling`` via CSXCAD's AddDump/AddProbe.
+        Set the sampling of the time domain dumps and probes.
+
+        Frequency domain dumps and probes at a frequency f are sampled at the rate
+        ``f + 2*f_max`` or more, ``f_max`` being the highest excited frequency. A box
+        with its own ``over_sampling`` (CSXCAD ``AddDump`` or ``AddProbe``) uses that
+        instead of this value, which can also be less.
+
+        Parameters
+        ----------
+        val : int
+            Multiple of the Nyquist rate, default 4.
         """
         self.thisptr.SetOverSampling(val)
 
     def SetCellConstantMaterial(self, val: bool | int) -> None:
         """
-        Set cell material averaging to assume constant material inside each primary cell. (Advanced option)
+        Assume that the material is constant inside each mesh cell. (Advanced option)
 
         By default the material of a Yee cell is probed at four quarter-cell
-        positions per field component, so a cell crossing a material boundary
-        gets a blended effective permittivity and conductivity. Enabling this
-        option probes at the cell center instead, making every cell materially
-        homogeneous.
+        positions per field component, so a cell crossing a material boundary gets a
+        blended effective permittivity and conductivity. With this option it is probed
+        at the cell center, which makes every cell materially homogeneous.
 
-        This must be enabled for SAR simulations. The SAR calculation uses a
-        single cell-center conductivity and density per cell, which only
-        matches what the FDTD run actually stepped with when the cells are
-        homogeneous. IEC/IEEE 62704-1 additionally requires a voxel model with
-        one material per voxel.
+        SAR simulations need this: the SAR calculation uses one conductivity and
+        density per cell, which only matches what the simulation stepped with if the
+        cells are homogeneous. IEC/IEEE 62704-1 also requires one material per voxel.
 
-        :param val: bool -- Enable or Disable (default disabled)
+        Parameters
+        ----------
+        val : bool
+            True to enable, default False.
         """
         self.thisptr.SetCellConstantMaterial(val)
 
     def SetSeamlessMetal(self, val: bool | int) -> None:
         """
-        Mesh metal without gaps: each surface goes to the nearest mesh
-        planes, and what is connected stays connected. A sheet stays open at
-        its rim, a solid is closed. By default an edge of the mesh is metal if
-        its midpoint is inside, which leaves stray edges on curved, rotated or
-        imported bodies and can lose metal thinner than a cell.
+        Mesh metal without gaps. (Advanced option)
+
+        Each surface goes to the nearest mesh planes, and what is connected stays
+        connected. A sheet stays open at its rim, a solid is closed. By default an
+        edge of the mesh is metal if its midpoint is inside, which leaves stray edges
+        on curved, rotated or imported bodies and can lose metal thinner than a cell.
 
         This is the default for every metal that does not say so itself;
-        ``CSX.AddMetal(name, seamless=...)`` decides for one of them. Conducting
-        sheets are not affected.
+        ``CSX.AddMetal(name, seamless=...)`` decides for one of them. Conducting sheets
+        are not affected.
 
-        It is meant for thin, tilted or imported metal. A well resolved round
-        line, e.g. a coax, has no gaps to close; ``seamless=False`` gives the
-        better impedance there.
-
-        The surface may move by up to half a cell, over the edges of a source
-        next to it. The metal takes these edges from a soft E-field source,
+        It is meant for thin, tilted or imported metal. A well resolved round line,
+        e.g. a coax, has no gaps to close; ``seamless=False`` gives the better
+        impedance there. The surface may move by up to half a cell, over the edges of a
+        source next to it. The metal takes these edges from a soft E-field source,
         unless the source has the higher priority.
 
-        :param val: bool -- Enable or Disable (default disabled)
+        Parameters
+        ----------
+        val : bool
+            True to enable, default False.
         """
         self.thisptr.SetSeamlessMetal(val)
 
     def SetCoordSystem(self, val: CoordSystemType) -> None:
         """
-        Set the coordinate system. 0 --> Cartesian (default), 1 --> cylindrical
+        Set the coordinate system of the mesh.
+
+        Parameters
+        ----------
+        val : {0, 1}
+            0 Cartesian (default), 1 cylindrical, with the directions r, a (angle in
+            radians) and z.
         """
         if not (val==0 or val==1):
             raise Exception('SetCoordSystem: Invalid coordinate system')
@@ -208,13 +263,17 @@ cdef class openEMS:
 
     def SetMultiGrid(self, radii: Lines) -> None:
         """
-        Define radii at which a cylindrical multi grid should be defined.
+        Coarser sub-grids in the angle direction inside of the given radii, for a
+        cylindrical mesh.
 
-        :param radii: array like, multigrid radii
+        Parameters
+        ----------
+        radii : sequence of float
+            Radii in drawing units, one sub-grid each.
 
         See Also
         --------
-        openEMS.SetCylinderCoords
+        SetCylinderCoords
         """
         if not len(radii)>0:
             raise Exception('SetMultiGrid: invalid multi grid definition')
@@ -224,118 +283,182 @@ cdef class openEMS:
 
     def SetCylinderCoords(self) -> None:
         """
-        Enable use of cylindircal coordinates.
+        Use cylindrical coordinates, the same as ``SetCoordSystem(1)``.
 
         See Also
         --------
-        openEMS.SetMultiGrid
+        SetMultiGrid
         """
         self.thisptr.SetCylinderCoords(True)
 
     def SetTimeStepMethod(self, val: int) -> None:
         """
-        Set the time step calculation method. (Advanced option)
+        Set how the timestep is computed. (Advanced option)
 
-        Options:
-
-        * 1: CFL criteria
-        * 3: Advanced Rennings criteria (default)
-
-        :param val: int -- 1 or 3 (See above)
+        Parameters
+        ----------
+        val : {1, 3}
+            1 the CFL criterion, 3 the criterion of Rennings (default), which allows a
+            larger timestep.
         """
         self.thisptr.SetTimeStepMethod(val)
 
     def SetTimeStep(self, val: float) -> None:
         """
-        Set/force the timestep. (Advanced option)
+        Force a timestep. (Advanced option)
 
-        It is highly recommended to not use this method! You may use the
-        SetTimeStepFactor instead to reduce the time step if necessary!
+        Do not use this: a timestep that is too large makes the simulation unstable.
+        :meth:`SetTimeStepFactor` reduces the computed one.
+
+        Parameters
+        ----------
+        val : float
+            Timestep in s.
         """
         self.thisptr.SetTimeStep(val)
 
     def SetTimeStepFactor(self, val: float) -> None:
         """
-        Set a time step factor (>0..1) to increase FDTD stability.
+        Reduce the computed timestep, e.g. if a simulation is unstable.
 
-        :param val: float -- >0..1
+        Parameters
+        ----------
+        val : float
+            Factor, ``0 < val <= 1``.
         """
         self.thisptr.SetTimeStepFactor(val)
 
     def SetMaxTime(self, val: float) -> None:
         """
         Set the maximum simulated time, i.e. the physical time the fields are
-        propagated for. This is not a wall-clock limit: openEMS divides it by
-        the timestep and uses the result as a cap on the number of timesteps.
+        propagated for. This is not a limit on the run time: openEMS divides it by the
+        timestep and uses the result as a limit on the number of timesteps.
 
-        Typical values for RF simulations are in the nanosecond range. The
-        simulated duration also sets the frequency resolution of the result,
-        `df = 1/val`, which is the usual way to choose it.
+        The simulated time also sets the frequency resolution of the result,
+        ``df = 1/val``, which is the usual way to choose it. RF simulations need some
+        nanoseconds.
 
-        :param val: float -- max. simulated time in seconds
+        Parameters
+        ----------
+        val : float
+            Simulated time in s.
         """
         self.thisptr.SetMaxTime(val)
 
     def SetGaussExcite(self, f0: float, fc: float, dc_free: bool | int=False) -> None:
         """
-        Set a Gaussian pulse as excitation signal.
+        Excite with a Gaussian pulse, the usual signal for S-parameters and broadband
+        results.
 
-        :param f0: float -- Center frequency in Hz.
-        :param fc: float -- -20dB bandwidth in Hz.
-        :param dc_free: bool -- Use a sine instead of a cosine carrier, so the
-            pulse has no DC part and leaves no static charge behind. The
-            spectrum falls to zero at DC below about f0-fc. With f0=0 the pulse
-            is the derivative of the Gaussian, with its peak at about 0.47*fc.
+        Parameters
+        ----------
+        f0 : float
+            Center frequency in Hz.
+        fc : float
+            -20 dB cutoff in Hz: the pulse covers ``f0-fc`` to ``f0+fc``.
+        dc_free : bool, optional
+            Use a sine instead of a cosine carrier, so the pulse has no DC part and
+            leaves no static charge behind, default False. The spectrum falls to zero at
+            DC below about ``f0-fc``. With ``f0=0`` the pulse is the derivative of the
+            Gaussian, with its peak at about ``0.47*fc``.
+
+        Examples
+        --------
+        >>> from openEMS import openEMS
+        >>> FDTD = openEMS()
+        >>> FDTD.SetGaussExcite(2.4e9, 1e9)      # 1.4 GHz to 3.4 GHz
         """
         self.thisptr.SetGaussExcite(f0, fc, dc_free)
 
     def SetSinusExcite(self, f0: float) -> None:
         """
-        Set a sinusoidal signal as excitation signal.
+        Excite with a sine of one frequency. The run ends once the fields do not
+        change from one period to the next any more (:meth:`SetEndCriteria`), or at
+        `NrTS` or `MaxTime`.
 
-        :param f0: float -- frequency in Hz.
+        Parameters
+        ----------
+        f0 : float
+            Frequency in Hz.
         """
         self.thisptr.SetSinusExcite(f0)
 
     def SetDiracExcite(self, f_max: float) -> None:
         """
-        Set a dirac pulse as excitation signal.
+        Excite with a Dirac pulse, one timestep long. It is not band limited: dumps
+        and probes record every timestep, which writes large files, so limit `NrTS`.
 
-        :param f_max: float -- maximum simulated frequency in Hz.
+        Parameters
+        ----------
+        f_max : float
+            Highest frequency of interest in Hz, only used to fit conducting sheets
+            and lossy metal.
         """
         self.thisptr.SetDiracExcite(f_max)
 
     def SetStepExcite(self, f_max: float) -> None:
         """
-        Set a step function as excitation signal.
+        Excite with a step, a signal that stays on. The end criteria is never
+        reached: limit the run with `NrTS` or `MaxTime`. Dumps and probes record
+        every timestep.
 
-        :param f_max: float -- maximum simulated frequency in Hz.
+        Parameters
+        ----------
+        f_max : float
+            Highest frequency of interest in Hz, only used to fit conducting sheets
+            and lossy metal.
         """
         self.thisptr.SetStepExcite(f_max)
 
     def SetCustomExcite(self, _str: str, f0: float, fmax: float) -> None:
         """
-        Set a custom function as excitation signal. The custom function is supplied as a string which gets
-        parsed using `Function Parser for C++ <http://warp.povusers.org/FunctionParser/fparser.html>`_.
+        Excite with a signal given as a formula.
 
-        :param _str: str -- Custom function as string literal
-        :param f0: -- Base frequency.
-        :param fmax: -- Maximum frequency.
+        Parameters
+        ----------
+        _str : str
+            The signal as a function of the time ``t`` in s, in the syntax of the
+            `Function Parser for C++ <http://warp.povusers.org/FunctionParser/fparser.html>`_,
+            with the constants ``pi`` and ``e``.
+        f0 : float
+            Highest frequency of the signal in Hz; it sets how often probes and dumps
+            are sampled.
+        fmax : float
+            Not used at present.
+
+        Examples
+        --------
+        A sine that is ramped up:
+
+        >>> from openEMS import openEMS
+        >>> FDTD = openEMS()
+        >>> FDTD.SetCustomExcite('(1-exp(-(t/1e-9)^2))*sin(2*pi*1e9*t)', 1e9, 1e9)
         """
         self.thisptr.SetCustomExcite(_str.encode('UTF-8'), f0, fmax)
 
     def SetBoundaryCond(self, BC: BoundaryConds) -> None:
         """
-        Set the boundary conditions for all six FDTD directions.
+        Set the boundary conditions at the six sides of the mesh.
 
-        Options:
+        Parameters
+        ----------
+        BC : sequence of 6
+            For xmin, xmax, ymin, ymax, zmin, zmax, each one of:
 
-        * 0 or 'PEC' : perfect electric conductor (default)
-        * 1 or 'PMC' : perfect magnetic conductor, useful for symmetries
-        * 2 or 'MUR' : simple MUR absorbing boundary conditions
-        * 3 or 'PML_8' : PML absorbing boundary conditions, 8 cells deep; 'PML_<cells>' for another depth
+            * 0 or ``'PEC'``: perfect electric conductor, the default
+            * 1 or ``'PMC'``: perfect magnetic conductor, e.g. for a symmetry plane
+            * 2 or ``'MUR'``: a simple absorbing boundary
+            * 3 or ``'PML_8'``: absorbing layers (PML). ``'PML_<cells>'`` sets the
+              depth, 3 keeps the depth set before, 8 cells by default
 
-        :param BC: (6,) array or list -- xmin, xmax, ymin, ymax, zmin, zmax, see options above
+            Antennas need an absorbing boundary on all open sides. A PML takes cells of
+            the mesh, so leave at least a quarter wavelength to the structure.
+
+        Examples
+        --------
+        >>> from openEMS import openEMS
+        >>> FDTD = openEMS()
+        >>> FDTD.SetBoundaryCond(['PML_8', 'PML_8', 'MUR', 'MUR', 'PEC', 'MUR'])
         """
         if not len(BC)==6:
             raise ValueError('SetBoundaryCond: needs 6 entries (xmin, xmax, ymin, ymax, zmin, zmax), got {}'.format(len(BC)))
@@ -354,11 +477,61 @@ cdef class openEMS:
                       excite: float=0, *, priority: int=0, PortNamePrefix: str='', delay: float=0,
                       edges2grid: str | None=None) -> LumpedPort:
         """
-        Add a lumped port with the given values and location.
+        Add a lumped port: a resistance between two points, probes for its voltage
+        and current, and a source if it is excited.
 
-        See Also
-        --------
+        The port is evaluated with ``port.CalcPort(sim_path, freq)``, which refers the
+        results to `R`.
+
+        Parameters
+        ----------
+        port_nr : int
+            Number of the port. It names the probe files, so it has to be unique among
+            the ports with the same `PortNamePrefix`.
+        R : float
+            Resistance in ohm, also the reference impedance. 0 is a short.
+        start, stop : sequence of 3 floats
+            Two corners of the port box, in drawing units. They have to differ in
+            direction `p_dir`, and the mesh needs lines there.
+        p_dir : {0, 1, 2, 'x', 'y', 'z'}
+            Direction of the port's electric field (in cylindrical coordinates also
+            'r' and 'a').
+        excite : float, optional
+            Scale of the source's electric field, not a voltage. 0 (default) makes a
+            passive port, which only measures. S-parameters need one excited port
+            per run.
+        priority : int, optional
+            Priority of the primitives of the port, default 0. Where primitives
+            overlap, the higher one wins.
+        PortNamePrefix : str, optional
+            Put in front of the names of the port's properties and probe files.
+        delay : float, optional
+            Delay of the source signal in s, default 0.
+        edges2grid : str, optional
+            Add mesh lines at `start` and `stop` in these directions, e.g. 'xy' or
+            'all'.
+
+        Returns
+        -------
         openEMS.ports.LumpedPort
+            The port.
+
+        Examples
+        --------
+        A 50 ohm feed through a 1.6 mm substrate:
+
+        >>> import numpy as np
+        >>> from CSXCAD import ContinuousStructure
+        >>> from openEMS import openEMS
+        >>> FDTD = openEMS()
+        >>> CSX = ContinuousStructure()
+        >>> FDTD.SetCSX(CSX)
+        >>> mesh = CSX.GetGrid()
+        >>> mesh.SetDeltaUnit(1e-3)                  # mm
+        >>> port = FDTD.AddLumpedPort(1, 50, [5, 0, 0], [5, 0, 1.6], 'z', excite=1,
+        ...                           priority=5, edges2grid='xy')
+        >>> mesh.GetLines('x').tolist()
+        [5.0]
         """
         if self.__CSX is None:
             raise Exception('AddLumpedPort: CSX is not set!')
@@ -375,11 +548,36 @@ cdef class openEMS:
     def AddCurvePort(self, port_nr: int, R: float, start: Vec3, stop: Vec3, excite: float=0, *,
                      priority: int=0, PortNamePrefix: str='', delay: float=0) -> CurvePort:
         """
-        Add a curve (wire) port.
+        Add a port on a single mesh edge, connected to two points by thin metal wires.
 
-        See Also
-        --------
+        The edge is the one in the middle between the points, along the direction in
+        which they are furthest apart. The mesh has to be complete before.
+
+        Parameters
+        ----------
+        port_nr : int
+            Number of the port. It names the probe files, so it has to be unique among
+            the ports with the same `PortNamePrefix`.
+        R : float
+            Resistance in ohm, also the reference impedance. 0 is a short.
+        start, stop : sequence of 3 floats
+            The two points, in drawing units.
+        excite : float, optional
+            Scale of the source's electric field, not a voltage. 0 (default) makes a
+            passive port, which only measures. S-parameters need one excited port
+            per run.
+        priority : int, optional
+            Priority of the primitives of the port, default 0. Where primitives
+            overlap, the higher one wins.
+        PortNamePrefix : str, optional
+            Put in front of the names of the port's properties and probe files.
+        delay : float, optional
+            Delay of the source signal in s, default 0.
+
+        Returns
+        -------
         openEMS.ports.CurvePort
+            The port.
         """
         if self.__CSX is None:
             raise Exception('AddCurvePort: CSX is not set!')
@@ -393,11 +591,53 @@ cdef class openEMS:
                          local_origin: Vec3 | str | None=None, priority: int=0,
                          PortNamePrefix: str='', delay: float=0) -> WaveguidePort:
         """
-        Add a arbitrary waveguide port.
+        Add a waveguide port with a mode profile of your own.
 
-        See Also
-        --------
+        The source is in the plane at `start`, the probes are in the plane at `stop`,
+        which the results refer to. For rectangular and circular guides there are
+        :meth:`AddRectWaveGuidePort` and :meth:`AddCircWaveGuidePort`.
+
+        Give the mode either as formulas (`E_func`, `H_func`) or as files (`E_file`,
+        `H_file`).
+
+        Parameters
+        ----------
+        port_nr : int
+            Number of the port. It names the probe files, so it has to be unique among
+            the ports with the same `PortNamePrefix`.
+        start, stop : sequence of 3 floats
+            Corners of the port box, in drawing units.
+        p_dir : {0, 1, 2, 'x', 'y', 'z'}
+            Direction of propagation, from `start` to `stop`.
+        E_func, H_func : list of 3 str, optional
+            The mode's E and H fields, one formula per component, or 0, as for the
+            function parser of CSXCAD, in drawing units.
+        kc : float, optional
+            Cutoff wavenumber of the mode in 1/m, e.g. ``pi/a`` for TE10 with `a` in m.
+        excite : float, optional
+            Scale of the source's electric field, not a voltage. 0 (default) makes a
+            passive port, which only measures. S-parameters need one excited port
+            per run.
+        excite_type : int, optional
+            Type of the source: 0 (default) soft E-field, 1 hard E-field, 2 soft
+            H-field, 3 hard H-field.
+        E_file, H_file : str, optional
+            HDF5 files with the mode's fields.
+        local_origin : sequence of 3 floats, 'corner' or 'center', optional
+            Origin of the coordinates of the mode fields, see
+            :class:`openEMS.ports.WaveguidePort`. Default: no shift.
+        priority : int, optional
+            Priority of the primitives of the port, default 0. Where primitives
+            overlap, the higher one wins.
+        PortNamePrefix : str, optional
+            Put in front of the names of the port's properties and probe files.
+        delay : float, optional
+            Delay of the source signal in s, default 0.
+
+        Returns
+        -------
         openEMS.ports.WaveguidePort
+            The port.
         """
         if self.__CSX is None:
             raise Exception('AddWaveGuidePort: CSX is not set!')
@@ -410,11 +650,70 @@ cdef class openEMS:
                              local_origin: Vec3 | str | None='corner', excite_type: int=0,
                              priority: int=0, PortNamePrefix: str='', delay: float=0) -> RectWGPort:
         """
-        Add a rectilinear waveguide port.
+        Add a port for a TE mode of a rectangular waveguide.
 
-        See Also
-        --------
+        The source is in the plane at `start`, the probes are in the plane at `stop`,
+        which the results refer to. The walls of the guide are not created. Set the
+        drawing unit (``SetDeltaUnit``) before: the mode profile is built with it.
+
+        Parameters
+        ----------
+        port_nr : int
+            Number of the port. It names the probe files, so it has to be unique among
+            the ports with the same `PortNamePrefix`.
+        start, stop : sequence of 3 floats
+            Corners of the port box, in drawing units, spanning the cross section.
+        p_dir : {0, 1, 2, 'x', 'y', 'z'}
+            Direction of propagation, from `start` to `stop`.
+        a, b : float
+            Width and height of the guide in m (not drawing units), along the two
+            directions that follow `p_dir` (x: y and z, y: z and x, z: x and y).
+        mode_name : str
+            Mode, e.g. 'TE10'. Only TE modes.
+        excite : float, optional
+            Scale of the source's electric field, not a voltage. 0 (default) makes a
+            passive port, which only measures. S-parameters need one excited port
+            per run.
+        local_origin : sequence of 3 floats, 'corner' or 'center', optional
+            Origin of the mode formulas, default the corner of the port box.
+        excite_type : int, optional
+            Type of the source: 0 (default) soft E-field, 1 hard E-field, 2 soft
+            H-field, 3 hard H-field.
+        priority : int, optional
+            Priority of the primitives of the port, default 0. Where primitives
+            overlap, the higher one wins.
+        PortNamePrefix : str, optional
+            Put in front of the names of the port's properties and probe files.
+        delay : float, optional
+            Delay of the source signal in s, default 0.
+
+        Returns
+        -------
         openEMS.ports.RectWGPort
+            The port.
+
+        Examples
+        --------
+        The two ports of a WR90 guide:
+
+        >>> import numpy as np
+        >>> from CSXCAD import ContinuousStructure
+        >>> from openEMS import openEMS
+        >>> FDTD = openEMS()
+        >>> CSX = ContinuousStructure()
+        >>> FDTD.SetCSX(CSX)
+        >>> mesh = CSX.GetGrid()
+        >>> mesh.SetDeltaUnit(1e-3)                  # mm
+        >>> mesh.SetLines('x', np.linspace(0, 22.86, 24))
+        >>> mesh.SetLines('y', np.linspace(0, 10.16, 11))
+        >>> mesh.SetLines('z', np.linspace(0, 100, 101))
+        >>> a, b = 22.86e-3, 10.16e-3                 # m
+        >>> port1 = FDTD.AddRectWaveGuidePort(1, [0, 0, 10], [22.86, 10.16, 15], 'z',
+        ...                                   a, b, 'TE10', excite=1)
+        >>> port2 = FDTD.AddRectWaveGuidePort(2, [0, 0, 90], [22.86, 10.16, 85], 'z',
+        ...                                   a, b, 'TE10')
+        >>> round(float(port1.kc), 1)                 # 1/m
+        137.4
         """
         if self.__CSX is None:
             raise Exception('AddRectWaveGuidePort: CSX is not set!')
@@ -427,11 +726,51 @@ cdef class openEMS:
                              local_origin: Vec3 | str | None='center', excite_type: int=0,
                              priority: int=0, PortNamePrefix: str='', delay: float=0) -> CircWGPort:
         """
-        Add a circular waveguide port.
+        Add a port for a TE mode of a circular waveguide.
 
-        See Also
-        --------
+        The source is in the plane at `start`, the probes are in the plane at `stop`,
+        which the results refer to. The wall of the guide is not created. Set the
+        drawing unit (``SetDeltaUnit``) before: the mode profile is built with it.
+
+        Parameters
+        ----------
+        port_nr : int
+            Number of the port. It names the probe files, so it has to be unique among
+            the ports with the same `PortNamePrefix`.
+        start, stop : sequence of 3 floats
+            Corners of the port box, in drawing units.
+        exc_dir : {0, 1, 2, 'x', 'y', 'z'}
+            Direction of propagation, from `start` to `stop`; 'z' on a cylindrical
+            mesh.
+        radius : float
+            Radius of the guide in m (not drawing units).
+        mode_name : str
+            Mode: 'TE01', 'TE11', 'TE21', 'TE02', 'TE12', 'TE22', 'TE03', 'TE13' or
+            'TE23'.
+        pol_ang : float, optional
+            Polarization angle in radians, default 0.
+        excite : float, optional
+            Scale of the source's electric field, not a voltage. 0 (default) makes a
+            passive port, which only measures. S-parameters need one excited port
+            per run.
+        local_origin : sequence of 3 floats, 'corner' or 'center', optional
+            Origin of the mode formulas, default the center of the port box;
+            'center' and 'corner' are ignored on a cylindrical mesh.
+        excite_type : int, optional
+            Type of the source: 0 (default) soft E-field, 1 hard E-field, 2 soft
+            H-field, 3 hard H-field.
+        priority : int, optional
+            Priority of the primitives of the port, default 0. Where primitives
+            overlap, the higher one wins.
+        PortNamePrefix : str, optional
+            Put in front of the names of the port's properties and probe files.
+        delay : float, optional
+            Delay of the source signal in s, default 0.
+
+        Returns
+        -------
         openEMS.ports.CircWGPort
+            The port.
         """
         if self.__CSX is None:
             raise Exception('AddCircWaveGuidePort: CSX is not set!')
@@ -445,11 +784,53 @@ cdef class openEMS:
                        MeasPlaneShift: float | None=None, Feed_R: float=np.inf, priority: int=0,
                        PortNamePrefix: str='', delay: float=0) -> CoaxialPort:
         """
-        Add a coaxial port.
+        Add a coaxial line as a port. The port creates the inner conductor, the outer
+        shell and the filling, a source and the probes.
 
-        See Also
-        --------
+        The line impedance is measured, and the results refer to it unless
+        ``CalcPort`` is given `ref_impedance`.
+
+        Parameters
+        ----------
+        port_nr : int
+            Number of the port. It names the probe files, so it has to be unique among
+            the ports with the same `PortNamePrefix`.
+        pec_prop : CSXCAD property
+            Metal for the two conductors, e.g. from ``CSX.AddMetal``.
+        mat_prop : CSXCAD property or None
+            Material between the conductors, None for air.
+        start, stop : sequence of 3 floats
+            The two ends of the axis, in drawing units.
+        prop_dir : {0, 1, 2, 'x', 'y', 'z'}
+            Direction of the line, from `start` to `stop`.
+        r_i, r_o, r_os : float
+            Radius of the inner conductor, inner and outer radius of the shell, in
+            drawing units.
+        excite : float, optional
+            Scale of the source's electric field, not a voltage. 0 (default) makes a
+            passive port, which only measures. S-parameters need one excited port
+            per run.
+        FeedShift : float, optional
+            Distance of the source from `start` along the line, in drawing units,
+            default 0.
+        MeasPlaneShift : float, optional
+            Distance of the measurement plane from `start` along the line, in drawing
+            units, default half of the port. The port's results refer to this plane.
+        Feed_R : float, optional
+            Termination at `start`: ``inf`` (default) none, 0 a short. Other values are
+            not supported.
+        priority : int, optional
+            Priority of the primitives of the port, default 0. Where primitives
+            overlap, the higher one wins.
+        PortNamePrefix : str, optional
+            Put in front of the names of the port's properties and probe files.
+        delay : float, optional
+            Delay of the source signal in s, default 0.
+
+        Returns
+        -------
         openEMS.ports.CoaxialPort
+            The port.
         """
         if self.__CSX is None:
             raise Exception('AddCoaxialPort: CSX is not set!')
@@ -462,11 +843,72 @@ cdef class openEMS:
                    MeasPlaneShift: float | None=None, Feed_R: float=np.inf, priority: int=0,
                    PortNamePrefix: str='', delay: float=0) -> MSLPort:
         """
-        Add a microstrip transmission line port.
+        Add a microstrip line as a port. The port creates the strip, a source, the
+        probes and, if asked, a termination; the ground plane is yours.
 
-        See Also
-        --------
+        The line impedance and propagation constant are measured, and the results refer
+        to that impedance unless ``CalcPort`` is given `ref_impedance`. The mesh has to
+        be complete before, with at least 6 lines in the direction of the line.
+
+        Parameters
+        ----------
+        port_nr : int
+            Number of the port. It names the probe files, so it has to be unique among
+            the ports with the same `PortNamePrefix`.
+        metal_prop : CSXCAD property
+            Metal of the strip, e.g. from ``CSX.AddMetal``.
+        start, stop : sequence of 3 floats
+            Corners of the port, in drawing units. The strip lies at the coordinate of
+            `start` in direction `exc_dir`, the ground plane at that of `stop`.
+        prop_dir : {0, 1, 2, 'x', 'y', 'z'}
+            Direction of the line, from `start` to `stop`.
+        exc_dir : {0, 1, 2, 'x', 'y', 'z'}
+            Direction from the strip to the ground plane, normal to the substrate.
+        excite : float, optional
+            Scale of the source's electric field, not a voltage. 0 (default) makes a
+            passive port, which only measures. S-parameters need one excited port
+            per run.
+        FeedShift : float, optional
+            Distance of the source from `start` along the line, in drawing units,
+            default 0.
+        MeasPlaneShift : float, optional
+            Distance of the measurement plane from `start` along the line, in drawing
+            units, default half of the port. The port's results refer to this plane.
+        Feed_R : float, optional
+            Resistance at `start`, in ohm: ``inf`` (default) none, 0 a short.
+        priority : int, optional
+            Priority of the primitives of the port, default 0. Where primitives
+            overlap, the higher one wins.
+        PortNamePrefix : str, optional
+            Put in front of the names of the port's properties and probe files.
+        delay : float, optional
+            Delay of the source signal in s, default 0.
+
+        Returns
+        -------
         openEMS.ports.MSLPort
+            The port.
+
+        Examples
+        --------
+        A 3 mm wide strip on a 1.6 mm substrate, fed from -x:
+
+        >>> import numpy as np
+        >>> from CSXCAD import ContinuousStructure
+        >>> from openEMS import openEMS
+        >>> FDTD = openEMS()
+        >>> CSX = ContinuousStructure()
+        >>> FDTD.SetCSX(CSX)
+        >>> mesh = CSX.GetGrid()
+        >>> mesh.SetDeltaUnit(1e-3)                  # mm
+        >>> mesh.SetLines('x', np.arange(-50, 51, 1))
+        >>> mesh.SetLines('y', np.arange(-10, 10.5, 0.5))
+        >>> mesh.SetLines('z', [0, 0.4, 0.8, 1.2, 1.6, 3, 5])
+        >>> strip = CSX.AddMetal('strip')
+        >>> port = FDTD.AddMSLPort(1, strip, [-50, -1.5, 1.6], [0, 1.5, 0], 'x', 'z',
+        ...                        excite=-1, FeedShift=10, MeasPlaneShift=20, priority=10)
+        >>> float(port.measplane_shift)              # snapped to a mesh line
+        20.0
         """
         if self.__CSX is None:
             raise Exception('AddMSLPort: CSX is not set!')
@@ -480,11 +922,53 @@ cdef class openEMS:
                          Feed_R: float=np.inf, priority: int=0, PortNamePrefix: str='',
                          delay: float=0) -> StripLinePort:
         """
-        Add a stripline port.
+        Add a stripline as a port. The port creates the strip, a source and the
+        probes; the two ground planes are yours.
 
-        See Also
-        --------
+        The line impedance is measured, and the results refer to it unless
+        ``CalcPort`` is given `ref_impedance`. The mesh has to be complete before.
+
+        Parameters
+        ----------
+        port_nr : int
+            Number of the port. It names the probe files, so it has to be unique among
+            the ports with the same `PortNamePrefix`.
+        metal_prop : CSXCAD property
+            Metal of the strip.
+        start, stop : sequence of 3 floats
+            Corners of the strip, in drawing units: a flat box, equal in direction
+            `exc_dir`.
+        prop_dir : {0, 1, 2, 'x', 'y', 'z'}
+            Direction of the line, from `start` to `stop`.
+        exc_dir : {0, 1, 2, 'x', 'y', 'z'}
+            Direction of the electric field, normal to the strip.
+        height : float
+            Distance from the strip to each of the two ground planes, in drawing
+            units.
+        excite : float, optional
+            Scale of the source's electric field, not a voltage. 0 (default) makes a
+            passive port, which only measures. S-parameters need one excited port
+            per run.
+        FeedShift : float, optional
+            Distance of the source from `start` along the line, in drawing units,
+            default 0.
+        MeasPlaneShift : float, optional
+            Distance of the measurement plane from `start` along the line, in drawing
+            units, default half of the port. The port's results refer to this plane.
+        Feed_R : float, optional
+            Resistance at `start`, in ohm: ``inf`` (default) none, 0 a short.
+        priority : int, optional
+            Priority of the primitives of the port, default 0. Where primitives
+            overlap, the higher one wins.
+        PortNamePrefix : str, optional
+            Put in front of the names of the port's properties and probe files.
+        delay : float, optional
+            Delay of the source signal in s, default 0.
+
+        Returns
+        -------
         openEMS.ports.StripLinePort
+            The port.
         """
         if self.__CSX is None:
             raise Exception('AddStripLinePort: CSX is not set!')
@@ -497,11 +981,52 @@ cdef class openEMS:
                    FeedShift: float=0, MeasPlaneShift: float | None=None, Feed_R: float=np.inf,
                    priority: int=0, PortNamePrefix: str='', delay: float=0) -> CPWPort:
         """
-        Add a coplanar waveguide port.
+        Add a coplanar waveguide as a port. The port creates the center strip, a
+        source across the two gaps and the probes; the ground metal beside the gaps is
+        yours.
 
-        See Also
-        --------
+        The line impedance is measured, and the results refer to it unless
+        ``CalcPort`` is given `ref_impedance`. The mesh has to be complete before.
+
+        Parameters
+        ----------
+        port_nr : int
+            Number of the port. It names the probe files, so it has to be unique among
+            the ports with the same `PortNamePrefix`.
+        metal_prop : CSXCAD property
+            Metal of the center strip.
+        start, stop : sequence of 3 floats
+            Corners of the center strip, in drawing units: a flat box.
+        prop_dir : {0, 1, 2, 'x', 'y', 'z'}
+            Direction of the line, from `start` to `stop`.
+        exc_dir : {0, 1, 2, 'x', 'y', 'z'}
+            Direction across the gaps, in the plane of the strip.
+        gap_width : float
+            Width of each gap, in drawing units.
+        excite : float, optional
+            Scale of the source's electric field, not a voltage. 0 (default) makes a
+            passive port, which only measures. S-parameters need one excited port
+            per run.
+        FeedShift : float, optional
+            Distance of the source from `start` along the line, in drawing units,
+            default 0.
+        MeasPlaneShift : float, optional
+            Distance of the measurement plane from `start` along the line, in drawing
+            units, default half of the port. The port's results refer to this plane.
+        Feed_R : float, optional
+            Termination at `start`, in ohm: ``inf`` (default) none, 0 a short.
+        priority : int, optional
+            Priority of the primitives of the port, default 0. Where primitives
+            overlap, the higher one wins.
+        PortNamePrefix : str, optional
+            Put in front of the names of the port's properties and probe files.
+        delay : float, optional
+            Delay of the source signal in s, default 0.
+
+        Returns
+        -------
         openEMS.ports.CPWPort
+            The port.
         """
         if self.__CSX is None:
             raise Exception('AddCPWPort: CSX is not set!')
@@ -514,24 +1039,65 @@ cdef class openEMS:
                        frequency: Frequencies | None=None, sub_sampling: Sequence[int] | None=None,
                        opt_resolution: Vec3 | None=None, over_sampling: int | None=None) -> nf2ff:
         """
-        Create a near-field to far-field box.
+        Add a box that records the fields from which the far field is calculated after
+        the run.
 
-        This method will automatically adept the recording box to the current
-        FDTD grid and boundary conditions.
+        By default the box lies just inside the absorbing boundaries, and the faces at
+        PEC and PMC boundaries are left out and mirrored. So the mesh and the boundary
+        conditions have to be complete before.
 
-        The automatically derived `directions` and `mirror` settings can be
-        overruled by passing them explicitly, e.g. to skip a face the antenna
-        feed passes through:
+        Parameters
+        ----------
+        name : str, optional
+            Name of the recording and of its files, default 'nf2ff'.
+        start, stop : sequence of 3 floats, optional
+            Corners of the box in drawing units, around the whole structure.
+        directions : sequence of 6 bool, optional
+            Record the faces xmin, xmax, ymin, ymax, zmin, zmax, e.g. without the one a
+            feed line passes through.
+        mirror : sequence of 6 int, optional
+            Mirroring at these faces: 0 none, 1 PEC, 2 PMC.
+        frequency : float or sequence of float, optional
+            Record at these frequencies in Hz only. By default the time signals are
+            recorded, from which any frequency can be calculated, in larger files.
+        sub_sampling : sequence of 3 int, optional
+            Record every n-th mesh line per direction.
+        opt_resolution : sequence of 3 floats, optional
+            Resolution of the recording per direction, in drawing units.
+        over_sampling : int, optional
+            Multiple of the Nyquist rate for this recording. In time domain it
+            replaces the `OverSampling` of the solver (default 4), also with less;
+            with `frequency` it can only raise the rate.
 
-        >>> FDTD.CreateNF2FFBox(directions=[1, 1, 1, 1, 0, 1])
-
-        Notes
-        -----
-        * Make sure the mesh grid and all boundary conditions are finially defined.
-
-        See Also
-        --------
+        Returns
+        -------
         openEMS.nf2ff.nf2ff
+            The recording; its :meth:`~openEMS.nf2ff.nf2ff.CalcNF2FF` calculates the
+            far field.
+
+        Examples
+        --------
+        >>> import os
+        >>> import numpy as np
+        >>> from CSXCAD import ContinuousStructure
+        >>> from openEMS import openEMS
+        >>> FDTD = openEMS(NrTS=100)
+        >>> FDTD.SetGaussExcite(2e9, 1e9)
+        >>> FDTD.SetBoundaryCond(['MUR']*6)
+        >>> CSX = ContinuousStructure()
+        >>> FDTD.SetCSX(CSX)
+        >>> mesh = CSX.GetGrid()
+        >>> mesh.SetDeltaUnit(1e-3)
+        >>> for direction in 'xyz':
+        ...     mesh.SetLines(direction, np.arange(-20, 21, 2))
+        >>> port = FDTD.AddLumpedPort(1, 50, [0, 0, -2], [0, 0, 2], 'z', excite=1)
+        >>> nf2ff = FDTD.CreateNF2FFBox()
+        >>> sim_path = os.path.abspath('far_field')
+        >>> FDTD.Run(sim_path)
+        >>> theta = np.arange(0, 181, 45)                    # degrees
+        >>> result = nf2ff.CalcNF2FF(sim_path, 2e9, theta, phi=[0, 90])
+        >>> result.E_norm[0].shape                           # theta, phi
+        (5, 2)
         """
         if self.__CSX is None:
             raise Exception('CreateNF2FFBox: CSX is not set!')
@@ -576,23 +1142,31 @@ cdef class openEMS:
 
     def SetCSX(self, ContinuousStructure CSX) -> None:
         """
-        Set the CSXCAD Continuous Structure for CAD data handling.
+        Set the structure to simulate, with its materials, primitives and mesh.
 
-        Notes
-        -----
-        Ownership is transferred: the C++ structure is destroyed by this class,
-        as is any structure set before. The python object stays usable, and is
-        invalidated once it is destroyed.
+        The solver owns the structure from here on: the C++ structure is destroyed with
+        the solver, as is a structure set before. The Python object stays usable and is
+        invalidated once the structure is destroyed.
 
-        See Also
-        --------
-        CSXCAD.ContinuousStructure
+        Parameters
+        ----------
+        CSX : CSXCAD.ContinuousStructure
+            The structure. It can be filled before or after this call, but before
+            ports are added it has to be set.
         """
         self.__CSX = CSX
         # SetCSX claims ownership C++ side, which stops CSX from destroying it too
         self.thisptr.SetCSX(CSX.thisptr)
 
     def GetCSX(self) -> ContinuousStructure | None:
+        """
+        The structure to simulate.
+
+        Returns
+        -------
+        CSXCAD.ContinuousStructure or None
+            None if none was set.
+        """
         cdef _ContinuousStructure* ptr = self.thisptr.GetCSX()
 
         if ptr == NULL:
@@ -612,10 +1186,45 @@ cdef class openEMS:
                       metal_edge_res: float | None=None, up_dir: bool=True, down_dir: bool=True,
                       mesh: Sequence[Lines | None] | None=None) -> None:
         """
-        Add the edges of the given primitives to the FDTD grid.
+        Add mesh lines at the edges of boxes and points.
 
-        :param dirs: primitives -- one or more primitives
-        :param dirs: str -- 'x','y','z' or 'xy', 'yz' or 'xyz' or 'all'
+        Parameters
+        ----------
+        dirs : str
+            Directions to add lines in: 'x', 'y', 'z', a combination like 'xy', or
+            'all'.
+        primitives : CSXCAD primitive or list of them, optional
+            Primitives to take the edges of.
+        properties : CSXCAD property or list of them, optional
+            Take the edges of all their primitives.
+        metal_edge_res : float, optional
+            Resolution at the edge of flat metal, in drawing units: two lines per edge,
+            a third of it inside and two thirds outside, instead of one line on the
+            edge. For boxes wider than it.
+        up_dir, down_dir : bool, optional
+            Lines at the upper and at the lower edges, both by default.
+        mesh : list of 3, optional
+            Further lines per direction, or None, added together with those of the
+            primitives (not without them).
+
+        Notes
+        -----
+        Other primitives than boxes and points, and ones with a transformation, are
+        skipped with a warning.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from CSXCAD import ContinuousStructure
+        >>> from openEMS import openEMS
+        >>> FDTD = openEMS()
+        >>> CSX = ContinuousStructure()
+        >>> FDTD.SetCSX(CSX)
+        >>> patch = CSX.AddMetal('patch')
+        >>> box = patch.AddBox([-16, -20, 1.6], [16, 20, 1.6])
+        >>> FDTD.AddEdges2Grid('xy', properties=patch, metal_edge_res=1)
+        >>> np.round(CSX.GetGrid().GetLines('x'), 2).tolist()
+        [-16.67, -15.67, 15.67, 16.67]
         """
         csx = self.GetCSX()
         if csx is None:
@@ -719,43 +1328,75 @@ cdef class openEMS:
             showProbeDiscretization: bool | int | None=None,
             nativeFieldDumps: bool | int | None=None, **options: Any) -> int | None:
         """
-        Run the openEMS FDTD simulation.
+        Set up and run the simulation.
 
-        :param sim_path: str -- path to run in and create result data
-        :param cleanup: bool -- delete known openEMS output files from sim_path before running (only whitelisted file patterns are removed)
-        :param setup_only: bool -- only perform FDTD setup, do not run simulation
+        The working directory changes to `sim_path` and stays there, so give absolute
+        paths afterwards.
 
-        Raises a RuntimeError with the reason if the setup fails, e.g. without an excitation.
+        Parameters
+        ----------
+        sim_path : str
+            Directory for the simulation and its results, created if needed.
+        cleanup : bool, optional
+            Delete the result files of earlier runs in `sim_path` first (only the ones
+            openEMS writes), default False.
+        setup_only : bool, optional
+            Only set up the simulation, do not run it, default False.
+        verbose : int, optional
+            Verbosity 0 to 3.
+        numThreads : int, optional
+            Number of threads, default 0 for as many as useful.
+        engine : str, optional
+            FDTD engine: 'fastest' (default), 'basic', 'sse', 'sse-compressed',
+            'multithreaded', 'cpu', 'gpu' or 'gpu-reference'. Without it the
+            environment variable ``OPENEMS_ENGINE`` is used, if set.
+        gpu_device : int, optional
+            Device of the GPU engine, the number in the list printed with `verbose`.
+        disable_dumps : bool, optional
+            No field dumps, for a faster run.
+        no_memory_check : bool, optional
+            Set up even if the free memory looks too small.
+        debug_material, debug_PEC, debug_operator, debug_boxes : bool, optional
+            Write the material, the metal, the operator or the probe boxes to VTK
+            files.
+        debug_CSX : bool, optional
+            Write the structure to ``debugCSX.xml``.
+        dump_statistics : bool, optional
+            Write run statistics to ``openEMS_run_stats.txt`` and
+            ``openEMS_stats.txt``.
+        showProbeDiscretization : bool, optional
+            Print where the probes are on the mesh.
+        nativeFieldDumps : bool, optional
+            Dump the fields in the components of the engine.
+        **options
+            Other options of ``openEMS --help``, without the leading dashes and
+            with ``_`` for ``-``, e.g. ``exact_endcriteria=True``. An unknown one
+            raises.
 
-        The options of the openEMS executable are keyword arguments, with
-        underscores for the dashes. One that is not set keeps the default of
-        openEMS. Other options of `openEMS --help` can be passed by their
-        name too; an unknown one raises.
+        Returns
+        -------
+        int or None
+            0 after a setup only, None after a run.
 
-        * verbose (int) -- set the openEMS verbosity level 0..3
-        * numThreads (int) -- set the number of threads (default 0 --> max)
-        * engine (str) -- e.g. 'gpu' for the GPU engine; without it the
-          environment variable ``OPENEMS_ENGINE``, if set (``run_testsuite.py
-          --engine`` runs a whole test suite this way), else the fastest engine
-        * gpu_device (int) -- GPU device of the GPU engine, a number of the
-          device list printed at verbose >= 1 (default: the best device)
-        * disable_dumps (bool) -- disable all field dumps for faster simulation
-        * no_memory_check (bool) -- set up also if the free memory cannot hold
-          what the engine needs at least for the mesh (the setup stops then),
-          and run on a GPU also if its free memory cannot hold the fields and
-          the cell model (the GPU engine stops then)
-        * debug_material (bool) - dump material distribution to a vtk file for
-          debugging.
-        * debug_PEC (bool) - dump metal distribution to a vtk file for debugging
-        * debug_operator (bool) - dump operator to vtk file for debugging
-        * debug_boxes (bool) - Dump e.g. probe boxes to vtk file for debugging
-        * debug_CSX (bool) - Write CSX geometry file to debugCSX.xml
-        * dump_statistics (bool) - dump simulation statistics to
-          `openEMS_run_stats.txt` and `openEMS_stats.txt`
-        * showProbeDiscretization (bool) - show probe discretization information
-          for debugging
-        * nativeFieldDumps (bool) - dump all fields using the native field
-          components
+        Raises
+        ------
+        RuntimeError
+            If the setup fails, with the reason, e.g. without an excitation.
+
+        Examples
+        --------
+        >>> import os
+        >>> import numpy as np
+        >>> from CSXCAD import ContinuousStructure
+        >>> from openEMS import openEMS
+        >>> FDTD = openEMS()
+        >>> FDTD.SetGaussExcite(2e9, 1e9)
+        >>> CSX = ContinuousStructure()
+        >>> FDTD.SetCSX(CSX)
+        >>> for direction in 'xyz':
+        ...     CSX.GetGrid().SetLines(direction, np.arange(0, 0.05, 0.005))
+        >>> FDTD.Run(os.path.abspath('check'), setup_only=True)    # check the model
+        0
         """
         # a relative sim_path would be resolved against itself after the chdir below
         sim_path = os.path.abspath(sim_path)
@@ -791,43 +1432,75 @@ cdef class openEMS:
             self.thisptr.RunFDTD()
 
     def SetAbort(self, val: bool | int) -> None:
+        """
+        Ask a running simulation to stop at its next check, e.g. from another thread.
+
+        Parameters
+        ----------
+        val : bool
+            True to stop. It stays set: later runs stop at once until
+            ``SetAbort(False)``.
+        """
         self.thisptr.SetAbort(val)
 
     def RequestFDDump(self) -> None:
         """
-        Write the frequency domain field dumps with the results so far, at the
-        next timestep a running simulation reaches, e.g. from another thread
-        while :func:`Run` runs. They are written again, to the same files, at
-        the end. Creating the file ``DUMP_FD`` in `sim_path` does the same, and
-        openEMS removes it once the dumps are written. Read them, e.g. for an
-        NF2FF, in another process: HDF5 is not thread-safe, and openEMS may
-        still write its time domain dumps.
+        Write the frequency domain field dumps with the results so far, at the next
+        timestep a running simulation reaches, e.g. from another thread while
+        :meth:`Run` runs. They are written again, to the same files, at the end.
 
-        See also :func:`FDDumpPending`.
+        Creating the file ``DUMP_FD`` in `sim_path` does the same, and openEMS removes
+        it once the dumps are written. Read them, e.g. for an NF2FF, in another
+        process: HDF5 is not thread-safe, and openEMS may still write its time domain
+        dumps.
+
+        See Also
+        --------
+        FDDumpPending
         """
         self.thisptr.RequestFDDump()
 
     def FDDumpPending(self) -> bool:
         """
-        Whether a dump asked for by :func:`RequestFDDump` is not written yet.
+        Whether a dump asked for by :meth:`RequestFDDump` is not written yet.
+
+        Returns
+        -------
+        bool
         """
         return self.thisptr.FDDumpPending()
 
     def Write2XML(self, file: str) -> bool:
         """
-        Write the openEMS FDTD setup and CSX data into an \*.xml file.
-        Can be run by the standalone openEMS binary.
+        Write the setup and the structure to an XML file, which the ``openEMS``
+        program can run.
 
-        :param file: xml file name
+        Parameters
+        ----------
+        file : str
+            Name of the XML file.
+
+        Returns
+        -------
+        bool
+            True on success.
         """
         return self.thisptr.Write2XML(file.encode('UTF-8'))
 
     def ReadFromXML(self, file: str) -> bool:
         """
-        Read the openEMS FDTD setup and CSX data from an \*.xml file.
-        Warning: Will call reset before reading the file!
+        Read the setup and the structure from an XML file. Everything set before is
+        reset first.
 
-        :param file: xml file name
+        Parameters
+        ----------
+        file : str
+            Name of the XML file.
+
+        Returns
+        -------
+        bool
+            True on success.
         """
         # resets first, which destroys the structure and invalidates its wrapper
         self.__CSX = None

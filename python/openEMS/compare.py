@@ -203,6 +203,15 @@ def compare_sim_results(path_a: 'PathLike', path_b: 'PathLike') -> List[Tuple[st
 
 
 def main(argv: Optional[Sequence[str]]=None) -> int:
+    """
+    Compare two simulation folders given on the command line and print the
+    deviations, see :func:`compare_sim_results`.
+
+    Parameters
+    ----------
+    argv : list of str, optional
+        Command line arguments, default those of the process.
+    """
     parser = argparse.ArgumentParser(prog='python -m openEMS.compare',
                                      description='Compare the probe files and field dumps of two openEMS runs.')
     parser.add_argument('path_a', help='reference simulation folder')
