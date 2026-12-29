@@ -27,7 +27,9 @@
 */
 
 #include "FDTD/excitation.h"
+#include "FDTD/extensions/operator_ext_conductingsheet.h"
 #include "FDTD/extensions/operator_ext_excitation.h"
+#include "FDTD/extensions/operator_ext_surfaceimpedance.h"
 #include "FDTD/operator.h"
 #include "FDTD/operator_cylinder.h"
 #include "FDTD/surface_snap.h"
@@ -39,6 +41,7 @@
 #include "CSPrimCylinder.h"
 #include "CSPrimLinPoly.h"
 #include "CSPrimMultiBox.h"
+#include "CSPrimRotPoly.h"
 #include "CSPrimSphere.h"
 #include "CSPrimWire.h"
 #include "CSPropConductingSheet.h"
@@ -47,6 +50,7 @@
 #include "CSPropMetal.h"
 #include "CSTransform.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <iostream>
@@ -54,6 +58,7 @@
 #include <memory>
 #include <random>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -273,6 +278,11 @@ static std::unique_ptr<Operator> Setup(Model& m, Excitation& exc, bool seamless)
 	op->SetEngineType(Engine_Types::BASIC);
 	op->SetSeamlessMetal(seamless);
 	op->AddExtension(new Operator_Ext_Excitation(op.get()));
+	if (m.csx.GetQtyPropertyType(CSProperties::CONDUCTINGSHEET)>0)
+	{
+		op->AddExtension(new Operator_Ext_SurfaceImpedance(op.get(), 1e9));
+		op->AddExtension(new Operator_Ext_ConductingSheet(op.get(), 1e9));
+	}
 	op->SetGeometryCSX(&m.csx);
 	if (op->CalcECOperator()!=0)
 	{
@@ -1024,6 +1034,243 @@ static void TestCylindrical()
 	}
 }
 
+static CSPropConductingSheet* Sheet(Model& m, double conductivity, bool seamless=true)
+{
+	CSPropConductingSheet* prop = new CSPropConductingSheet(m.csx.GetParameterSet());
+	m.csx.AddProperty(prop);
+	prop->SetConductivity(conductivity);
+	prop->SetThickness(1e-5);
+	prop->SetSeamless(seamless);
+	return prop;
+}
+
+// all coefficients of the electric field; every film has to give some of them, a trace may be covered
+static std::vector<FDTD_FLOAT> Coefficients(Model& m, const std::string& what)
+{
+	std::vector<FDTD_FLOAT> c;
+	Excitation exc;
+	const std::unique_ptr<Operator> op = Setup(m, exc, true);
+	unsigned int p[3];
+	for (p[0]=0; op && (p[0]<m.lines[0].size()); ++p[0])
+		for (p[1]=0; p[1]+m.closed<m.lines[1].size(); ++p[1])
+			for (p[2]=0; p[2]<m.lines[2].size(); ++p[2])
+				for (int n=0; n<3; ++n)
+				{
+					c.push_back(op->GetVV(n, p[0], p[1], p[2]));
+					c.push_back(op->GetVI(n, p[0], p[1], p[2]));
+				}
+	for (CSPrimitives* prim : m.csx.GetAllPrimitives())
+		check(prim->GetPrimitiveUsed() || (prim->GetPriority()<3), what + ": a film is unused");
+	return c;
+}
+
+// two flat conductors in one place: the one with the higher priority gets the mesh faces and edges. The coefficients are the
+// same, bit by bit, as with shapes that do not overlap
+static void TestSheetPriority()
+{
+	const double A = 2*PI/36;        // an angle of the cylindrical mesh; its lines are at 0.1+i*A
+	typedef std::vector<std::array<double,6> > Shapes;
+	struct Case
+	{
+		const char* what;
+		bool polarMesh, polar;       // the mesh and the shapes
+		Shapes trace, film, other;   // with the priorities 2, 3 and 4
+		Shapes traceParts, filmParts, otherParts;      // the same without an overlap
+	};
+	const std::vector<Case> cases = {
+		{"a film as wide as the trace", false, false, {{{-3, 3, 0, 0, -6, 6}}}, {{{-3, 3, 0, 0, -1.8, 2.3}}}, {},
+			{{{-3, 3, 0, 0, -6, -2}}, {{-3, 3, 0, 0, 2, 6}}}, {{{-3, 3, 0, 0, -2, 2}}}, {}},
+		{"a pad in a cell", false, false, {{{0, 1, 0, 0, -6, 6}}}, {{{0.3, 0.7, 0, 0, 0.2, 0.8}}}, {},
+			{{{0, 1, 0, 0, -6, 0}}, {{0, 1, 0, 0, 1, 6}}}, {{{0, 1, 0, 0, 0, 1}}}, {}},
+		{"only a line itself", false, false, {{{0, 1, 0, 0, -6, 6}}}, {{{0.2, 0.8, 0, 0, -2, 2}}}, {},
+			{{{0, 1, 0, 0, -6, -2}}, {{0, 1, 0, 0, 2, 6}}}, {{{0, 1, 0, 0, -2, 2}}}, {}},
+		{"two on a strip", false, false, {{{-3.15, -2.85, 0, 0, -6, 6}}}, {{{-3.15, -2.85, 0, 0, -3.6, 0.4}}}, {{{-3.15, -2.85, 0, 0, -1.2, 3.4}}},
+			{{{-3.15, -2.85, 0, 0, -6, -4}}, {{-3.15, -2.85, 0, 0, 3, 6}}}, {{{-3.15, -2.85, 0, 0, -4, -1}}}, {{{-3.15, -2.85, 0, 0, -1, 3}}}},
+		{"on a strip along x", false, false, {{{-6, 6, 0, 0, 1.85, 2.15}}}, {{{-1.7, 3.2, 0, 0, 1.85, 2.15}}}, {},
+			{{{-6, -2, 0, 0, 1.85, 2.15}}, {{3, 6, 0, 0, 1.85, 2.15}}}, {{{-2, 3, 0, 0, 1.85, 2.15}}}, {}},
+		{"on a strip along y", false, false, {{{0, 0, -6, 6, 1.85, 2.15}}}, {{{0, 0, -1.7, 3.2, 1.85, 2.15}}}, {},
+			{{{0, 0, -6, -2, 1.85, 2.15}}, {{0, 0, 3, 6, 1.85, 2.15}}}, {{{0, 0, -2, 3, 1.85, 2.15}}}, {}},
+		{"a strip over the middle of cells", false, false, {{{0.1, 0.7, 0, 0, -6, 6}}}, {}, {},
+			{{{-0.3, 0.3, 0, 0, -6, 6}}}, {}, {}},
+		// on a cylindrical mesh
+		{"on a strip along alpha", true, true, {{{5, 5, 0.1+3*A, 0.1+33*A, -0.15, 0.15}}}, {{{5, 5, 0.1+10*A, 0.1+20*A, -0.15, 0.15}}}, {},
+			{{{5, 5, 0.1+3*A, 0.1+10*A, -0.15, 0.15}}, {{5, 5, 0.1+20*A, 0.1+33*A, -0.15, 0.15}}}, {{{5, 5, 0.1+10*A, 0.1+20*A, -0.15, 0.15}}}, {}},
+		{"on a strip along r", true, true, {{{2, 10, 0.1+6*A, 0.1+6*A, -0.15, 0.15}}}, {{{4, 8, 0.1+6*A, 0.1+6*A, -0.15, 0.15}}}, {},
+			{{{2, 4, 0.1+6*A, 0.1+6*A, -0.15, 0.15}}, {{8, 10, 0.1+6*A, 0.1+6*A, -0.15, 0.15}}}, {{{4, 8, 0.1+6*A, 0.1+6*A, -0.15, 0.15}}}, {}},
+		{"straight strips past the axis", true, false, {{{5, 5, -6, 6, -0.15, 0.15}}}, {}, {{{5, 5, -6, 6, -0.15, 0.15}}},
+			{}, {}, {{{5, 5, -6, 6, -0.15, 0.15}}}}};
+	for (const Case& c : cases)
+		for (int kind=0; kind<4; ++kind)       // a trace of metal or copper, a film that is snapped by itself or not
+		{
+			const std::string what = std::string("two sheets, ") + c.what + ((kind & 1) ? ", copper" : ", metal") + ((kind & 2) ? ", a seamless film" : "");
+			std::vector<FDTD_FLOAT> result[2];
+			for (int k=0; k<2; ++k)
+			{
+				Model m = c.polarMesh ? Model(36, 2, 0.1) : Model();
+				CSProperties* props[3] = {m.metal, Sheet(m, 1e3, k || (kind & 2)), Sheet(m, 4e3, k || (kind & 2))};
+				if (kind & 1)
+					props[0] = Sheet(m, 5.8e7);
+				const Shapes* shapes = k ? &c.traceParts : &c.trace;
+				for (int i=0; i<3; ++i)
+					for (const std::array<double,6>& s : shapes[i])
+					{
+						m.Box(props[i], 2+i, s[0], s[1], s[2], s[3], s[4], s[5]);
+						props[i]->GetPrimitive(props[i]->GetQtyPrimitives()-1)->SetCoordinateSystem(c.polar ? CYLINDRICAL : CARTESIAN);
+					}
+				result[k] = Coefficients(m, what);
+			}
+			check(result[0]==result[1], what);
+		}
+
+	// what is not a conducting sheet does not take a face or an edge: metal off the mesh lines, a dielectric, a film below
+	for (double w : {0.15, 3.0})
+	{
+		std::vector<FDTD_FLOAT> result[4];
+		for (int k=0; k<((w<1) ? 3 : 4); ++k)
+		{
+			Model m;
+			m.Box(Sheet(m, 5.8e7), 2, -w, w, 0, 0, -6, 6);
+			m.metal->SetSeamless(false);
+			CSProperties* above[4] = {NULL, m.metal, m.diel, Sheet(m, 1e3)};
+			if (k)
+				m.Box(above[k], (k==3) ? 1 : 3, (k==1) ? 0.02 : -0.2, 0.98, 0, 0, 0.02, 0.98);
+			Excitation exc;
+			const std::unique_ptr<Operator> op = Setup(m, exc, true);
+			for (unsigned int i=0; op && (i<3*N*N); ++i)
+				result[k].push_back(op->GetVI(i%3, i/3/N, 12, i/3%N));
+			check(result[k]==result[0], "a trace and other sheets " + std::to_string(w) + ", " + std::to_string(k));
+		}
+	}
+
+	// a thin wire makes no hole in a plate that it wins over, a thin dielectric is no wire
+	for (bool copper : {false, true})
+	{
+		Model m;
+		CSProperties* prop = copper ? (CSProperties*)Sheet(m, 0) : m.metal;
+		m.Box(prop, 1, 0, 1, 0, 0, -4, 4);
+		const EdgeSet plate = PecEdges(m);
+		const double axis[2][6] = {{0.5, 0.5, -1, 3, 0.5, 0.5}, {2.5, 2.5, -1, 3, 0.5, 0.5}};
+		Cylinder(m, prop, 2, axis[0], 0.1);
+		Cylinder(m, m.diel, 0, axis[1], 0.1);
+		const EdgeSet both = PecEdges(m);
+		check((both.size()==plate.size()+4) && std::includes(both.begin(), both.end(), plate.begin(), plate.end()), "a wire on a plate");
+	}
+	// a film across a wire does not take its edge there, also if it is off the mesh lines
+	for (bool copper : {false, true})
+	{
+		std::vector<FDTD_FLOAT> result[2];
+		for (int k=0; k<2; ++k)
+		{
+			Model m;
+			m.Box(copper ? (CSProperties*)Sheet(m, 5.8e7) : m.metal, 2, 2.95, 3.05, -4, 4, -0.05, 0.05);
+			m.Box(Sheet(m, 1e3), 3, 0, 6, k ? 1 : 1.5, k ? 1 : 1.5, -3, 3);
+			result[k] = Coefficients(m, "a wire through a film");
+		}
+		check(result[0]==result[1], "a wire through a film");
+	}
+	// a conductor that is meshed elsewhere has no faces and no surfaces here, only a conducting sheet on it has
+	for (bool film : {false, true})
+	{
+		Model m, bare;
+		m.Box(m.metal, 1, -4, 4, 0, 0, -4, 4);
+		m.Box(m.metal, 1, -4, 4, 5, 8, -4, 4);
+		CSProperties* sheet = Sheet(m, 1e3);
+		m.Box(sheet, film ? 2 : 0, -1, 2, 0, 0, -1, 2);
+		m.Box(sheet, 0, -4, 4, -8, -5, -4, 4);
+		m.Box(m.metal, 1, -4, 4, -4.7, -4.7, -4, 4);
+		m.csx.Update();
+		m.snap.reset(new SurfaceSnap(&m.csx, m.lines, 2));
+		m.snap->Run({sheet->GetPrimitive(1)}, true, m.metal->GetAllPrimitives());
+		bare.Box(bare.metal, 0, -4, 4, -8, -5, -4, 4);
+		if (film)
+			bare.Box(bare.metal, 0, -1, 2, 0, 0, -1, 2);
+		bare.Snap();
+		check((m.Edges()==bare.Edges()) && Near(m.GetArea(0).all, bare.GetArea(0).all)
+			  && Near(m.GetArea(0, sheet->GetPrimitive(1)).all, bare.GetArea(0, bare.metal->GetPrimitive(0)).all), "a conductor that is meshed elsewhere " + std::to_string(film));
+	}
+	// a wire goes on in the metal of another one, on the next mesh line
+	Model wires;
+	wires.Box(wires.metal, 1, 0.43, 0.47, -0.02, 0.02, -4, 4);
+	wires.Box(wires.metal, 2, 0.42, 0.9, -0.05, 0.05, 0, 4);
+	EdgeSet lines = Line(0, 0, -4, 4);
+	for (const auto& e : Line(1, 0, 0, 4))
+		lines.insert(e);
+	check(PecEdges(wires)==lines, "a wire in another one");
+
+	// a sheet around a body that wins over it stays, wherever the triangles of both begin
+	Model around(36, 2, 0.1), bare(36, 2, 0.1);
+	for (Model* m : {&around, &bare})
+		PolarBox(*m, m->metal, 1, 5, 5, 0.1+3*A, 0.1+20*A, -6, 6);
+	PolarBox(around, around.diel, 2, 2, 5, 0.1+1.3*A, 0.1+30.1*A, -8, 8);
+	check(PolarEdges(around)==PolarEdges(bare), "a sheet around a body");
+	// a round body is the same a hair beside the z axis: no other surface is taken for one around the axis
+	for (bool polar : {false, true})
+		for (const std::string what : {"cylinder", "cone", "plate"})
+		{
+			EdgeSet edges[2];
+			for (int k=0; k<2; ++k)
+			{
+				Model m = polar ? Model(36, 2, 0.1) : Model();
+				const double axis[6] = {0, 0, 0, 0, -6.2, 8.2};
+				if (what=="cone")
+				{
+					CSPrimRotPoly* body = new CSPrimRotPoly(m.csx.GetParameterSet(), m.metal);
+					for (double x : {-6.2, 0.0, 8.2, 8.5003, -6.2, 8.4999})   // z and r
+						body->AddCoord(x);
+					body->SetNormDir(1);
+					body->SetRotAxisDir(2);
+					body->SetCoordinateSystem(CARTESIAN);
+				}
+				else if (what=="plate")       // a triangle, with its corners on a circle
+				{
+					CSPrimPolygon* plate = new CSPrimPolygon(m.csx.GetParameterSet(), m.metal);
+					const double c[3][2] = {{9, 0.6}, {-std::hypot(9, 0.6), 0}, {9, -0.6}};
+					for (const double* p : c)
+					{
+						plate->AddCoord(p[0]);
+						plate->AddCoord(p[1]);
+					}
+					plate->SetNormDir(2);
+					plate->SetElevation(3);
+					plate->SetCoordinateSystem(CARTESIAN);
+				}
+				else
+					Cylinder(m, m.metal, 1, axis, 5.51);
+				const double shift[3] = {k*1e-6, 0, 0};
+				m.metal->GetPrimitive(0)->GetTransform()->Translate(shift);
+				edges[k] = polar ? PolarEdges(m) : PecEdges(m);
+			}
+			check(!edges[0].empty() && (edges[0]==edges[1]), "a " + what + " beside the axis" + (polar ? ", cylindrical mesh" : ""));
+		}
+	// a flat arc in a tilted plane
+	std::vector<FDTD_FLOAT> tilted[2];
+	for (int k=0; k<2; ++k)
+	{
+		Model m;
+		for (int i=k; i<2; ++i)
+		{
+			CSPrimBox* arc = PolarBox(m, i ? Sheet(m, 1e3) : m.metal, 2+i, 4.85, 5.15, 0.3, 2.3, 0, 0);
+			arc->SetCoordinateSystem(CYLINDRICAL);
+			arc->GetTransform()->RotateX(0.5);
+		}
+		tilted[k] = Coefficients(m, "tilted arcs");
+	}
+	check(tilted[0]==tilted[1], "tilted arcs");
+	// a line has no surface
+	std::ostringstream text;
+	std::streambuf* const old = std::cerr.rdbuf(text.rdbuf());
+	Model line;
+	CSPrimCurve* curve = new CSPrimCurve(line.csx.GetParameterSet(), line.metal);
+	for (double z : {-3, 3})
+	{
+		double p[3] = {0, 0, z};
+		curve->AddPoint(p);
+	}
+	const bool same = PecEdges(line)==Line(0, 0, -3, 3);
+	std::cerr.rdbuf(old);
+	check(same && (text.str().find("no surface to snap")==std::string::npos), "a line is no sheet");
+}
+
 int main()
 {
 	TestCylindrical();
@@ -1033,6 +1280,7 @@ int main()
 	TestSource();
 	TestUnused();
 	TestNoStrayEdges();
+	TestSheetPriority();
 
 	// a plate from x0 to x1, cut out of the metal by a box of a higher priority or not: both sides go to
 	// the nearest planes
