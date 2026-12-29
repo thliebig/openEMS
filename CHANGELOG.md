@@ -126,6 +126,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   port without `ut_inc`, `ut_ref`, `it_inc` and `it_ref`.
 - Python: coaxial, stripline and CPW ports had no `u_time` and `i_time`, unlike
   the other ports.
+- Python: a curve port ignored `ref_plane_shift` without the warning it meant to
+  give.
 - Python: `automesh.mesh_combine()`, also behind the `mesh` argument of the
   mesh hints, added mesh lines given as numpy arrays element by element, and
   sorted with `sort=False`.

@@ -18,6 +18,7 @@
 from __future__ import absolute_import
 
 import os
+import warnings
 import numpy as np
 
 from typing import TYPE_CHECKING, Optional, Sequence, List, Union
@@ -405,8 +406,6 @@ class LumpedPort(Port):
         """
         if ref_impedance is None:
             self.Z_ref = self.R
-        if ref_plane_shift is not None:
-            Warning('A lumped port does not support a reference plane shift! Ignoring...')
         super(LumpedPort, self).CalcPort(sim_path, freq, ref_impedance, ref_plane_shift, signal_type)
 
 class MSLPort(Port):
@@ -1588,6 +1587,6 @@ class CurvePort(Port):
         if ref_impedance is None:
             self.Z_ref = self.R
         if ref_plane_shift is not None:
-            Warning('CurvePort does not support a reference plane shift; ignoring')
+            warnings.warn('CurvePort does not support a reference plane shift, ignoring it', stacklevel=2)
         super(CurvePort, self).CalcPort(sim_path, freq, ref_impedance, None, signal_type)
 

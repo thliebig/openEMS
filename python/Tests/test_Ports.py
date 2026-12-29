@@ -173,6 +173,14 @@ class Test_CalcPort_Results(unittest.TestCase):
             port.uf_inc
         self.assertFalse(hasattr(port, 'beta'))    # a lumped port never has one
 
+    def test_curve_port_warns_about_a_reference_plane_shift(self):
+        with tempfile.TemporaryDirectory() as sim_path:
+            port = CurvePort(_make_csx(), 1, 50, [0, 0, -1], [0, 0, 1])
+            for fn in port.U_filenames + port.I_filenames:
+                np.savetxt(os.path.join(sim_path, fn), [[0, 1], [1e-12, 1]])
+            with self.assertWarnsRegex(UserWarning, 'reference plane shift'):
+                port.CalcPort(sim_path, [1e9], ref_plane_shift=1)
+
     def test_line_ports(self):
         line = dict(start=[0, -3, 0], stop=[100, 3, 0], prop_dir='x', excite=1)
         makers = {
