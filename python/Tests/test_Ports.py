@@ -195,6 +195,8 @@ class Test_CalcPort_Results(unittest.TestCase):
             LumpedPort(csx, 1, -50, [0, 0, -1], [0, 0, 1], 'z')
         with self.assertRaisesRegex(ValueError, r"differ in p_dir='x'"):
             LumpedPort(csx, 2, 50, [0, 0, -1], [0, 0, 1], 'x')
+        with self.assertRaisesRegex(ValueError, r'excite_type must be 0..3, got 7'):
+            CircWGPort(csx, 4, [-10, -10, 0], [10, 10, 5], 'z', 10e-3, 'TE11', excite_type=7)
         with self.assertRaisesRegex(ValueError, r"one of TE01, .*got 'TE44'"):
             CircWGPort(csx, 3, [-10, -10, 0], [10, 10, 5], 'z', 10e-3, 'TE44')
 

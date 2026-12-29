@@ -123,6 +123,10 @@ to what a user notices, in a few lines; the details belong in the commit.
   i.e. everything but boxes and points, and those with a transform.
 - Python: `Run()` rejects abbreviated option names, e.g. `verbos=1`.
 - Python: `Run()` creates `sim_path` with its missing parent folders.
+- Python: solver, far field and SAR settings that were silently ignored or
+  replaced, e.g. `TimeStepFactor=2`, `EndCriteria=-40` or an unknown SAR
+  `method`, raise a `ValueError`. An over sampling of 0 and a sine of 0 Hz
+  ended the interpreter.
 
 ### Fixed
 

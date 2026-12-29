@@ -64,8 +64,9 @@ cdef class SAR_Calculation:
         """
         if mass is not None:
             self.SetAveragingMass(mass)
-        if method is not None:
-            self.SetAveragingMethod(method)
+        if method is not None and not self.SetAveragingMethod(method):
+            raise ValueError("SAR_Calculation: method must be 'SIMPLE', 'IEEE_C95_3' or 'IEEE_62704', "
+                             "got {!r}".format(method))
         for level in (verbose, debug):   # two names for the same
             if level is not None:
                 self.SetDebugLevel(int(level))

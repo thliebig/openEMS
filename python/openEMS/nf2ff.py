@@ -104,6 +104,10 @@ class nf2ff:
             self.mirror = mirror
             if len(self.mirror)!=6:
                 raise ValueError('nf2ff: mirror needs 6 entries (xmin, xmax, ymin, ymax, zmin, zmax), got {!r}'.format(mirror))
+            if any(m not in (0, 1, 2) for m in self.mirror):
+                raise ValueError('nf2ff: mirror entries must be 0 (none), 1 (PEC) or 2 (PMC), got {!r}'.format(mirror))
+        if over_sampling is not None and not over_sampling >= 1:
+            raise ValueError('nf2ff: over_sampling must be at least 1, got {!r}'.format(over_sampling))
 
         self.dump_type = 0  # default Et/Ht
         self.dump_mode = 1  # default cell interpolated
@@ -206,6 +210,8 @@ class nf2ff:
             D_dBi = 10*np.log10(result.Dmax[0])                  # at the 1st frequency
             pattern = result.E_norm[0][:, 0]                     # over theta, at phi=0
         """
+        if np.shape(center) != (3,):
+            raise ValueError('CalcNF2FF: center needs 3 coordinates, got {!r}'.format(center))
         if np.isscalar(freq):
             freq = [freq]
         self.freq  = freq

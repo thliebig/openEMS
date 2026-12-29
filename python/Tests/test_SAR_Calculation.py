@@ -31,6 +31,11 @@ class Test_Constructor(unittest.TestCase):
             SAR_Calculation(badkwarg=1)
         self.assertIn('badkwarg', str(ctx.exception))
 
+    def test_unknown_method_raises(self):
+        # it calculated with SIMPLE instead
+        with self.assertRaisesRegex(ValueError, "'IEEE_62704-1'"):
+            SAR_Calculation(method='IEEE_62704-1')
+
     def test_all_known_kwargs_accepted(self):
         SAR_Calculation(mass=10.0, method='SIMPLE', verbose=1,
                         autoRange=30.0, EnableCubeStats=True)

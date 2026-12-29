@@ -221,6 +221,28 @@ class Test_ExcitationMaxFreq(unittest.TestCase):
                 self.assertEqual(float(f_max), fmax)
 
 
+class Test_InvalidSettings(unittest.TestCase):
+    def test_solver_settings(self):
+        # these were ignored, or ended the interpreter in Run()
+        fdtd = openEMS()
+        for setter, value in (('SetOverSampling', 0), ('SetSinusExcite', 0), ('SetTimeStepFactor', 2),
+                              ('SetTimeStepFactor', 0), ('SetTimeStepMethod', 7), ('SetEndCriteria', -40),
+                              ('SetMaxTime', -1e-9), ('SetTimeStep', -1e-12)):
+            with self.subTest(setter, value=value), self.assertRaisesRegex(ValueError, setter):
+                getattr(fdtd, setter)(value)
+        self.assertEqual(repr(fdtd), 'openEMS()')
+
+    def test_far_field(self):
+        fdtd = openEMS()
+        fdtd.SetCSX(_make_csx_with_grid())
+        for name, value in (('over_sampling', 0), ('mirror', [0, 0, 0, 0, 3, 0])):
+            with self.subTest(name), self.assertRaisesRegex(ValueError, name):
+                fdtd.CreateNF2FFBox(start=[0, 0, 0], stop=[1, 1, 1], **{name: value})
+        box = fdtd.CreateNF2FFBox(start=[0, 0, 0], stop=[1, 1, 1])
+        with self.assertRaisesRegex(ValueError, 'center'):
+            box.CalcNF2FF('.', 1e9, 0, 0, center=[0, 0])
+
+
 class Test_Repr(unittest.TestCase):
     def test_settings_are_those_in_use(self):
         self.assertEqual(repr(openEMS()), 'openEMS()')

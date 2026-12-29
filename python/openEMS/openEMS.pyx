@@ -226,6 +226,8 @@ cdef class openEMS:
             the next), default 1e-6 (-60 dB). 1e-4 or less is recommended, 0 runs
             all timesteps.
         """
+        if not val >= 0:
+            raise ValueError('SetEndCriteria: must be a fraction of the energy, 0 or positive, got {!r}'.format(val))
         self.thisptr.SetEndCriteria(val)
 
     def SetOverSampling(self, val: int) -> None:
@@ -242,6 +244,8 @@ cdef class openEMS:
         val : int
             Multiple of the Nyquist rate, default 4.
         """
+        if not val >= 1:
+            raise ValueError('SetOverSampling: must be at least 1, got {!r}'.format(val))
         self.thisptr.SetOverSampling(val)
 
     def SetCellConstantMaterial(self, val: bool | int) -> None:
@@ -347,6 +351,8 @@ cdef class openEMS:
             1 the CFL criterion, 3 the criterion of Rennings (default), which allows a
             larger timestep.
         """
+        if not val in (1, 3):
+            raise ValueError('SetTimeStepMethod: must be 1 or 3, got {!r}'.format(val))
         self.thisptr.SetTimeStepMethod(val)
 
     def SetTimeStep(self, val: float) -> None:
@@ -361,6 +367,8 @@ cdef class openEMS:
         val : float
             Timestep in s.
         """
+        if not val >= 0:
+            raise ValueError('SetTimeStep: must be 0 or positive, in s, got {!r}'.format(val))
         self.thisptr.SetTimeStep(val)
 
     def SetTimeStepFactor(self, val: float) -> None:
@@ -372,6 +380,8 @@ cdef class openEMS:
         val : float
             Factor, ``0 < val <= 1``.
         """
+        if not 0 < val <= 1:
+            raise ValueError('SetTimeStepFactor: must be 0 < val <= 1, got {!r}'.format(val))
         self.thisptr.SetTimeStepFactor(val)
 
     def SetMaxTime(self, val: float) -> None:
@@ -389,6 +399,8 @@ cdef class openEMS:
         val : float
             Simulated time in s.
         """
+        if not val >= 0:
+            raise ValueError('SetMaxTime: must be 0 or positive, in s, got {!r}'.format(val))
         self.thisptr.SetMaxTime(val)
 
     def SetGaussExcite(self, f0: float, fc: float, dc_free: bool | int=False) -> None:
@@ -427,6 +439,8 @@ cdef class openEMS:
         f0 : float
             Frequency in Hz.
         """
+        if not f0 > 0:
+            raise ValueError('SetSinusExcite: f0 must be positive, in Hz, got {!r}'.format(f0))
         self.thisptr.SetSinusExcite(f0)
 
     def SetDiracExcite(self, f_max: float) -> None:

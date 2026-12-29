@@ -702,6 +702,9 @@ class WaveguidePort(Port):
         elif local_origin is not None:
             local_origin = np.array(local_origin, dtype=float)
 
+        if excite_type not in [0,1,2,3]:
+            raise ValueError('port {}: excite_type must be 0..3, got {!r}'.format(port_nr, excite_type))
+
         use_function_expr = (self.E_func is not None) and (self.H_func is not None)
         if use_function_expr:
             if not isinstance(self.E_func, (list, tuple, np.ndarray)):
@@ -724,17 +727,13 @@ class WaveguidePort(Port):
                 if excite_type in [0,1]:
                     exc.SetWeightFile(self.E_file)
                 # H-field (TM case)
-                elif excite_type in [2,3]:
-                    exc.SetWeightFile(self.H_file)
                 else:
-                    raise ValueError('port {}: excite_type must be 0..3, got {!r}'.format(port_nr, excite_type))
+                    exc.SetWeightFile(self.H_file)
             else:
                 if excite_type in [0,1]:
                     exc.SetWeightFunction([str(x) for x in self.E_func])
-                elif excite_type in [2,3]:
-                    exc.SetWeightFunction([str(x) for x in self.H_func])
                 else:
-                    raise ValueError('port {}: excite_type must be 0..3, got {!r}'.format(port_nr, excite_type))
+                    exc.SetWeightFunction([str(x) for x in self.H_func])
 
             # For the mode file to be used correctly, the direction of
             # propagation has to be explicitly set.
