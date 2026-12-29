@@ -158,6 +158,14 @@ class Test_Metadata(_TempFile):
             self.assertEqual(dump.GetDumpTypeName(), 'E-field (FD)')
             np.testing.assert_allclose(dump.frequencies, [1e9])
 
+    def test_fd_dump_as_openems_writes_it(self):
+        # openEMS stores the field only, not the 10 of a frequency domain dump
+        _write_fd_vector(self.path)
+        with h5py.File(self.path, 'a') as h5:
+            h5.attrs['dump_type'] = 0
+        with HDF5Dump(self.path) as dump:
+            self.assertEqual(dump.GetDumpTypeName(), 'E-field (FD)')
+
     def test_legacy_shape_is_reported_in_logical_order(self):
         _write_fd_vector(self.path, legacy=True)
         with HDF5Dump(self.path) as dump:

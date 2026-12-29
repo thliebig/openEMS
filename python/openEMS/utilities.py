@@ -308,15 +308,12 @@ class HDF5Dump:
                    1: ('rho', 'alpha', 'z'),      # cylindrical
                    2: ('r', 'theta', 'phi')}      # spherical (NF2FF)
 
-    # dump_type attribute --> human readable name
-    _DUMP_TYPE_NAMES = {  0: 'E-field (TD)',      10: 'E-field (FD)',
-                          1: 'H-field (TD)',      11: 'H-field (FD)',
-                          2: 'J-field (TD)',      12: 'J-field (FD)',
-                          3: 'rot(H)-field (TD)', 13: 'rot(H)-field (FD)',
-                          4: 'D-field (TD)',      14: 'D-field (FD)',
-                          5: 'B-field (TD)',      15: 'B-field (FD)',
-                         20: 'local SAR',         21: '1g averaged SAR',
-                         22: '10g averaged SAR',  29: 'raw SAR data'}
+    # dump_type attribute --> human readable name. The fields are written without
+    # the 10 of a frequency domain dump type: the file's content tells the domain
+    _FIELD_NAMES = {0: 'E-field', 1: 'H-field', 2: 'J-field', 3: 'rot(H)-field',
+                    4: 'D-field', 5: 'B-field'}
+    _DUMP_TYPE_NAMES = {20: 'local SAR', 21: '1g averaged SAR',
+                        22: '10g averaged SAR', 29: 'raw SAR data'}
 
     def __init__(self, filename: 'PathLike | h5py.File') -> None:
         self._owns_file = not isinstance(filename, h5py.File)
@@ -489,6 +486,10 @@ class HDF5Dump:
 
     def GetDumpTypeName(self) -> str:
         """Human readable name of the dump type."""
+        if self.dump_type is not None and self.dump_type < 20:
+            name = self._FIELD_NAMES.get(self.dump_type % 10)
+            if name is not None:
+                return '{} ({})'.format(name, 'FD' if self.IsFD() else 'TD')
         return self._DUMP_TYPE_NAMES.get(self.dump_type, 'unknown dump type')
 
     def IsTD(self) -> bool:
