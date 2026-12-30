@@ -18,7 +18,7 @@
 #ifndef ENGINE_EXT_MUR_ABC_H
 #define ENGINE_EXT_MUR_ABC_H
 
-#include "engine_extension.h"
+#include "engine_ext_wall_abc.h"
 #include "FDTD/engine.h"
 #include "FDTD/operator.h"
 #include "engine_extension_dispatcher.h"
@@ -26,13 +26,11 @@
 
 class Operator_Ext_Mur_ABC;
 
-class Engine_Ext_Mur_ABC : public Engine_Extension
+class Engine_Ext_Mur_ABC : public Engine_Ext_Wall_ABC
 {
 public:
 	Engine_Ext_Mur_ABC(Operator_Ext_Mur_ABC* op_ext);
 	virtual ~Engine_Ext_Mur_ABC();
-
-	virtual void SetNumberOfThreads(int nrThread);
 
 	virtual void DoPreVoltageUpdates() {Engine_Ext_Mur_ABC::DoPreVoltageUpdates(0);}
 	virtual void DoPreVoltageUpdates(int threadID);
@@ -44,36 +42,19 @@ public:
 	//! The ABC is switched off until this timestep, if an excitation lies on its plane
 	unsigned int GetStartTimestep() const {return m_start_TS;}
 
-	//! The box hooks need the boundary line and the line inward of it in one box, which the blocked plans guarantee
-	virtual bool SupportsBoxes() const {return true;}
 	virtual void DoPreVoltageUpdatesBox(const Engine_Box& box, unsigned int ts);
 	virtual void DoPostVoltageUpdatesBox(const Engine_Box& box, unsigned int ts);
 	virtual void Apply2VoltagesBox(const Engine_Box& box, unsigned int ts);
 
 protected:
-	//! the cells [i0, i1) x [j0, j1) of the plane: hook 0 pre, 1 post, 2 apply
+	//! the cells \a part of the plane: hook 0 pre, 1 post, 2 apply
 	template <typename EngType>
-	void PlaneImpl(EngType* eng, int hook, unsigned int i0, unsigned int i1, unsigned int j0, unsigned int j1);
-	//! the lines of thread \a threadID
-	template <typename EngType>
-	void FlatImpl(EngType* eng, int hook, int threadID);
-	//! the part of the plane in \a box at timestep \a ts
-	template <typename EngType>
-	void BoxImpl(EngType* eng, int hook, const Engine_Box* box, unsigned int ts);
+	void PlaneImpl(EngType* eng, int hook, const Part& part);
 
 	Operator_Ext_Mur_ABC* m_Op_mur;
 
-	inline bool IsActive() {if (m_Eng->GetNumberOfTimesteps()<m_start_TS) return false; return true;}
+	bool IsActive(unsigned int ts) const {return ts>=m_start_TS;}
 	unsigned int m_start_TS;
-
-	// See detailed comments in operator_ext_mur_abc.h, not repeated here.
-	int m_ny, m_nyP, m_nyPP;
-	unsigned int m_LineNr;
-	int m_LineNr_Shift;
-	unsigned int m_numLines[2];
-
-	std::vector<unsigned int> m_start;
-	std::vector<unsigned int> m_numX;
 
 	ArrayLib::ArrayIJ<FDTD_FLOAT>& m_Mur_Coeff_nyP;
 	ArrayLib::ArrayIJ<FDTD_FLOAT>& m_Mur_Coeff_nyPP;

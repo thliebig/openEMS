@@ -19,30 +19,19 @@
 #include "operator_ext_mur_abc.h"
 #include "FDTD/engine.h"
 #include "FDTD/engine_sse.h"
-#include "tools/useful.h"
-
-#include <algorithm>
-#include <stdexcept>
 #include "operator_ext_excitation.h"
 
 using std::cerr;
 using std::endl;
 
 Engine_Ext_Mur_ABC::Engine_Ext_Mur_ABC(Operator_Ext_Mur_ABC* op_ext) :
-	Engine_Extension(op_ext),
+	Engine_Ext_Wall_ABC(op_ext),
 	m_Mur_Coeff_nyP (op_ext->m_Mur_Coeff_nyP),
 	m_Mur_Coeff_nyPP(op_ext->m_Mur_Coeff_nyPP),
 	m_volt_nyP ("volt_nyP",  op_ext->m_numLines),
 	m_volt_nyPP("volt_nyPP", op_ext->m_numLines)
 {
 	m_Op_mur = op_ext;
-	m_numLines[0] = m_Op_mur->m_numLines[0];
-	m_numLines[1] = m_Op_mur->m_numLines[1];
-	m_ny = m_Op_mur->m_ny;
-	m_nyP = m_Op_mur->m_nyP;
-	m_nyPP = m_Op_mur->m_nyPP;
-	m_LineNr = m_Op_mur->m_LineNr;
-	m_LineNr_Shift = m_Op_mur->m_LineNr_Shift;
 
 	//find if some excitation is on this mur-abc and find the max length of this excite, so that the abc can start after the excitation is done...
 	int maxDelay=-1;
@@ -64,41 +53,26 @@ Engine_Ext_Mur_ABC::Engine_Ext_Mur_ABC(Operator_Ext_Mur_ABC* op_ext) :
 		m_start_TS = maxDelay + m_Op_mur->m_Op->GetExcitationSignal()->GetLength() + 10; //give it some extra timesteps, for the excitation to travel at least one cell away
 		cerr << "Engine_Ext_Mur_ABC::Engine_Ext_Mur_ABC: Warning: Excitation inside the Mur-ABC #" <<  m_ny << "-" << (int)(m_LineNr>0) << " found!!!!  Mur-ABC will be switched on after excitation is done at " << m_start_TS << " timesteps!!! " << endl;
 	}
-
-	SetNumberOfThreads(1);
 }
 
 Engine_Ext_Mur_ABC::~Engine_Ext_Mur_ABC()
 {
 }
 
-
-void Engine_Ext_Mur_ABC::SetNumberOfThreads(int nrThread)
-{
-	Engine_Extension::SetNumberOfThreads(nrThread);
-
-	m_numX = AssignJobs2Threads(m_numLines[0],m_NrThreads,false);
-	m_start.resize(m_NrThreads,0);
-	m_start.at(0)=0;
-	for (size_t n=1; n<m_numX.size(); ++n)
-		m_start.at(n) = m_start.at(n-1) + m_numX.at(n-1);
-}
-
-
-// The cells [i0, i1) x [j0, j1) of the plane (mesh lines along nyP and nyPP): hook 0 pre, 1 post, 2 apply.
+// The cells of the plane: hook 0 pre, 1 post, 2 apply.
 // The flat hooks run it on the lines of their thread, the box hooks on the part in the box.
 template <typename EngType>
-void Engine_Ext_Mur_ABC::PlaneImpl(EngType* eng, int hook, unsigned int i0, unsigned int i1, unsigned int j0, unsigned int j1)
+void Engine_Ext_Mur_ABC::PlaneImpl(EngType* eng, int hook, const Part& part)
 {
 	// See detailed comments in operator_ext_mur_abc.h, not repeated here.
 	unsigned int pos[] = {0,0,0};
 	unsigned int pos_shift[] = {0,0,0};
 	pos[m_ny] = m_LineNr;
 	pos_shift[m_ny] = m_LineNr_Shift;
-	for (unsigned int i=i0; i<i1; ++i)
+	for (unsigned int i=part.i0; i<part.i1; ++i)
 	{
 		pos[m_nyP] = pos_shift[m_nyP] = i;
-		for (unsigned int j=j0; j<j1; ++j)
+		for (unsigned int j=part.j0; j<part.j1; ++j)
 		{
 			pos[m_nyPP] = pos_shift[m_nyPP] = j;
 			if (hook==0)
@@ -124,56 +98,38 @@ void Engine_Ext_Mur_ABC::PlaneImpl(EngType* eng, int hook, unsigned int i0, unsi
 	}
 }
 
-template <typename EngType>
-void Engine_Ext_Mur_ABC::FlatImpl(EngType* eng, int hook, int threadID)
-{
-	if (IsActive()==false) return;
-	if (m_Eng==NULL) return;
-	if (threadID>=m_NrThreads)
-		return;
-	PlaneImpl(eng, hook, m_start.at(threadID), m_start.at(threadID) + m_numX.at(threadID), 0, m_numLines[1]);
-}
-
 void Engine_Ext_Mur_ABC::DoPreVoltageUpdates(int threadID)
 {
-	ENG_DISPATCH_ARGS(FlatImpl, 0, threadID);
+	if (IsActive(m_Eng->GetNumberOfTimesteps()))
+		ENG_DISPATCH_ARGS(PlaneImpl, 0, ThreadPart(threadID));
 }
 
 void Engine_Ext_Mur_ABC::DoPostVoltageUpdates(int threadID)
 {
-	ENG_DISPATCH_ARGS(FlatImpl, 1, threadID);
+	if (IsActive(m_Eng->GetNumberOfTimesteps()))
+		ENG_DISPATCH_ARGS(PlaneImpl, 1, ThreadPart(threadID));
 }
 
 void Engine_Ext_Mur_ABC::Apply2Voltages(int threadID)
 {
-	ENG_DISPATCH_ARGS(FlatImpl, 2, threadID);
-}
-
-// The box hooks: the box must hold the line inward of the plane as well (the post
-// hook reads it after the update of the box).
-template <typename EngType>
-void Engine_Ext_Mur_ABC::BoxImpl(EngType* eng, int hook, const Engine_Box* box, unsigned int ts)
-{
-	if (ts<m_start_TS) return;
-	if ((m_LineNr<box->start[m_ny]) || (m_LineNr>=box->stop[m_ny]))
-		return;
-	if ((m_LineNr_Shift<(int)box->start[m_ny]) || (m_LineNr_Shift>=(int)box->stop[m_ny]))
-		throw std::logic_error("Engine_Ext_Mur_ABC: a box holds the Mur plane but not the line inward of it");
-	PlaneImpl(eng, hook, box->start[m_nyP], std::min(box->stop[m_nyP], m_numLines[0]),
-	          box->start[m_nyPP], std::min(box->stop[m_nyPP], m_numLines[1]));
+	if (IsActive(m_Eng->GetNumberOfTimesteps()))
+		ENG_DISPATCH_ARGS(PlaneImpl, 2, ThreadPart(threadID));
 }
 
 void Engine_Ext_Mur_ABC::DoPreVoltageUpdatesBox(const Engine_Box& box, unsigned int ts)
 {
-	ENG_DISPATCH_ARGS(BoxImpl, 0, &box, ts);
+	if (IsActive(ts))
+		ENG_DISPATCH_ARGS(PlaneImpl, 0, BoxPart(box));
 }
 
 void Engine_Ext_Mur_ABC::DoPostVoltageUpdatesBox(const Engine_Box& box, unsigned int ts)
 {
-	ENG_DISPATCH_ARGS(BoxImpl, 1, &box, ts);
+	if (IsActive(ts))
+		ENG_DISPATCH_ARGS(PlaneImpl, 1, BoxPart(box));
 }
 
 void Engine_Ext_Mur_ABC::Apply2VoltagesBox(const Engine_Box& box, unsigned int ts)
 {
-	ENG_DISPATCH_ARGS(BoxImpl, 2, &box, ts);
+	if (IsActive(ts))
+		ENG_DISPATCH_ARGS(PlaneImpl, 2, BoxPart(box));
 }

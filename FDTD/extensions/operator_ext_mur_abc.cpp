@@ -20,21 +20,19 @@
 
 #include "CSPropMaterial.h"
 
-using std::cerr;
 using std::endl;
 
-Operator_Ext_Mur_ABC::Operator_Ext_Mur_ABC(Operator* op) : Operator_Extension(op)
+Operator_Ext_Mur_ABC::Operator_Ext_Mur_ABC(Operator* op) : Operator_Ext_Wall_ABC(op)
 {
-	Initialize();
+	m_v_phase = 0.0;
 }
 
 Operator_Ext_Mur_ABC::~Operator_Ext_Mur_ABC()
 {
 }
 
-Operator_Ext_Mur_ABC::Operator_Ext_Mur_ABC(Operator* op, Operator_Ext_Mur_ABC* op_ext) : Operator_Extension(op, op_ext)
+Operator_Ext_Mur_ABC::Operator_Ext_Mur_ABC(Operator* op, Operator_Ext_Mur_ABC* op_ext) : Operator_Ext_Wall_ABC(op, op_ext)
 {
-	Initialize();
 	m_v_phase = op_ext->m_v_phase;
 	SetDirection(op_ext->m_ny,op_ext->m_top);
 }
@@ -44,73 +42,17 @@ Operator_Extension* Operator_Ext_Mur_ABC::Clone(Operator* op)
 	return new Operator_Ext_Mur_ABC(op, this);
 }
 
-bool Operator_Ext_Mur_ABC::IsCylinderCoordsSave(bool closedAlpha, bool R0_included) const
-{
-	if ((m_ny==0) && (!m_top) && (R0_included || closedAlpha))
-		return false;
-	if ((m_ny==1) && (closedAlpha))
-		return false;
-	return true;
-}
-
-bool Operator_Ext_Mur_ABC::IsCylindricalMultiGridSave(bool child) const
-{
-	if (m_ny==2) //always allow in z-direction
-		return true;
-	if ((m_ny==0) && (m_top) && (!child)) //if top r-direction and is not a child grid allow Mur...
-		return true;
-	//in all other cases this ABC is not save to use in CylindricalMultiGrid
-	return false;
-}
-
-void Operator_Ext_Mur_ABC::Initialize()
-{
-	m_ny = -1;
-	m_nyP = -1;
-	m_nyPP = -1;
-	m_LineNr = 0;
-	m_LineNr_Shift = 0;
-
-	m_v_phase = 0.0;
-
-	m_numLines[0]=0;
-	m_numLines[1]=0;
-}
-
 void Operator_Ext_Mur_ABC::SetDirection(int ny, bool top_ny)
 {
-	if ((ny<0) || (ny>2))
-		return;
-
-	m_ny = ny;
-	m_top = top_ny;
-	m_nyP = (ny+1)%3;
-	m_nyPP = (ny+2)%3;
-	if (!top_ny)
-	{
-		m_LineNr = 0;
-		m_LineNr_Shift = 1;
-	}
-	else
-	{
-		m_LineNr = m_Op->GetNumberOfLines(m_ny,true)-1;
-		m_LineNr_Shift = m_Op->GetNumberOfLines(m_ny,true) - 2;
-	}
-
-	m_numLines[0] = m_Op->GetNumberOfLines(m_nyP,true);
-	m_numLines[1] = m_Op->GetNumberOfLines(m_nyPP,true);
-
+	Operator_Ext_Wall_ABC::SetDirection(ny, top_ny);
 	m_Mur_Coeff_nyP.Init("Mur_Coeff_nyP", m_numLines);
 	m_Mur_Coeff_nyPP.Init("Mur_Coeff_nyPP", m_numLines);
 }
 
 bool Operator_Ext_Mur_ABC::BuildExtension()
 {
-	if (m_ny<0)
-	{
-		cerr << "Operator_Ext_Mur_ABC::BuildExtension: Warning, Extension not initialized! Use SetDirection!! Abort build!!" << endl;
+	if (!HasDirection())
 		return false;
-	}
 	double dT = m_Op->GetTimestep();
 	unsigned int pos[] = {0,0,0};
 	pos[m_ny] = m_LineNr;
@@ -206,9 +148,7 @@ Engine_Extension* Operator_Ext_Mur_ABC::CreateEngineExtention()
 
 void Operator_Ext_Mur_ABC::ShowStat(std::ostream &ostr)  const
 {
-	Operator_Extension::ShowStat(ostr);
-	std::string XYZ[3] = {"x","y","z"};
-	ostr << " Active direction\t: " << XYZ[m_ny] << " at line: " << m_LineNr << endl;
+	Operator_Ext_Wall_ABC::ShowStat(ostr);
 	if (m_v_phase>0.0)
 		ostr << " Used phase velocity\t: " << m_v_phase << " (" << m_v_phase/C0 << " * c_0)" <<endl;
 }
