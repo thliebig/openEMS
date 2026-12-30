@@ -37,7 +37,8 @@ describes those of the CPU engine in detail.
 | Path | Variables |
 |---|---|
 | CPU, flat sweep | `OPENEMS_CPU_TBLOCK=0` |
-| CPU, temporal blocking | `OPENEMS_CPU_TBLOCK=2:5` (timesteps:lines; no trials unless `OPENEMS_CPU_TRIAL` is set) |
+| CPU, temporal blocking in tiles | `OPENEMS_CPU_TBLOCK=2:5` (timesteps:lines; no trials unless `OPENEMS_CPU_TRIAL` is set) |
+| CPU, temporal blocking with a wavefront | `OPENEMS_CPU_TBLOCK=3:7w` |
 | CPU, kernels | `OPENEMS_CPU_ISA=generic` or `avx2` |
 | GPU, two separate updates | `OPENEMS_GPU_TBLOCK=0 OPENEMS_GPU_FUSED=0` |
 | GPU, fused step | `OPENEMS_GPU_TBLOCK=0 OPENEMS_GPU_FUSED=1` |

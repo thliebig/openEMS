@@ -93,9 +93,9 @@ struct Piece
 			lo = a-t-c;
 			hi = a+t;
 			break;
-		case DRIFT:   // moves down by a line per timestep, the first from 0, the last to the end; nothing left of it once below 0
-			lo = (a>t+c) ? a-t-c : 0;
-			hi = (b<N) ? ((b>t+c) ? b-t-c : 0) : N-c;
+		case DRIFT:   // moves down by a line per timestep, the first from 0, the last to the end; an inner border is above line k
+			lo = (a>0) ? a-t-c : 0;
+			hi = (b<N) ? b-t-c : N-c;
 			break;
 		}
 	}

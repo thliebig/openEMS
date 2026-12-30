@@ -237,7 +237,8 @@ int main()
 			}
 
 	// wavefronts: a multiple of the threads as tiles if there are enough lines, and at the ends of the mid axis
-	// two lines at least in every voltage box (the Mur hooks), also of the shorter blocks
+	// two lines at least in every box (the hooks of a boundary), also of the shorter blocks; a current box as the
+	// hooks get it, with the last line (Engine_ThreadPool::BlockedStep())
 	for (const auto& numLines : tsizes)
 		for (int S=0; S<3; ++S)
 			for (int M=0; M<3; ++M)
@@ -260,8 +261,12 @@ int main()
 							for (const auto& phase : plan.phases)
 								for (const auto& steps : phase)
 									for (const Engine_Step& st : steps)
-										if (st.volt && ((st.box.start[M]==0) || (st.box.stop[M]==numLines[M])))
-											thin = thin || (st.box.stop[M]-st.box.start[M]<2);
+									{
+										const unsigned int start = st.box.start[M];
+										const unsigned int stop = st.box.stop[M] + ((!st.volt && (st.box.stop[M]+1==numLines[M])) ? 1 : 0);
+										if ((start==0) || (stop==numLines[M]))
+											thin = thin || (stop-start<2);
+									}
 							CHECK(!thin, what.str() << ": a single line at an end of the mid axis");
 							CheckBlocked(plan, numLines, what.str());
 						}
