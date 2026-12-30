@@ -96,6 +96,8 @@ protected:
 
 	ArrayLib::ArrayIJ<FDTD_FLOAT>&	m_K1_nyP;	// Copy of first set of coefficients, direction n + 1
 	ArrayLib::ArrayIJ<FDTD_FLOAT>&	m_K1_nyPP;	// Copy of second set of coefficients, direction n + 2
+	ArrayLib::ArrayIJ<FDTD_FLOAT>&	m_K1_I_nyP;	// The same for the currents, direction n + 1
+	ArrayLib::ArrayIJ<FDTD_FLOAT>&	m_K1_I_nyPP;	// The same for the currents, direction n + 2
 	ArrayLib::ArrayIJ<FDTD_FLOAT>&	m_K2_nyP;	// Copy of first set of coefficients, direction n + 1
 	ArrayLib::ArrayIJ<FDTD_FLOAT>&	m_K2_nyPP;	// Copy of second set of coefficients, direction n + 2
 

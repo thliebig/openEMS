@@ -181,6 +181,12 @@ bool Operator_Ext_Absorbing_BC::BuildExtension()
 	// The position is considered in the middle of the mesh cell.
 	delta = fabs(m_Op->GetEdgeLength(m_ny,pos));
 
+	// The two currents of the super-absorption are in the middle of the first two cells in front of the sheet,
+	// their distance is the dual edge at the line in between.
+	unsigned int posI[] = {0,0,0};
+	posI[m_ny] = m_normalSignPositive ? m_sheetX0[m_ny]+1 : m_sheetX0[m_ny]-1;
+	const double deltaI = fabs(m_Op->GetEdgeLength(m_ny,posI,true));
+
 	// Initialize coefficients for this engine extension
 	FDTD_FLOAT	vt_nyP  = m_phaseVelocity*dT,
 				vt_nyPP = m_phaseVelocity*dT;
@@ -195,6 +201,8 @@ bool Operator_Ext_Absorbing_BC::BuildExtension()
 
 	if (m_ABCtype == ABCtype::MUR_1ST_SA)
 	{
+		m_K1_I_nyP.Init("K1_I_Coeff_nyP", m_numLines);
+		m_K1_I_nyPP.Init("K1_I_Coeff_nyPP", m_numLines);
 		m_K2_nyP.Init("K2_Coeff_nyP", m_numLines);
 		m_K2_nyPP.Init("K2_Coeff_nyPP", m_numLines);
 	}
@@ -254,6 +262,8 @@ bool Operator_Ext_Absorbing_BC::BuildExtension()
 
 			if (m_ABCtype == ABCtype::MUR_1ST_SA)
 			{
+				m_K1_I_nyP(arrI,arrJ)  = (vt_nyP  - deltaI) / (vt_nyP  + deltaI);
+				m_K1_I_nyPP(arrI,arrJ) = (vt_nyPP - deltaI) / (vt_nyPP + deltaI);
 				m_K2_nyP(arrI,arrJ)  = vt_nyP /delta;
 				m_K2_nyPP(arrI,arrJ) = vt_nyPP/delta;
 			}

@@ -396,9 +396,9 @@ class Test_AbsorbingSheet(unittest.TestCase):
             from that in a long channel by their echo. """
         fields = []
         cwd = os.getcwd()   # Run() changes into the simulation path
-        for y, sheets in ((np.arange(-200, 201), ()),
-                          (np.r_[-32, -31, np.arange(-29, 30), 31, 32], ((-31, True), (31, False)))):
-            fdtd = openEMS(NrTS=600, EndCriteria=0, TimeStep=1.9e-12)
+        graded = np.r_[-32, -31, np.arange(-29, 30), 31, 32]
+        for y, abc_type in ((np.arange(-200, 201), None), (graded, ABCtype.MUR_1ST), (graded, ABCtype.MUR_1ST_SA)):
+            fdtd = openEMS(NrTS=600, EndCriteria=0, TimeStep=1.8e-12)
             fdtd.SetGaussExcite(5e9, 4e9)
             fdtd.SetBoundaryCond(['PMC', 'PMC', 'PEC', 'PEC', 'PEC', 'PEC'])
             csx = ContinuousStructure()
@@ -408,9 +408,9 @@ class Test_AbsorbingSheet(unittest.TestCase):
                 csx.GetGrid().SetLines(n, lines)
             csx.AddExcitation('src', exc_type=0, exc_val=[0, 0, 1]).AddBox([0, 0, 0], [2, 0, 2])
             csx.AddProbe('et', p_type=2).AddPoint([1, 2, 1])
-            for line, positive in sheets:
+            for line, positive in ((-31, True), (31, False)) if abc_type is not None else ():
                 sheet = csx.AddAbsorbingBC('sheet', NormalSignPositive=positive, PhaseVelocity=C0,
-                                           AbsorbingBoundaryType=ABCtype.MUR_1ST)
+                                           AbsorbingBoundaryType=abc_type)
                 sheet.AddBox([0, line, 0], [2, line, 2])
             with tempfile.TemporaryDirectory() as path:
                 try:
@@ -418,7 +418,9 @@ class Test_AbsorbingSheet(unittest.TestCase):
                     fields.append(np.loadtxt('et', comments='%', usecols=3))
                 finally:
                     os.chdir(cwd)
-        np.testing.assert_allclose(fields[1], fields[0], rtol=0, atol=0.02*abs(fields[0]).max())
+        for name, field in zip(('MUR_1ST', 'MUR_1ST_SA'), fields[1:]):
+            with self.subTest(name):
+                np.testing.assert_allclose(field, fields[0], rtol=0, atol=0.02*abs(fields[0]).max())
 
     def test_sheet_at_the_edge(self):
         mur, super_abs = ABCtype.MUR_1ST, ABCtype.MUR_1ST_SA

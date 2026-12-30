@@ -105,6 +105,9 @@ protected:
 	// Coefficients, to be initialized on-demand.
 	ArrayLib::ArrayIJ<FDTD_FLOAT>	m_K1_nyP;
 	ArrayLib::ArrayIJ<FDTD_FLOAT>	m_K1_nyPP;
+	// The same for the currents (super-absorption only): they are half a cell away from the lines
+	ArrayLib::ArrayIJ<FDTD_FLOAT>	m_K1_I_nyP;
+	ArrayLib::ArrayIJ<FDTD_FLOAT>	m_K1_I_nyPP;
 	ArrayLib::ArrayIJ<FDTD_FLOAT> 	m_K2_nyP;
 	ArrayLib::ArrayIJ<FDTD_FLOAT>	m_K2_nyPP;
 

@@ -297,12 +297,13 @@ public:
 		const unsigned int* p0 = op->m_sheetX0;
 		const bool pos = op->m_normalSignPositive;
 		auto K1 = [op](int c, unsigned int i, unsigned int j) {return (c==0) ? op->m_K1_nyP(i, j) : op->m_K1_nyPP(i, j);};
+		auto K1_I = [op](int c, unsigned int i, unsigned int j) {return (c==0) ? op->m_K1_I_nyP(i, j) : op->m_K1_I_nyPP(i, j);};
 		auto K2 = [op](int c, unsigned int i, unsigned int j) {return (c==0) ? op->m_K2_nyP(i, j) : op->m_K2_nyPP(i, j);};
 		s->Setup(0, p0[op->m_ny], p0[op->m_ny] + (pos ? 1 : -1), p0[op->m_nyP], p0[op->m_nyPP], op->m_numLines[0], op->m_numLines[1], K1, K2, false);
 		// the currents: super-absorption only, a line less (dual grid)
 		if (op->m_ABCtype==Operator_Ext_Absorbing_BC::MUR_1ST_SA)
 			s->Setup(1, p0[op->m_ny] + (pos ? 0 : -1), p0[op->m_ny] + (pos ? 1 : -2), p0[op->m_nyP], p0[op->m_nyPP],
-			         op->m_numLines[0]-1, op->m_numLines[1]-1, K1, K2, true);
+			         op->m_numLines[0]-1, op->m_numLines[1]-1, K1_I, K2, true);
 		return s;
 	}
 };

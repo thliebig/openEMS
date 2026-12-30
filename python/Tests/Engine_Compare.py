@@ -403,7 +403,7 @@ def case_tfsf():
 
 
 def case_absorbers():
-    """ PEC-terminated channel with local absorbing sheets (Mur and Mur with super-absorption) """
+    """ PEC-terminated channel with local absorbing sheets (Mur and Mur with super-absorption), facing the wave """
     FDTD = openEMS(NrTS=3000, EndCriteria=0)
     FDTD.SetGaussExcite(5.5e9, 4.5e9)
     FDTD.SetBoundaryCond(['PEC', 'PEC', 'PMC', 'PMC', 'PEC', 'PEC'])
@@ -414,11 +414,12 @@ def case_absorbers():
     # 21 lines along x: the GPU engine's tiles (blocked runs, 5 lines) cut the sheets
     mesh.AddLine('x', np.arange(0, 10.5, 0.5))
     mesh.AddLine('y', [0, 0.5, 1])
-    mesh.AddLine('z', np.arange(0, 100.5, 0.5))
+    # a larger cell in front of the sheet with super-absorption: its currents need a coefficient of their own
+    mesh.AddLine('z', np.setdiff1d(np.arange(0, 100.5, 0.5), [94.5]))
     CSX.AddExcitation('plane', exc_type=0, exc_val=[1, 0, 0]).AddBox([0, 0, 40], [10, 1, 40])
-    CSX.AddAbsorbingBC('abs_low', NormalSignPositive=False, AbsorbingBoundaryType=ABCtype.MUR_1ST,
+    CSX.AddAbsorbingBC('abs_low', NormalSignPositive=True, AbsorbingBoundaryType=ABCtype.MUR_1ST,
                        PhaseVelocity=C0).AddBox([0, 0, 5], [10, 1, 5], priority=6)
-    CSX.AddAbsorbingBC('abs_high', NormalSignPositive=True, AbsorbingBoundaryType=ABCtype.MUR_1ST_SA,
+    CSX.AddAbsorbingBC('abs_high', NormalSignPositive=False, AbsorbingBoundaryType=ABCtype.MUR_1ST_SA,
                        PhaseVelocity=C0).AddBox([0, 0, 95], [10, 1, 95], priority=6)
     CSX.AddProbe('et', p_type=2).AddPoint([0.5, 0.5, 70])
     CSX.AddProbe('ht', p_type=3).AddPoint([0.5, 0.75, 20])   # Hy on the line y=0.5, see channel_1d()
@@ -426,8 +427,8 @@ def case_absorbers():
 
 
 def case_absorber_x():
-    """ channel along x with a local absorber normal to x, its sheet (line 124) and the line next to it
-        (125) on either side of a tile border of the blocked GPU runs: the GPU engine must not block """
+    """ channel along x with a local absorber normal to x, its sheet (line 125) and the line in front of it
+        (124) on either side of a tile border of the blocked GPU runs: the GPU engine must not block """
     FDTD = openEMS(NrTS=2000, EndCriteria=0)
     FDTD.SetGaussExcite(5.5e9, 4.5e9)
     FDTD.SetBoundaryCond(['PEC', 'PEC', 'PMC', 'PMC', 'PEC', 'PEC'])
@@ -439,8 +440,8 @@ def case_absorber_x():
     mesh.AddLine('y', [0, 0.5, 1])
     mesh.AddLine('z', [0, 0.5, 1])
     CSX.AddExcitation('plane', exc_type=0, exc_val=[0, 0, 1]).AddBox([40, 0, 0], [40, 1, 1])
-    CSX.AddAbsorbingBC('abs', NormalSignPositive=True, AbsorbingBoundaryType=ABCtype.MUR_1ST_SA,
-                       PhaseVelocity=C0).AddBox([62, 0, 0], [62, 1, 1], priority=6)
+    CSX.AddAbsorbingBC('abs', NormalSignPositive=False, AbsorbingBoundaryType=ABCtype.MUR_1ST_SA,
+                       PhaseVelocity=C0).AddBox([62.5, 0, 0], [62.5, 1, 1], priority=6)
     CSX.AddProbe('et', p_type=2).AddPoint([55, 0.5, 0.5])   # between the source and the sheet: what it reflects
     CSX.AddProbe('ht', p_type=3).AddPoint([20, 0.75, 0.5])
     return FDTD, CSX

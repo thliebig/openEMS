@@ -44,6 +44,8 @@ Engine_Ext_Absorbing_BC::Engine_Ext_Absorbing_BC(Operator_Ext_Absorbing_BC* op_e
 	Engine_Extension(op_ext),
 	m_K1_nyP(op_ext->m_K1_nyP),
 	m_K1_nyPP(op_ext->m_K1_nyPP),
+	m_K1_I_nyP(op_ext->m_K1_I_nyP),
+	m_K1_I_nyPP(op_ext->m_K1_I_nyPP),
 	m_K2_nyP(op_ext->m_K2_nyP),
 	m_K2_nyPP(op_ext->m_K2_nyPP)
 {
@@ -107,17 +109,18 @@ void Engine_Ext_Absorbing_BC::SetNumberOfThreads(int nrThread)
 // E(i,n + 1) = E(i + s,n) + K1*[E(i,n + 1) - E(i,n)]
 // where s is the +-1 shift, depending on the direction, and
 // K1 = (vp*Dt - Dx)/(vp*Dt + Dx)
+// and Dx is the distance between i and i + s: for the currents a cell of the dual grid, K1_I
 //
 // Super-absorption (the currents, MUR_1ST_SA only):
 //
 // 1. Re-iterate the Mur B.C.
-// Hsa(i,n + 1) = H(i + s,n) + K1*[H(i,n + 1) - H(i,n)]
+// Hsa(i,n + 1) = H(i + s,n) + K1_I*[H(i,n + 1) - H(i,n)]
 //
 // 2. Update the H(i,n + 1) as such
 // H(i,n + 1) = (K2*Hsa(i,n + 1) + Hc(i,n + 1))/(K2 + 1)
 // Where Hsa(i,n + 1) is the field calculated by the boundary condition, and
 // Hc(i,n + 1) is the field calculated by the FDTD step.
-// and K2 = vp*Dt/Dx
+// and K2 = vp*Dt/Dx, with the cell between the sheet and the line next to it
 //
 // The cells [i0, i1) x [j0, j1) of the sheet (its own indices): hook 0 pre, 1 post, 2 apply, of the
 // voltages or currents. The flat hooks run it on the lines of their thread, the box hooks on the part
@@ -160,15 +163,15 @@ void Engine_Ext_Absorbing_BC::SheetImpl(EngType* eng, bool volt, int hook, unsig
 			{
 				if (hook==0)
 				{
-					// H(i + s,n) - K1*H(i,n)
-					m_I_nyP (i,j) = eng->EngType::GetCurr(m_nyP ,pos_shift) - m_K1_nyP (i,j)*eng->EngType::GetCurr(m_nyP ,pos);
-					m_I_nyPP(i,j) = eng->EngType::GetCurr(m_nyPP,pos_shift) - m_K1_nyPP(i,j)*eng->EngType::GetCurr(m_nyPP,pos);
+					// H(i + s,n) - K1_I*H(i,n)
+					m_I_nyP (i,j) = eng->EngType::GetCurr(m_nyP ,pos_shift) - m_K1_I_nyP (i,j)*eng->EngType::GetCurr(m_nyP ,pos);
+					m_I_nyPP(i,j) = eng->EngType::GetCurr(m_nyPP,pos_shift) - m_K1_I_nyPP(i,j)*eng->EngType::GetCurr(m_nyPP,pos);
 				}
 				else if (hook==1)
 				{
-					// H(i + s,n) + K1*[H(i,n + 1) - H(i,n)]
-					m_I_nyP (i,j) += m_K1_nyP (i,j)*eng->EngType::GetCurr(m_nyP ,pos_shift);
-					m_I_nyPP(i,j) += m_K1_nyPP(i,j)*eng->EngType::GetCurr(m_nyPP,pos_shift);
+					// H(i + s,n) + K1_I*[H(i,n + 1) - H(i,n)]
+					m_I_nyP (i,j) += m_K1_I_nyP (i,j)*eng->EngType::GetCurr(m_nyP ,pos_shift);
+					m_I_nyPP(i,j) += m_K1_I_nyPP(i,j)*eng->EngType::GetCurr(m_nyPP,pos_shift);
 				}
 				else
 				{
