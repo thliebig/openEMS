@@ -16,8 +16,8 @@ function [port] = calcPort( port, SimDir, f, varargin)
 % - 'RefImpedance':    use a given reference impedance to calculate inc and
 %                      ref voltages and currents
 %                      default is given port or calculated line impedance
-% - 'RefPlaneShift': for transmission lines only, See also calcTLPort for
-%                    more details
+% - 'RefPlaneShift': for transmission line and waveguide ports only, see
+%                    calcTLPort and calcWGPort for more details
 % - 'SwitchDirection': 0/1, switch assumed direction of propagation
 % - 'SignalType':    'pulse' (default) or 'periodic'
 %
@@ -51,7 +51,7 @@ function [port] = calcPort( port, SimDir, f, varargin)
 % -----------------------
 % (C) 2012 Thorsten Liebig <thorsten.liebig@gmx.de>
 %
-% See also AddMSLPort, AddLumpedPort, AddCurvePort, calcTLPort, calcLumpedPort
+% See also AddMSLPort, AddLumpedPort, AddCurvePort, calcTLPort, calcWGPort, calcLumpedPort
 
 if (iscell(port))
     for n=1:numel(port)
