@@ -337,7 +337,7 @@ class openEMS:
         >>> FDTD = openEMS(NrTS=1e4)
         >>> FDTD.SetCustomExcite('(1-exp(-(t/1e-9)^2))*sin(2*pi*1e9*t)', 1e9, 1e9)
         """
-    def SetBoundaryCond(self, BC: BoundaryConds) -> None:
+    def SetBoundaryCond(self, BC: BoundaryConds, IMP_Impedance: float | Sequence[float | None] | None = None) -> None:
         """
         Set the boundary conditions at the six sides of the mesh.
 
@@ -351,15 +351,25 @@ class openEMS:
             * 2 or ``'MUR'``: a simple absorbing boundary
             * 3 or ``'PML_8'``: absorbing layers (PML). ``'PML_<cells>'`` sets the
               depth, 3 keeps the depth set before, 8 cells by default
+            * 4 or ``'IMP'``: an impedance matching absorbing boundary, as simple as
+              ``'MUR'``, but it does not make the fields grow if a structure ends close to it
 
             Antennas need an absorbing boundary on all open sides. A PML takes cells of
             the mesh, so leave at least a quarter wavelength to the structure.
+        IMP_Impedance : float or sequence of 6, optional
+            Wave impedance in Ohm of the ``'IMP'`` boundaries, one for all or one per
+            side, e.g. that of a waveguide mode. Default (None, also for a single
+            side): that of the material at the boundary.
 
         Examples
         --------
         >>> from openEMS import openEMS
         >>> FDTD = openEMS()
         >>> FDTD.SetBoundaryCond(['PML_8', 'PML_8', 'MUR', 'MUR', 'PEC', 'MUR'])
+
+        A waveguide along z, matched to a mode of 500 Ohm at both ends:
+
+        >>> FDTD.SetBoundaryCond(['PEC', 'PEC', 'PEC', 'PEC', 'IMP', 'IMP'], IMP_Impedance=500)
         """
     def AddLumpedPort(self, port_nr: int, R: float, start: Vec3, stop: Vec3, p_dir: Direction, excite: float = 0, *, priority: int = 0, PortNamePrefix: str = '', delay: float = 0, edges2grid: str | None = None) -> LumpedPort:
         """

@@ -30,6 +30,8 @@
 #include "extensions/operator_ext_excitation.h"
 #include "extensions/engine_ext_mur_abc.h"
 #include "extensions/operator_ext_mur_abc.h"
+#include "extensions/engine_ext_impedance_abc.h"
+#include "extensions/operator_ext_impedance_abc.h"
 #include "extensions/engine_ext_absorbing_bc.h"
 #include "extensions/operator_ext_absorbing_bc.h"
 #include "extensions/engine_ext_lumpedRLC.h"
@@ -286,6 +288,99 @@ public:
 		s->Setup(0, op->m_LineNr, op->m_LineNr_Shift, 0, 0, op->m_numLines[0], op->m_numLines[1], K1, K1, false);
 		return s;
 	}
+};
+
+//! Engine_Ext_Impedance_ABC on the device: the impedance matching wall (Op_ImpedanceWall)
+class GPU_Ext_Impedance_ABC : public GPU_Extension
+{
+public:
+	GPU_Ext_Impedance_ABC(Operator_Ext_Impedance_ABC* op, GPU_Backend* b, const unsigned int lines[3])
+		: m_B(b), m_ny(op->m_ny), m_Line(op->m_LineNr), m_Shift(op->m_LineNr_Shift)
+	{
+		const unsigned int N0 = op->m_numLines[0], N1 = op->m_numLines[1];
+		const uint64_t nodes = (uint64_t)lines[0]*lines[1]*lines[2];
+		const uint64_t stride[3] = {(uint64_t)lines[1]*lines[2], lines[2], 1};
+		std::vector<uint64_t> node;
+		std::vector<uint32_t> pij;
+		std::vector<float> vv[2], vi[2], iv;
+		unsigned int pos[3];
+		pos[op->m_ny] = op->m_LineNr;
+		for (unsigned int i=0; i<N0; ++i)
+			for (unsigned int j=0; j<N1; ++j)
+			{
+				pos[op->m_nyP] = i;
+				pos[op->m_nyPP] = j;
+				node.push_back(pos[0]*stride[0] + pos[1]*stride[1] + pos[2]);
+				pij.push_back(i*N1 + j);
+				for (int c=0; c<2; ++c)
+				{
+					vv[c].push_back(op->m_vv[c](i, j));
+					vi[c].push_back(op->m_vi[c](i, j));
+				}
+				iv.push_back(op->m_iv(i, j));
+			}
+		m_List.Init(b, lines, node);
+		m_Nodes = node;
+		m_Op.node = Upload(b, m_List.Sorted(node));
+		m_Op.pij = Upload(b, m_List.Sorted(pij));
+		for (int c=0; c<2; ++c)
+		{
+			m_Op.vv[c] = Upload(b, m_List.Sorted(vv[c]));
+			m_Op.vi[c] = Upload(b, m_List.Sorted(vi[c]));
+			m_Op.s[c] = Upload(b, std::vector<float>((size_t)N0*N1, 0.0f));
+		}
+		m_Op.iv = Upload(b, m_List.Sorted(iv));
+		m_Op.Hn = Upload(b, std::vector<float>((size_t)N0*N1, 0.0f));
+		m_Op.offset[0] = op->m_nyP*nodes;
+		m_Op.offset[1] = op->m_nyPP*nodes;
+		m_Op.strideP = stride[op->m_nyP];
+		m_Op.stridePP = stride[op->m_nyPP];
+		m_Op.inner = op->m_top ? stride[op->m_ny] : 0;
+		m_Op.offsetN = op->m_ny*nodes;
+		m_Op.splitCurr = op->m_ny*nodes - stride[op->m_nyP];
+		m_Op.split = op->m_SplitLine;
+		m_Op.subGrid = op->m_SubGridLine;
+		m_Op.N0 = N0;
+		m_Op.N1 = N1;
+		m_Op.wrap = op->m_WrapAxis;
+		m_Op.top = op->m_top;
+	}
+
+	virtual void Hook(bool currents, GPU_Hook h, const Engine_Box& box, unsigned int)
+	{
+		int hook = -1;
+		if (!currents && (h==GPU_PRE))
+			hook = 0;
+		else if (!currents && (h==GPU_APPLY))
+			hook = 1;
+		else if (currents && (h==GPU_POST))
+			hook = 2;
+		if (hook<0)
+			return;
+		// the box must hold the line inward of the wall as well (the inner currents of a top wall)
+		if ((m_Line<box.start[m_ny]) || (m_Line>=box.stop[m_ny]))
+			return;
+		if ((m_Shift<box.start[m_ny]) || (m_Shift>=box.stop[m_ny]))
+			throw std::logic_error("GPU_Ext_Impedance_ABC: a box holds the wall but not the line inward of it");
+		m_Op.volt = m_B->DeviceField(false);
+		m_Op.curr = m_B->DeviceField(true);
+		m_Op.hook = hook;
+		m_List.Run(GPU_OP_IMPEDANCE_WALL, &m_Op, box, false);
+	}
+	//! the voltages of the wall are written after the update; the currents are read before it
+	virtual bool MidStepNodes(std::vector<uint64_t>& volt, std::vector<uint64_t>&) const
+	{
+		volt.insert(volt.end(), m_Nodes.begin(), m_Nodes.end());
+		return true;
+	}
+
+protected:
+	GPU_Backend* m_B;
+	int m_ny;
+	unsigned int m_Line, m_Shift;   //!< the wall and the line inward of it, along ny
+	GPU_PointList m_List;
+	std::vector<uint64_t> m_Nodes;   //!< the nodes of the wall
+	Op_ImpedanceWall m_Op;
 };
 
 class GPU_Ext_Absorbing_BC
@@ -742,6 +837,9 @@ GPU_Extension* GPU_CreateExtension(Engine_Extension* eng_ext, GPU_Backend* backe
 	if (Engine_Ext_Mur_ABC* e = dynamic_cast<Engine_Ext_Mur_ABC*>(eng_ext))
 		if (Operator_Ext_Mur_ABC* op = dynamic_cast<Operator_Ext_Mur_ABC*>(eng_ext->GetOperatorExtension()))
 			return GPU_Ext_Mur_ABC::New(op, e, backend, numLines);
+	if (dynamic_cast<Engine_Ext_Impedance_ABC*>(eng_ext))
+		if (Operator_Ext_Impedance_ABC* op = dynamic_cast<Operator_Ext_Impedance_ABC*>(eng_ext->GetOperatorExtension()))
+			return new GPU_Ext_Impedance_ABC(op, backend, numLines);
 	if (dynamic_cast<Engine_Ext_Absorbing_BC*>(eng_ext))
 		if (Operator_Ext_Absorbing_BC* op = dynamic_cast<Operator_Ext_Absorbing_BC*>(eng_ext->GetOperatorExtension()))
 			return GPU_Ext_Absorbing_BC::New(op, backend, numLines);

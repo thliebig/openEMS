@@ -99,6 +99,95 @@ struct Op_Sheet
 	}
 };
 
+//! The impedance ABC (Engine_Ext_Impedance_ABC, see operator_ext_impedance_abc.h): the impedance matching wall
+/*!
+  Per point its node on the wall and its index (i*N1 + j) in the plane of the wall (lines along nyP, nyPP).
+  hook 0 (pre voltages): s[c] = vv[c]*V_c + vi[c]*I_c, the currents into the half cell; 1 (apply): V_c = s[c]
+  (a closed alpha axis: line 0 from line N-2); 2 (post currents): the normal current Hn on the wall.
+  */
+struct Op_ImpedanceWall
+{
+	CM_GLOBAL float* volt;
+	CM_GLOBAL float* curr;
+	CM_GLOBAL const uint64_t* node;
+	CM_GLOBAL const uint32_t* pij;
+	CM_GLOBAL const float* vv[2];      //!< per point and component (nyP, nyPP)
+	CM_GLOBAL const float* vi[2];
+	CM_GLOBAL const float* iv;
+	CM_GLOBAL float* s[2];             //!< per plane index, the new voltages between the hooks
+	CM_GLOBAL float* Hn;               //!< per plane index
+	uint64_t offset[2];                //!< the field offsets of the components nyP, nyPP
+	uint64_t strideP, stridePP;        //!< of a node along nyP, nyPP
+	uint64_t inner;                    //!< node offset of the inner tangential currents (0, or a line back for a top wall)
+	uint32_t N0, N1;                   //!< the lines along nyP, nyPP
+	uint64_t offsetN, splitCurr;       //!< the field offsets of the normal current of a node and of the one a line back along nyP
+	uint32_t split;                    //!< the line along nyP that takes its Hn(i-1, j) from the sub-grid of a multi-grid, 0: none
+	uint32_t subGrid;                  //!< the line of a sub-grid that leaves its Hn in the field for the base grid, 0: none
+	int32_t wrap;                      //!< the closed alpha axis (0, 1) or -1
+	int32_t top;
+	int32_t hook;
+
+	CM_FN uint32_t H(uint32_t i, uint32_t j) const
+	{
+		if ((wrap==0) && (i+2==N0))
+			i = 0;
+		if ((wrap==1) && (j+2==N1))
+			j = 0;
+		return i*N1 + j;
+	}
+
+	CM_FN void operator()(uint64_t n) const
+	{
+		const uint32_t i = pij[n]/N1, j = pij[n]%N1;
+		const uint64_t p = node[n];
+		if (hook==0)
+		{
+			for (int c=0; c<2; ++c)
+			{
+				if (vi[c][n]==0.0f)
+				{
+					s[c][pij[n]] = 0.0f;
+					continue;
+				}
+				// the inner tangential current: of the other component
+				const float Iu = curr[offset[1-c] + p - inner];
+				float I;
+				if (c==0)
+					I = Hn[H(i, j)] - Hn[H(i, j-1)] + (top ? Iu : -Iu);
+				else
+					I = (top ? -Iu : Iu) - Hn[H(i, j)] + Hn[H(i-1, j)];
+				if ((split!=0) && (c==1) && (i==split))
+					I += 0.5f*curr[p + splitCurr];
+				s[c][pij[n]] = vv[c][n]*volt[offset[c] + p] + vi[c][n]*I;
+			}
+		}
+		else if (hook==1)
+		{
+			for (int c=0; c<2; ++c)
+			{
+				uint32_t si = i, sj = j;
+				if ((wrap==1-c) && (c==0) && (j==0))
+					sj = N1-2;
+				if ((wrap==1-c) && (c==1) && (i==0))
+					si = N0-2;
+				volt[offset[c] + p] = s[c][si*N1 + sj];
+			}
+		}
+		else if (iv[n]!=0.0f)
+		{
+			const float circ = volt[offset[1] + p] - volt[offset[0] + p] - volt[offset[1] + p + strideP] + volt[offset[0] + p + stridePP];
+			Hn[pij[n]] = Hn[pij[n]] + iv[n]*circ;
+			// for the base grid, as of a whole cell; line N1-2 of a closed alpha axis is line 0
+			if ((subGrid!=0) && (i==subGrid) && !((wrap==1) && (j+2==N1)))
+			{
+				curr[p + offsetN] = 2.0f*Hn[pij[n]];
+				if ((wrap==1) && (j==0))
+					curr[p + offsetN + (N1-2)*stridePP] = 2.0f*Hn[pij[n]];
+			}
+		}
+	}
+};
+
 //! Lumped RLC elements (Engine_Ext_LumpedRLC): mode 0 the parallel inductor current (pre),
 //! 1 read the node voltage, 2 the new node voltage, U and X, 3 write it (the passes of the engine extension)
 struct Op_LumpedRLC
@@ -365,6 +454,7 @@ struct Op_Dispersive
 #define CM_POINT_OPS(X) \
 	X(GPU_OP_EXCITATION,   Op_Excitation,  op_excitation) \
 	X(GPU_OP_SHEET,        Op_Sheet,       op_sheet) \
+	X(GPU_OP_IMPEDANCE_WALL, Op_ImpedanceWall, op_impedance_wall) \
 	X(GPU_OP_LUMPED_RLC,   Op_LumpedRLC,   op_lumped_rlc) \
 	X(GPU_OP_TFSF,         Op_TFSF,        op_tfsf) \
 	X(GPU_OP_STEADY_STATE, Op_SteadyState, op_steady_state) \

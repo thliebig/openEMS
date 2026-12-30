@@ -13,6 +13,7 @@ function FDTD = SetBoundaryCond(FDTD, BC, varargin)
 % - 1 = PMC      or  'PMC'
 % - 2 = MUR-ABC  or  'MUR'
 % - 3 = PML-ABC  or  'PML_x' with pml size x => 4..50
+% - 4 = IMP-ABC  or  'IMP' (impedance matching)
 % 
 % example:
 %
@@ -24,6 +25,13 @@ function FDTD = SetBoundaryCond(FDTD, BC, varargin)
 % useful e.g. for dispersive waveguides
 %
 %     FDTD = SetBoundaryCond(FDTD,BC,'MUR_PhaseVelocity',299792457.93272);
+%
+% imp-abc definitions
+% define the wave impedance (Ohm) of the imp-abc, default: that of the
+% material at the boundary; useful e.g. for a waveguide mode, for all or one
+% boundary ('IMP_Impedance_xmin' ... 'IMP_Impedance_zmax')
+%
+%     FDTD = SetBoundaryCond(FDTD,BC,'IMP_Impedance',500);
 % 
 % pml definitions arguments: 
 %   - 'PML_Grading','gradFunction'

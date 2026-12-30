@@ -52,6 +52,13 @@ public:
 	*/
 	virtual bool BuildExtension() {return true;}
 
+	//! Whether the extension sets the tangential voltages on the boundary \a n (0..5: xmin, xmax, ... zmax)
+	/*!
+	  Then the operator does not make it an electric wall: in BuildExtension() the edges there with GetVI()=0 are
+	  the metal of the model. It must call Operator::ApplyElectricBC() for this boundary when it has seen them.
+	  */
+	virtual bool SetsBoundary(int n) const {UNUSED(n); return false;}
+
 	virtual Engine_Extension* CreateEngineExtention() {return 0;}
 	virtual Engine_Extension* GetEngineExtention() {return m_Eng_Ext;}
 

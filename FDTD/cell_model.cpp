@@ -42,7 +42,7 @@
 #include "extensions/operator_ext_lorentzmaterial.h"
 #include "extensions/operator_ext_debyematerial.h"
 #include "extensions/operator_ext_excitation.h"
-#include "extensions/operator_ext_mur_abc.h"
+#include "extensions/operator_ext_wall_abc.h"
 #include "extensions/operator_ext_lumpedRLC.h"
 #include "extensions/operator_ext_steadystate.h"
 
@@ -280,7 +280,7 @@ void CellModel::FindInert()
 			continue;
 		}
 		// extensions that write voltages only where the coefficients are not zero, or on the outer lines
-		const bool known = dynamic_cast<const Operator_Ext_UPML*>(e) || dynamic_cast<const Operator_Ext_Mur_ABC*>(e)
+		const bool known = dynamic_cast<const Operator_Ext_UPML*>(e) || dynamic_cast<const Operator_Ext_Wall_ABC*>(e)
 		                || dynamic_cast<const Operator_Ext_LumpedRLC*>(e) || dynamic_cast<const Operator_Ext_SteadyState*>(e)
 		                || dynamic_cast<const Operator_Ext_LorentzMaterial*>(e) || dynamic_cast<const Operator_Ext_DebyeMaterial*>(e);
 		if (!known)

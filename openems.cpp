@@ -32,6 +32,7 @@
 #include "FDTD/extensions/operator_ext_excitation.h"
 #include "FDTD/extensions/operator_ext_tfsf.h"
 #include "FDTD/extensions/operator_ext_mur_abc.h"
+#include "FDTD/extensions/operator_ext_impedance_abc.h"
 #include "FDTD/extensions/operator_ext_upml.h"
 #include "FDTD/extensions/operator_ext_lorentzmaterial.h"
 #include "FDTD/extensions/operator_ext_debyematerial.h"
@@ -153,6 +154,7 @@ void openEMS::Reset()
 		m_BC_type[n]  = 0;
 		m_PML_size[n] = 8;
 		m_Mur_v_ph[n] = 0;
+		m_IMP_Z[n] = 0;
 	}
 }
 
@@ -449,6 +451,14 @@ bool openEMS::SetupBoundaryConditions()
 			if (m_Mur_v_ph[n]>0)
 				op_ext_mur->SetPhaseVelocity(m_Mur_v_ph[n]);
 			FDTD_Op->AddExtension(op_ext_mur);
+		}
+		if (m_BC_type[n]==4) // impedance ABC
+		{
+			Operator_Ext_Impedance_ABC* op_ext_imp = new Operator_Ext_Impedance_ABC(FDTD_Op);
+			op_ext_imp->SetDirection(n/2,n%2);
+			if (m_IMP_Z[n]>0)
+				op_ext_imp->SetImpedance(m_IMP_Z[n]);
+			FDTD_Op->AddExtension(op_ext_imp);
 		}
 	}
 
@@ -936,6 +946,20 @@ void openEMS::Set_Mur_PhaseVel(int idx, double val)
 	m_Mur_v_ph[idx] = val;
 }
 
+void openEMS::Set_IMP_Impedance(int idx, double val)
+{
+	if ((idx<0) || (idx>5))
+		return;
+	m_IMP_Z[idx] = val;
+}
+
+double openEMS::Get_IMP_Impedance(int idx) const
+{
+	if ((idx<0) || (idx>5))
+		return 0;
+	return m_IMP_Z[idx];
+}
+
 bool openEMS::ParseFDTDSetup(std::string file)
 {
 	Reset();
@@ -1050,6 +1074,8 @@ bool openEMS::Parse_XML_FDTDSetup(TiXmlElement* FDTD_Opts)
 				this->Set_BC_Type(n, 1);
 			else if (s_bc=="MUR")
 				this->Set_BC_Type(n, 2);
+			else if (s_bc=="IMP")
+				this->Set_BC_Type(n, 4);
 			else if (strncmp(s_bc.c_str(),"PML_=",4)==0)
 				this->Set_BC_PML(n, atoi(s_bc.c_str()+4));
 			else
@@ -1068,6 +1094,14 @@ bool openEMS::Parse_XML_FDTDSetup(TiXmlElement* FDTD_Opts)
 	for (int n=0; n<6; ++n)
 		if (BC->QueryDoubleAttribute(mur_v_ph_names[n].c_str(),&dhelp) == TIXML_SUCCESS)
 			this->Set_Mur_PhaseVel(n, dhelp);
+
+	//the wave impedance of the impedance ABC, for all or per boundary
+	if (BC->QueryDoubleAttribute("IMP_Impedance",&dhelp) == TIXML_SUCCESS)
+		for (int n=0;n<6;++n)
+			this->Set_IMP_Impedance(n, dhelp);
+	for (int n=0; n<6; ++n)
+		if (BC->QueryDoubleAttribute(("IMP_Impedance_" + bound_names[n]).c_str(),&dhelp) == TIXML_SUCCESS)
+			this->Set_IMP_Impedance(n, dhelp);
 
 	TiXmlElement* m_Excite_Elem = FDTD_Opts->FirstChildElement("Excitation");
 	if (!m_Excite_Elem)
@@ -1202,11 +1236,15 @@ bool openEMS::Write2XML(TiXmlNode* rootNode)
 			BC.SetAttribute(bound_names[n], "PML_" + std::to_string(m_PML_size[n]));
 		else if ((m_BC_type[n]<3) && (m_BC_type[n]>=0))
 			BC.SetAttribute(bound_names[n], BC_names[m_BC_type[n]]);
+		else if (m_BC_type[n]==4)
+			BC.SetAttribute(bound_names[n], "IMP");
 		else
 			BC.SetAttribute(bound_names[n], m_BC_type[n]);
 
 		if (m_Mur_v_ph[n]>0)
 			BC.SetAttribute("MUR_PhaseVelocity_" + bound_names[n], Double2String(m_Mur_v_ph[n]));
+		if (m_IMP_Z[n]>0)
+			BC.SetAttribute("IMP_Impedance_" + bound_names[n], Double2String(m_IMP_Z[n]));
 	}
 	fdtd.InsertEndChild(BC);
 

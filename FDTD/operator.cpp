@@ -1270,6 +1270,11 @@ void Operator::BuildOperator()
 	for (int n=0; n<6; ++n)
 		if (m_BC[n]==-1)
 			PEC[n] = false;
+	//and for one that is set by an extension
+	for (const Operator_Extension* ext : m_Op_exts)
+		for (int n=0; n<6; ++n)
+			if (ext->SetsBoundary(n))
+				PEC[n] = false;
 	ApplyElectricBC(PEC);
 
 	CalcPEC();

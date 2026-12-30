@@ -28,6 +28,11 @@ to what a user notices, in a few lines; the details belong in the commit.
 - `python -m openEMS.compare <sim_path_a> <sim_path_b>` (or
   `openEMS.compare.compare_sim_results()`) compares the probes and field
   dumps of two runs.
+- An impedance matching absorbing boundary, `'IMP'` (4): it absorbs as well as
+  `'MUR'`, but it only ever takes energy, so the fields do not grow where a
+  dielectric or metal ends close to it. For a waveguide mode give its wave
+  impedance, `SetBoundaryCond(BC, IMP_Impedance=500)` (Matlab
+  `'IMP_Impedance',500`).
 - A DC-free Gaussian pulse, `SetGaussExcite(f0, fc, dc_free=True)` (Matlab
   `'DCFree',1`): it leaves no static charge behind, e.g. in a structure
   closed by PEC.

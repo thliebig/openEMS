@@ -25,6 +25,7 @@
 #define ENG_EXT_PRIO_UPML				+1e6  //unaxial pml extension priority
 #define ENG_EXT_PRIO_CYLINDER			+1e5  //cylindrial extension priority
 #define ENG_EXT_PRIO_TFSF				+5e4  //total-field/scattered-field extension priority
+#define ENG_EXT_PRIO_IMPEDANCE_ABC		-100 //impedance ABC priority: sets the edges it shares with a Mur ABC after it
 #define ENG_EXT_PRIO_EXCITATION			-1000 //excitation priority
 
 #include <string>

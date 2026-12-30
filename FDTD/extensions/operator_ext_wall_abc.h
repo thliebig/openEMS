@@ -20,7 +20,7 @@
 
 #include "operator_extension.h"
 
-//! Base of the absorbing boundary conditions that fill one of the six faces of the simulation box (Mur)
+//! Base of the absorbing boundary conditions that fill one of the six faces of the simulation box (Mur, impedance)
 /*!
   It holds where the wall is. One extension per wall; the engine side is Engine_Ext_Wall_ABC.
   */

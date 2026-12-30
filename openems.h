@@ -121,6 +121,9 @@ public:
 	void Set_BC_PML(int idx, unsigned int size);
 	int Get_PML_Size(int idx);
 	void Set_Mur_PhaseVel(int idx, double val);
+	//! the wave impedance (Ohm) of the impedance ABC at boundary \a idx, 0: the material's
+	void Set_IMP_Impedance(int idx, double val);
+	double Get_IMP_Impedance(int idx) const;
 
 	//! Get information about external libs used by openEMS
 	static std::string GetExtLibsInfo(std::string prefix="\t");
@@ -217,6 +220,7 @@ protected:
 	int m_BC_type[6];
 	unsigned int m_PML_size[6];
 	double m_Mur_v_ph[6];
+	double m_IMP_Z[6];
 
 	//! Setup local absorbing boundary conditions
 	void SetupAbsorbingSheets();

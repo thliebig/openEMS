@@ -20,7 +20,7 @@ from CSXCAD._types import PathLike as PathLike
 from CSXCAD._types import Vec3 as Vec3
 
 # one boundary condition: 0 or 'PEC', 1 or 'PMC', 2 or 'MUR', 3 or 'PML_8'
-# (a PML of 8 cells); the value is checked at run time
+# (a PML of 8 cells), 4 or 'IMP'; the value is checked at run time
 BoundaryCond: TypeAlias = int | np.integer | str
 # six of them: xmin, xmax, ymin, ymax, zmin, zmax
 BoundaryConds: TypeAlias = Sequence[BoundaryCond] | npt.NDArray[np.integer]

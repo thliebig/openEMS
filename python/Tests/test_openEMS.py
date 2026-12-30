@@ -218,9 +218,16 @@ class Test_BoundaryConditions(unittest.TestCase):
             self.fdtd.SetBoundaryCond([0, 0, 0, 0, 0, 0, 0])
 
     def test_invalid_raises(self):
-        for bc in ('UNKNOWN', 'PML', 'PML_x', 'PML_-8', 'mur', -1, 4, 2.0, None):
+        for bc in ('UNKNOWN', 'PML', 'PML_x', 'PML_-8', 'mur', -1, 5, 2.0, None):
             with self.subTest(bc=bc), self.assertRaisesRegex(ValueError, "ymin.*'PML_8'"):
                 self.fdtd.SetBoundaryCond(['PEC', 'PEC', bc, 'PEC', 'PEC', 'PEC'])
+
+    def test_invalid_impedance_raises(self):
+        for Z, text in ((0, 'xmin'), (-50, 'xmin'), (float('nan'), 'xmin'), ([50]*5, '6'), ([None, 50] + [None]*4, 'xmax')):
+            with self.subTest(Z=Z), self.assertRaisesRegex(ValueError, 'IMP_Impedance.*' + text):
+                self.fdtd.SetBoundaryCond(['IMP', 'PEC', 'PEC', 'PEC', 'PEC', 'PEC'], IMP_Impedance=Z)
+        with self.assertRaisesRegex(ValueError, 'IMP_Impedance'):
+            self.fdtd.SetBoundaryCond(['MUR']*6, IMP_Impedance=50)
 
 
 class Test_ExcitationMaxFreq(unittest.TestCase):
@@ -273,11 +280,11 @@ class Test_Repr(unittest.TestCase):
     def test_settings_are_those_in_use(self):
         self.assertEqual(repr(openEMS()), 'openEMS()')
         FDTD = openEMS(NrTS=100, TimeStepFactor=0.5)
-        FDTD.SetBoundaryCond(['PEC', 'PMC', 'MUR', 'PML_8', 'PML_12', 'PEC'])
+        FDTD.SetBoundaryCond(['IMP', 'PMC', 'MUR', 'PML_8', 'PML_12', 'IMP'], IMP_Impedance=[None]*5 + [500.5])
         FDTD.SetSinusExcite(1e9)
         FDTD.SetCSX(ContinuousStructure())
-        text = ("openEMS(NrTS=100, TimeStepFactor=0.5, BC=['PEC', 'PMC', 'MUR', 'PML_8', 'PML_12', 'PEC'], "
-                "excite=Sine(f0=1e+09))")
+        text = ("openEMS(NrTS=100, TimeStepFactor=0.5, BC=['IMP', 'PMC', 'MUR', 'PML_8', 'PML_12', 'IMP'], "
+                "IMP_Impedance=[None, None, None, None, None, 500.5], excite=Sine(f0=1e+09))")
         self.assertEqual(repr(FDTD), text)
         # a file sets them without a call from here
         with tempfile.TemporaryDirectory() as tmp:
@@ -454,6 +461,15 @@ class Test_CreateNF2FFBox(unittest.TestCase):
         nf2ff = self.fdtd.CreateNF2FFBox('nf2ff', self.start, self.stop)
         self.assertEqual(list(nf2ff.directions), [True]*4 + [False, True])
         self.assertEqual(list(nf2ff.mirror), [0, 0, 0, 0, 1, 0])
+
+    def test_default_box_keeps_off_an_absorbing_boundary(self):
+        # on a MUR or IMP boundary itself the fields are not recorded in full
+        x = self.fdtd.GetCSX().GetGrid().GetLines('x')
+        for bc in ('MUR', 'IMP'):
+            self.fdtd.SetBoundaryCond([bc, bc, 'PEC', 'PEC', 'PEC', 'PEC'])
+            nf2ff = self.fdtd.CreateNF2FFBox('nf2ff_' + bc)
+            with self.subTest(bc=bc):
+                self.assertEqual([nf2ff.start[0], nf2ff.stop[0]], [x[2], x[-3]])
 
 
 class Test_LumpedRLC(unittest.TestCase):
@@ -640,6 +656,120 @@ class Test_AddPort_Arguments(unittest.TestCase):
         fdtd.SetCSX(_make_csx_with_grid())
         with self.assertRaises(TypeError):
             fdtd.AddLumpedPort(1, 50, [0, 0, -1], [0, 0, 1], 'z', priorty=5)
+
+
+class Test_ImpedanceBoundary(unittest.TestCase):
+    """ The 'IMP' boundary takes its material and metal from the model as the mesh next to it does. All in mm. """
+
+    def _run(self, BC, lines, build, CoordSystem=0, dT=0, Z=None, **kw):
+        """ Run the model that build(csx) fills, returns the probe values by name. Fields that overflow raise. """
+        fdtd = openEMS(EndCriteria=0, CoordSystem=CoordSystem, **kw)
+        if dT:
+            fdtd.SetTimeStep(dT)
+        fdtd.SetGaussExcite(10e9, 5e9)
+        fdtd.SetBoundaryCond(BC, IMP_Impedance=Z)
+        csx = ContinuousStructure(CoordSystem=CoordSystem)
+        fdtd.SetCSX(csx)
+        csx.GetGrid().SetDeltaUnit(1e-3)
+        for n in range(3):
+            csx.GetGrid().SetLines(n, lines[n])
+        build(csx)
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as sim_path:
+            try:
+                fdtd.Run(sim_path, verbose=0)
+                return {prop.GetName(): np.loadtxt(prop.GetName(), comments='%')[:, 1]
+                        for prop in csx.GetAllProperties() if prop.GetTypeString() == 'ProbeBox'}
+            finally:
+                os.chdir(cwd)
+
+    def test_does_not_grow(self):
+        def model(eps, block, source, exc_val=(1, 1, 1), gap=None):
+            def build(csx):
+                csx.AddMaterial('block', epsilon=eps).AddBox(*block)
+                if gap:
+                    csx.AddMaterial('gap', epsilon=1).AddBox(*gap, priority=1)
+                csx.AddExcitation('exc', exc_type=0, exc_val=exc_val).AddBox(source, np.add(source, [0, 0, 2]))
+            return build
+        n = np.arange(25.)
+        with self.subTest('dielectric that also runs into a PML'):
+            self._run(['PML_8', 'PEC', 'PEC', 'PEC', 'PEC', 'IMP'], [n]*3, model(4, ([0, 6, 0], [24, 18, 24]), [12, 12, 11]), NrTS=2500)
+        with self.subTest('air gap of one cell in a dielectric'):
+            self._run(['PEC', 'IMP', 'PEC', 'PEC', 'PEC', 'PEC'], [2*n[:13], np.concatenate((n[:6], [5.9, 6.1], n[7:13])), 2*n[:13]],
+                      model(12, ([0, 0, 0], [24, 12, 24]), [12, 9, 12], gap=([0, 5.9, 0], [24, 6.1, 24])), NrTS=2000)
+        with self.subTest('wedge from r=0'):
+            self._run(['PEC', 'PEC', 'IMP', 'IMP', 'PEC', 'PEC'], [np.arange(41.), np.arange(-10, 11)*0.04, n[:13]],
+                      model(2, ([0, -1, 0], [40, 1, 5]), [20, 0, 5], (0, 0, 1)), NrTS=2000, CoordSystem=1)
+        with self.subTest('beside a Mur boundary'):
+            self._run(['MUR', 'PEC', 'IMP', 'PEC', 'PEC', 'PEC'], [n[:13]]*3, model(1, ([0]*3, [1]*3), [6, 6, 5]), NrTS=6000, TimeStepFactor=0.5)
+        with self.subTest('multi-grid'):
+            # nearly without loss, so that nothing hides what the walls of the two grids do to each other
+            self._run(['PEC']*4 + ['IMP']*2, [n[3:21], np.arange(-10, 11)*np.pi/10, np.concatenate(([0], n[8:15], [22]))],
+                      model(1, ([0]*3, [1]*3), [15, 0, 9]), NrTS=15000, CoordSystem=1, MultiGrid=[12], Z=1e12)
+
+    def test_absorbs_a_plane_wave(self):
+        # between a short and the boundary, everything has left after a few passes
+        def channel(csx, source=20, metal=False, **material):
+            csx.AddMaterial('fill', **material).AddBox([0, 0, 0], [4, 4, 60], priority=1)
+            if metal:
+                csx.AddMetal('covered').AddBox([0, 0, 50], [4, 4, 60])
+            csx.AddExcitation('exc', exc_type=0, exc_val=[1, 0, 0]).AddBox([0, 0, source], [4, 4, source])
+            csx.AddProbe('u', p_type=0).AddBox([0, 2, 40], [4, 2, 40])
+        def wedge(csx):
+            csx.AddMaterial('fill', epsilon=4).AddBox([100, 0, 0], [104, 0.4, 4])
+            csx.AddExcitation('exc', exc_type=0, exc_val=[0, 0, 1]).AddBox([100, 0.1, 0], [104, 0.1, 4])
+            csx.AddProbe('u', p_type=0).AddBox([102, 0.3, 0], [102, 0.3, 4])
+        z = [np.arange(5.), np.arange(5.), np.arange(61.)]
+        BC = ['PEC', 'PEC', 'PMC', 'PMC', 'PEC', 'IMP']
+        for name, args in (('metal below a material of higher priority', (BC, z, lambda csx: channel(csx, metal=True))),
+                           ('source on the wall', (BC, z, lambda csx: channel(csx, source=60))),
+                           ('anisotropic', (BC, z, lambda csx: channel(csx, mue=[1, 4, 1]))),
+                           ('wedge', (['PMC', 'PMC', 'PEC', 'IMP', 'PEC', 'PEC'], [np.arange(100, 105.), np.arange(41)*0.01, np.arange(5.)], wedge, 1))):
+            with self.subTest(name):
+                u = np.abs(self._run(*args, NrTS=1200)['u'])
+                self.assertGreater(u.max(), 0)
+                self.assertLess(u[-len(u)//8:].max(), 5e-3*u.max())
+
+    def test_metal_on_the_wall(self):
+        # no voltage along it, whatever kind of metal it is
+        def build(csx):
+            csx.AddMetal('box').AddBox([1, 2, 0], [3, 2, 4])
+            csx.AddMetal('wire').AddCurve([[1, 3], [6, 6], [0, 0]])
+            csx.AddMetal('seamless', seamless=True).AddBox([1, 10.3, 0], [3, 10.3, 4])   # between two lines
+            csx.AddExcitation('exc', exc_type=0, exc_val=[1, 0, 0]).AddBox([0, 0, 8], [4, 16, 8])
+            for name, y in (('box', 2), ('wire', 6), ('seamless', 10), ('none', 14)):
+                csx.AddProbe('u_' + name, p_type=0).AddBox([1, y, 0], [3, y, 0])
+        u = self._run(['PEC', 'PEC', 'PMC', 'PMC', 'IMP', 'PEC'], [np.arange(5.), np.arange(17.), np.arange(17.)], build, NrTS=300)
+        peak = {name: np.abs(val).max() for name, val in u.items()}
+        self.assertGreater(peak['u_none'], 0)
+        for name in ('box', 'wire', 'seamless'):
+            self.assertLess(peak['u_' + name], 1e-6*peak['u_none'], name)
+
+    def test_beside_a_magnetic_wall(self):
+        # a plane wave has the same voltage next to it as in the middle
+        for wall in (0, 30):
+            def build(csx):
+                csx.AddExcitation('exc', exc_type=0, exc_val=[1, 0, 0]).AddBox([0, 0, 15], [4, 8, 15])
+                for name, y in (('beside', 1), ('middle', 4)):
+                    csx.AddProbe(name, p_type=0).AddBox([1, y, wall], [2, y, wall])
+            u = self._run(['PEC', 'PEC', 'PMC', 'PMC'] + (['IMP', 'PEC'] if wall == 0 else ['PEC', 'IMP']),
+                          [np.arange(5.), np.arange(9.), np.arange(31.)], build, NrTS=400)
+            peak = np.abs(u['middle']).max()
+            with self.subTest(wall=wall):
+                self.assertGreater(peak, 0)
+                np.testing.assert_allclose(u['beside'], u['middle'], atol=1e-3*peak)
+
+    def test_multi_grid(self):
+        # at the split radius the wall needs a current of the sub-grid's wall
+        def build(csx):
+            csx.AddExcitation('exc', exc_type=0, exc_val=[0, 1, 0]).AddBox([21, -0.25, 7], [21, 0.25, 7])
+            csx.AddProbe('u', p_type=0).AddBox([18, 0, 10], [18, 4*np.pi/96, 10])
+        lines = [np.arange(8, 29.), (np.arange(97) - 48)*2*np.pi/96, np.arange(11.)]
+        plain, multi = [self._run(['PEC']*5 + ['IMP'], lines, build, CoordSystem=1, dT=5e-13, NrTS=700, **kw)['u']
+                        for kw in ({}, dict(MultiGrid=[18.]))]
+        peak = np.abs(plain).max()
+        self.assertGreater(peak, 0)
+        self.assertLess(np.abs(plain - multi).max(), 0.02*peak)
 
 
 class Test_Run(unittest.TestCase):

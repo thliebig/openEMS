@@ -19,7 +19,7 @@
                            bit-identical to the flat sweep
    engine='multithreaded'  (cylindrical and multi-grid cases) bit-identical
 
- Together the cases use the excitation, UPML, Mur ABC, Lorentz and Debye
+ Together the cases use the excitation, UPML, Mur ABC, impedance ABC, Lorentz and Debye
  material (fused into the update, and on a cylindrical mesh extensions of
  their own), lumped RLC, conducting sheet, surface impedance, TF/SF, local
  absorber, steady-state and cylinder extensions, and cylindrical meshes with
@@ -306,6 +306,29 @@ def case_mur():
     return FDTD, CSX
 
 
+def case_imp():
+    """ the impedance ABC next to Mur and PEC walls, one with a given impedance: a dielectric one cell
+        from it, metal on it and a source on it """
+    FDTD = openEMS(NrTS=700, EndCriteria=0)
+    FDTD.SetGaussExcite(5.5e9, 4.5e9)
+    FDTD.SetBoundaryCond(['IMP', 'IMP', 'IMP', 'MUR', 'IMP', 'PEC'], IMP_Impedance=[None, 500, None, None, None, None])
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(unit)
+    for ax in 'xyz':
+        mesh.AddLine(ax, np.arange(-10, 10.5, 1))
+    CSX.AddExcitation('dipole', exc_type=0, exc_val=[0, 0, 1]).AddBox([0, 0, -1], [0, 0, 1])
+    CSX.AddExcitation('wall', exc_type=0, exc_val=[0, 1, 0]).AddBox([10, -2, 0], [10, 2, 0])
+    CSX.AddMaterial('diel', epsilon=4).AddBox([-9, -6, -6], [-4, 6, 6])
+    CSX.AddMetal('plate').AddBox([-3, -10, 3], [3, -5, 3], priority=10)
+    CSX.AddProbe('et', p_type=2).AddPoint([4, 3, 2])
+    CSX.AddProbe('et_wall', p_type=2).AddPoint([-10, 1, 1])
+    CSX.AddProbe('ht', p_type=3).AddPoint([-3, 5, 0])
+    CSX.AddDump('Et', dump_type=0, file_type=1).AddBox([-10, -10, 0], [10, 10, 0])
+    return FDTD, CSX
+
+
 def case_materials():
     """ Drude, Lorentz and two Debye materials (two poles, one lossy pole), a magnetic Drude material and a conducting sheet in a PML channel """
     FDTD = openEMS(NrTS=3000, EndCriteria=0)
@@ -484,6 +507,24 @@ def case_cylinder_closed():
     return FDTD, CSX
 
 
+def case_cylinder_imp():
+    """ closed cylindrical mesh including r=0 with the impedance ABC at r-max and both z ends:
+        the closed alpha axis and the r=0 axis on the walls """
+    FDTD = openEMS(CoordSystem=1, NrTS=1500, EndCriteria=0)
+    FDTD.SetGaussExcite(3e9, 2e9)
+    FDTD.SetBoundaryCond(['PEC', 'IMP', 'PEC', 'PEC', 'IMP', 'IMP'])
+    CSX = cylinder_mesh(FDTD, (np.arange(25) - 12) * 2*np.pi/24, 0, 40)
+    CSX.AddExcitation('line', exc_type=0, exc_val=[0, 0, 1]).AddBox([14, 0, 4], [14, 0, 26])
+    CSX.AddExcitation('radial', exc_type=0, exc_val=[1, 0, 0]).AddBox([6, np.pi/2, 10], [10, np.pi/2, 10])
+    CSX.AddMaterial('ring', epsilon=3).AddBox([20, -np.pi, 2], [30, np.pi, 28])
+    CSX.AddProbe('et_axis', p_type=2).AddPoint([0, 0, 16])
+    CSX.AddProbe('et', p_type=2).AddPoint([20, np.pi/4, 14])
+    CSX.AddProbe('et_wall', p_type=2).AddPoint([12, np.pi, 30])
+    CSX.AddProbe('ht', p_type=3).AddPoint([10, -np.pi/3, 8])
+    CSX.AddDump('Et', dump_type=0, file_type=1).AddBox([0, -np.pi, 30], [40, np.pi, 30])
+    return FDTD, CSX
+
+
 def case_cylinder_wedge():
     """ open alpha wedge with r>0 and PML in z: excitation, UPML and (inactive) cylinder extensions.
         No field dump, and stopped by the end criteria: its energy estimate has to see
@@ -566,8 +607,8 @@ def case_multigrid():
 
 
 def case_multigrid2():
-    """ closed cylindrical mesh with two nested multi-grid levels """
-    return multigrid([10, 20], (np.arange(49) - 24) * 2*np.pi/48)
+    """ closed cylindrical mesh with two nested multi-grid levels and the impedance ABC in z """
+    return multigrid([10, 20], (np.arange(49) - 24) * 2*np.pi/48, z_bc='IMP')
 
 
 def case_multigrid_wedge():
@@ -725,6 +766,7 @@ def case_coax_resonator():
 cases = [('excitation',             case_excitation),
          ('pml',                    case_pml),
          ('mur',                    case_mur),
+         ('imp',                    case_imp),
          ('materials',              case_materials),
          ('surface_impedance',      case_surface_impedance),
          ('lumped',                 case_lumped),
@@ -733,6 +775,7 @@ cases = [('excitation',             case_excitation),
          ('absorbers',              case_absorbers),
          ('absorber_x',             case_absorber_x),
          ('cylinder_closed',        case_cylinder_closed),
+         ('cylinder_imp',           case_cylinder_imp),
          ('cylinder_wedge',         case_cylinder_wedge),
          ('cylinder_dispersive',    case_cylinder_dispersive),
          ('cylinder_surface_impedance', case_cylinder_surface_impedance),

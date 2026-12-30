@@ -170,8 +170,9 @@ cdef class openEMS:
         BC = []
         for n in range(6):
             bc = self.thisptr.Get_BC_Type(n)
-            BC.append('PML_{}'.format(self.thisptr.Get_PML_Size(n)) if bc == 3 else ('PEC', 'PMC', 'MUR')[bc])
+            BC.append('PML_{}'.format(self.thisptr.Get_PML_Size(n)) if bc == 3 else ('PEC', 'PMC', 'MUR', None, 'IMP')[bc])
         add('BC', BC, ['PEC']*6)
+        add('IMP_Impedance', [self.thisptr.Get_IMP_Impedance(n) or None if bc == 'IMP' else None for n, bc in enumerate(BC)], [None]*6)
 
         # Excitation::ExciteTypes, -1 is none
         kind = self.thisptr.GetExciteType()
@@ -502,7 +503,7 @@ cdef class openEMS:
         """
         self.thisptr.SetCustomExcite(_str.encode('UTF-8'), f0, fmax)
 
-    def SetBoundaryCond(self, BC: BoundaryConds) -> None:
+    def SetBoundaryCond(self, BC: BoundaryConds, IMP_Impedance: float | Sequence[float | None] | None = None) -> None:
         """
         Set the boundary conditions at the six sides of the mesh.
 
@@ -516,28 +517,57 @@ cdef class openEMS:
             * 2 or ``'MUR'``: a simple absorbing boundary
             * 3 or ``'PML_8'``: absorbing layers (PML). ``'PML_<cells>'`` sets the
               depth, 3 keeps the depth set before, 8 cells by default
+            * 4 or ``'IMP'``: an impedance matching absorbing boundary, as simple as
+              ``'MUR'``, but it does not make the fields grow if a structure ends close to it
 
             Antennas need an absorbing boundary on all open sides. A PML takes cells of
             the mesh, so leave at least a quarter wavelength to the structure.
+        IMP_Impedance : float or sequence of 6, optional
+            Wave impedance in Ohm of the ``'IMP'`` boundaries, one for all or one per
+            side, e.g. that of a waveguide mode. Default (None, also for a single
+            side): that of the material at the boundary.
 
         Examples
         --------
         >>> from openEMS import openEMS
         >>> FDTD = openEMS()
         >>> FDTD.SetBoundaryCond(['PML_8', 'PML_8', 'MUR', 'MUR', 'PEC', 'MUR'])
+
+        A waveguide along z, matched to a mode of 500 Ohm at both ends:
+
+        >>> FDTD.SetBoundaryCond(['PEC', 'PEC', 'PEC', 'PEC', 'IMP', 'IMP'], IMP_Impedance=500)
         """
+        sides = ('xmin', 'xmax', 'ymin', 'ymax', 'zmin', 'zmax')
         if not len(BC)==6:
             raise ValueError('SetBoundaryCond: needs 6 entries (xmin, xmax, ymin, ymax, zmin, zmax), got {}'.format(len(BC)))
         for n, bc in enumerate(BC):
-            if isinstance(bc, (int, np.integer)) and 0<=bc<=3:
+            if isinstance(bc, (int, np.integer)) and 0<=bc<=4:
                 self.thisptr.Set_BC_Type(n, bc)
             elif bc in ('PEC', 'PMC', 'MUR'):
                 self.thisptr.Set_BC_Type(n, ('PEC', 'PMC', 'MUR').index(bc))
+            elif bc == 'IMP':
+                self.thisptr.Set_BC_Type(n, 4)
             elif isinstance(bc, str) and bc.startswith('PML_') and bc[4:].isdigit():
                 self.thisptr.Set_BC_PML(n, int(bc[4:]))
             else:
-                raise ValueError("SetBoundaryCond: {} is {!r}, needs 'PEC', 'PMC', 'MUR', 'PML_8' (or another number of "
-                                 "cells) or 0..3".format(('xmin', 'xmax', 'ymin', 'ymax', 'zmin', 'zmax')[n], bc))
+                raise ValueError("SetBoundaryCond: {} is {!r}, needs 'PEC', 'PMC', 'MUR', 'IMP', 'PML_8' (or another number of "
+                                 "cells) or 0..4".format(sides[n], bc))
+
+        imp = [self.thisptr.Get_BC_Type(n)==4 for n in range(6)]
+        if IMP_Impedance is None or np.ndim(IMP_Impedance)==0:
+            if IMP_Impedance is not None and not any(imp):
+                raise ValueError("SetBoundaryCond: IMP_Impedance is given, but no side is 'IMP'")
+            Z = [IMP_Impedance if is_imp else None for is_imp in imp]
+        else:
+            Z = list(IMP_Impedance)
+            if not len(Z)==6:
+                raise ValueError('SetBoundaryCond: IMP_Impedance needs one value or 6, got {}'.format(len(Z)))
+        for n in range(6):
+            if Z[n] is not None and not imp[n]:
+                raise ValueError("SetBoundaryCond: IMP_Impedance is given for {}, which is not 'IMP'".format(sides[n]))
+            if Z[n] is not None and not (Z[n]>0 and np.isfinite(Z[n])):
+                raise ValueError('SetBoundaryCond: IMP_Impedance is {!r} for {}, needs a positive value in Ohm'.format(Z[n], sides[n]))
+            self.thisptr.Set_IMP_Impedance(n, 0 if Z[n] is None else Z[n])
 
     def AddLumpedPort(self, port_nr: int, R: float, start: Vec3, stop: Vec3, p_dir: Direction,
                       excite: float=0, *, priority: int=0, PortNamePrefix: str='', delay: float=0,
@@ -1179,7 +1209,7 @@ cdef class openEMS:
             elif BC_type[n]==1:
                 auto_directions[n]= False
                 auto_mirror[n] = 2  # PMC mirror
-            elif BC_type[n]==2:
+            elif BC_type[n] in (2, 4):
                 BC_size[n] = 2
             elif BC_type[n]==3:
                 BC_size[n] = self.thisptr.Get_PML_Size(n)+1

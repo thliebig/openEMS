@@ -41,8 +41,8 @@ What commonly goes wrong:
   lines at their position. Ignored primitives are reported as "unused".
 * Where primitives overlap the higher `priority` wins: give metal a higher one
   than the substrate.
-* Antennas need 'MUR' or 'PML_8' on all open sides, a PML at least a quarter
-  wavelength from the structure.
+* Antennas need 'MUR', 'IMP' or 'PML_8' on all open sides, a PML at least a
+  quarter wavelength from the structure.
 * One run excites one port and gives one column of the S-matrix.
 * Curve, microstrip, stripline, coplanar and coaxial ports look up mesh lines,
   so add them after the mesh.
