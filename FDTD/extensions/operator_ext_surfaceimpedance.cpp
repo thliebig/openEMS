@@ -79,17 +79,15 @@ SurfaceImpedance::Fits Operator_Ext_SurfaceImpedance::FitFace(const FitKey& key)
 
 bool Operator_Ext_SurfaceImpedance::IsBorder(int n, const unsigned int pos[3]) const
 {
+	if (m_Op->IsInPML(pos))
+		return true;
 	unsigned int first, last;
 	for (int m=0; m<3; ++m)
 	{
-		if (m_Op->GetClosedMeshLines(m, first, last))
+		if ((m==n) || m_Op->GetClosedMeshLines(m, first, last))
 			continue;
-		const unsigned int num = m_Op->GetNumberOfLines(m,true);
-		const int lo = m_Op->GetBCSize(2*m), hi = m_Op->GetBCSize(2*m+1);
-		if (((lo>0) && (pos[m]<=(unsigned int)lo)) || ((hi>0) && (pos[m]+hi+1>=num)))
-			return true;
 		// also the axis of a cylindrical mesh, it has an update of its own
-		if ((m!=n) && ((pos[m]==0) || (pos[m]+1==num)))
+		if ((pos[m]==0) || (pos[m]+1==m_Op->GetNumberOfLines(m,true)))
 			return true;
 	}
 	return false;

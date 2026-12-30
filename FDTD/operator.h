@@ -119,6 +119,8 @@ public:
 
 	virtual void SetBCSize(int dir, int size) {m_BC_Size[dir]=size;}
 	virtual int GetBCSize(int dir) {return m_BC_Size[dir];}
+	//! Whether the node \a pos lies in a PML, the first line of the PML included
+	bool IsInPML(const unsigned int pos[3]) const;
 
 	//! Set a forced timestep to use by the operator, at most the largest stable one
 	virtual void SetTimestep(double ts) {dT = ts;}

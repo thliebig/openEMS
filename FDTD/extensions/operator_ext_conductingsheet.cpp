@@ -90,10 +90,10 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 					continue;
 				const std::vector<CSPrimitives*>& vPrims = lookup.Near(pos);
 				b_pos_on = false;
-				disable_pos = false;
-				// disable conducting sheet model inside a pml
+				// disable conducting sheet model inside a pml, and on the last lines
+				disable_pos = m_Op->IsInPML(pos);
 				for (int m=0;m<3;++m)
-					if (((m_Op->GetBCSize(2*m)>0) && (pos[m]<=(unsigned int)m_Op->GetBCSize(2*m))) || (pos[m]>=(numLines[m]-m_Op->GetBCSize(2*m+1)-1)))
+					if (pos[m]+1>=numLines[m])
 						disable_pos = true;
 
 				for (int n=0; n<3; ++n)

@@ -1316,6 +1316,17 @@ void Operator::BuildOperator()
 	m_Coeffs->Finalize();
 }
 
+bool Operator::IsInPML(const unsigned int pos[3]) const
+{
+	for (int n=0; n<3; ++n)
+	{
+		const int lo = m_BC_Size[2*n], hi = m_BC_Size[2*n+1];
+		if (((lo>0) && (pos[n]<=(unsigned int)lo)) || ((hi>0) && (pos[n]+hi+1>=numLines[n])))
+			return true;
+	}
+	return false;
+}
+
 void Operator::ApplyElectricBC(bool* dirs)
 {
 	if (!dirs)
