@@ -286,17 +286,10 @@ bool Operator_CylinderMultiGrid::GetCellCenterMaterialAvgCoord(const int pos[3],
 }
 
 // the smallest timestep of all grids: they have to run with the same one
-double Operator_CylinderMultiGrid::CalcMaxTimestep(double& forced_dT)
+double Operator_CylinderMultiGrid::CalcMaxTimestep()
 {
-	const double inner_dT = m_InnerOp->CalcMaxTimestep(forced_dT);
-	const double outer_dT = Operator_Cylinder::CalcMaxTimestep(forced_dT);
-	if (outer_dT<forced_dT)
-	{
-		cerr << "Operator_CylinderMultiGrid::CalcMaxTimestep: Warning, forced timestep: " << forced_dT
-		     << "s is larger than calculated timestep: " << outer_dT << "s! Resetting..." << endl;
-		forced_dT = outer_dT;
-	}
-	return std::min(inner_dT, outer_dT);
+	const double inner_dT = m_InnerOp->CalcMaxTimestep();
+	return std::min(inner_dT, Operator_Cylinder::CalcMaxTimestep());
 }
 
 // every grid once, with the final timestep

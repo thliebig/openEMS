@@ -17,7 +17,7 @@ function FDTD = InitFDTD(varargin)
 %                   with its own 'OverSampling' via CSXCAD's AddDump/AddProbe.
 % - CoordSystem:    choose coordinate system (0 Cartesian, 1 Cylindrical)
 % - MultiGrid:      define a cylindrical sub-grid radius
-% - TimeStep:       force to use a given timestep (dangerous!)
+% - TimeStep:       force to use a given timestep, at most the largest stable one
 % - TimeStepFactor: reduce the timestep by a given factor (>0 to <=1)
 % - TimeStepMethod: 1 or 3 chose timestep method (1=CFL, 3=Rennigs (default))
 % - CellConstantMaterial: set to 1 to assume a material is constant inside

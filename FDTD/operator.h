@@ -120,10 +120,9 @@ public:
 	virtual void SetBCSize(int dir, int size) {m_BC_Size[dir]=size;}
 	virtual int GetBCSize(int dir) {return m_BC_Size[dir];}
 
-	//! Set a forced timestep to use by the operator
+	//! Set a forced timestep to use by the operator, at most the largest stable one
 	virtual void SetTimestep(double ts) {dT = ts;}
 	virtual void SetTimestepFactor(double factor);
-	bool GetTimestepValid() const {return !m_InvaildTimestep;}
 
 	//! Choose a time step method (0=auto, 1=CFL, 3=Rennings)
 	void SetTimeStepMethod(int var) {m_TimeStepVar=var;}
@@ -355,14 +354,10 @@ protected:
 	double m_TimeStepFactor;
 	virtual double CalcTimestep();
 	//! Calculate the circuit values and the largest stable timestep for them, 0 if there is no geometry
-	/*!
-	  \param forced_dT the timestep that the user asks for, 0 if none; a multi-grid may reduce it
-	  */
-	virtual double CalcMaxTimestep(double& forced_dT);
+	virtual double CalcMaxTimestep();
 	//! Build the coefficients, boundaries and extensions for the timestep dT
 	virtual void BuildOperator();
 	double opt_dT;
-	bool m_InvaildTimestep;
 	std::string m_Used_TS_Name;
 
 	double CalcTimestep_Var1();

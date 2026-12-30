@@ -84,7 +84,7 @@ protected:
 	virtual unsigned int GetCoarseLines() const {return m_Split_Pos;}
 
 	//! The smallest timestep of all grids: they have to run with the same one
-	virtual double CalcMaxTimestep(double& forced_dT);
+	virtual double CalcMaxTimestep();
 	virtual void BuildOperator();
 
 	virtual void DumpPEC2File( std::string filename, unsigned int *range = NULL );

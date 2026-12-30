@@ -765,20 +765,16 @@ class Test_Run(unittest.TestCase):
                 return field[...], field.attrs['time'][0]/int(step)
         # Without a dependence on alpha the fields of a multi-grid are those of a single grid. The sine gets
         # 54 timesteps per period, but 55 if a period/54 is rounded once more: period/(period/54) > 54
-        dts = []
-        for options in dict(TimeStepFactor=0.5), dict(f0=13.1e9), dict(TimeStep=1):
-            multi, dt = run(MultiGrid=[6, 10], **options)
+        # without either, the outermost grid has the smallest cells
+        for fine, options in (8.4, dict(TimeStepFactor=0.5)), (8.4, dict(f0=13.1e9)), (14.4, dict()):
+            multi, dt = run(fine, MultiGrid=[6, 10], **options)
             options.update(TimeStep=dt*(1 + 1e-6), TimeStepFactor=1)
-            single, _ = run(**options)
+            single, _ = run(fine, **options)
             np.testing.assert_allclose(multi, single, atol=1e-3*np.abs(single).max())
-            dts.append(dt)
-        self.assertAlmostEqual(2*dts[0]/dts[2], 1, 5)   # 1 s is reduced to the limit of the grid in the middle
-        # now the innermost grid has the smallest cells: above its limit the fields overflow
-        limit = run(2.4, MultiGrid=[6, 10])[1]
-        # a forced timestep above it is only warned about, or reduced to the limit of the other grids
-        for forced, low, high in (1.01*limit, 1.00999, 1.01001), (1, 1.1, 2):
-            dt = run(2.4, NrTS=10, MultiGrid=[6, 10], TimeStep=forced)[1]
-            self.assertTrue(low < dt/limit < high, dt/limit)
+        # a forced timestep is never above the limit, here that of the innermost grid
+        for grids in dict(), dict(MultiGrid=[6, 10]):
+            limit, forced = (run(2.4, NrTS=10, TimeStep=dt, **grids)[1] for dt in (0, 1))
+            self.assertAlmostEqual(forced/limit, 1, 5)
 
     def test_statistics_of_a_multi_grid(self):
         # every grid has the same timestep, without a limit in brackets as none was forced, and its own PEC dump
@@ -958,8 +954,8 @@ class Test_Run(unittest.TestCase):
     def test_unstable_run(self):
         # a run whose fields overflow ends early and with an error, but its results are written
         self.fdtd.SetNumberOfTimeSteps(1000)
-        self.fdtd.SetTimeStep(2e-11)   # over twice the largest stable one
         csx = self.fdtd.GetCSX()
+        csx.AddMaterial('gain', kappa=-1.5).AddBox([-50]*3, [50]*3)   # the fields grow at any timestep
         csx.AddExcitation('exc', exc_type=0, exc_val=[0, 0, 1]).AddBox([0, 0, -2], [0, 0, 2])
         csx.AddDump('Ef', dump_type=10, frequency=[1e9], file_type=1).AddBox([-50, -50, 0], [50, 50, 0])
         early = r'unstable.* before timestep \d{2,3},'

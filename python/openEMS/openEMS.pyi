@@ -41,7 +41,7 @@ class openEMS:
         Radii of the cylindrical sub-grids, in drawing units, see
         :meth:`SetMultiGrid`.
     TimeStep : float, optional
-        Force this timestep, in s. The simulation is unstable if it is too large.
+        Force this timestep, in s. If it is too large, the largest stable one is used.
     TimeStepFactor : float, optional
         Reduce the computed timestep by this factor, ``0 < factor <= 1``.
     TimeStepMethod : {1, 3}, optional
@@ -218,7 +218,7 @@ class openEMS:
         """
         Force a timestep. (Advanced option)
 
-        Do not use this: a timestep that is too large makes the simulation unstable.
+        One that is too large is reduced to the largest stable one, with a warning.
         :meth:`SetTimeStepFactor` reduces the computed one.
 
         Parameters

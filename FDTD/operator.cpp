@@ -63,7 +63,6 @@ Operator* Operator::New(unsigned int numThreads)
 Operator::Operator() : Operator_Base()
 {
 	m_Exc = 0;
-	m_InvaildTimestep = false;
 	m_TimeStepVar = 3;
 	m_numThreads = 0;
 	m_Coeffs = NULL;
@@ -1205,7 +1204,7 @@ void Operator::SetEC(int n, const unsigned int pos[3], unsigned int mask, const 
 }
 
 // the circuit values and the largest stable timestep for them, 0 if there is no geometry
-double Operator::CalcMaxTimestep(double& /*forced_dT*/)
+double Operator::CalcMaxTimestep()
 {
 	Init_EC();
 	InitDataStorage();
@@ -1220,22 +1219,18 @@ double Operator::CalcMaxTimestep(double& /*forced_dT*/)
 int Operator::CalcECOperator( DebugFlags debugFlags )
 {
 	m_DebugFlags = debugFlags;
-	double save_dT = dT;
-	dT = CalcMaxTimestep(save_dT);
+	const double forced_dT = dT;
+	dT = CalcMaxTimestep();
 	if (dT==0)
 		return -1;
 
-	m_InvaildTimestep = false;
-	if (save_dT>0)
+	if (forced_dT>0)
 	{
 		opt_dT = dT;
-		if (dT<save_dT)
-		{
-			cerr << "Operator::CalcECOperator: Warning, forced timestep: " << save_dT << "s is larger than calculated timestep: " << dT << "s! It is not recommended using this timestep!! " << endl;
-			m_InvaildTimestep = true;
-		}
-
-		dT = save_dT;
+		if (forced_dT<=dT)
+			dT = forced_dT;
+		else   // never above the limit: the fields would overflow
+			cerr << "Operator::CalcECOperator: Warning, the forced timestep of " << forced_dT << " s is too large, using the largest stable one: " << dT << " s" << endl;
 	}
 
 	dT*=m_TimeStepFactor;

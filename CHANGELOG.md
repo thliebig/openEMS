@@ -112,6 +112,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - The progress line shows timesteps per second (`TS/s`) instead of seconds
   per timestep.
 - The NF2FF far-field calculation is much faster.
+- A forced `TimeStep` that is too large is reduced to the largest stable one,
+  with a warning. Before, the simulation ran with it and was unstable.
 - Python: `Run()` raises a `RuntimeError` with the reason if the setup fails,
   e.g. without an excitation or with too few mesh lines. Before, it printed
   the reason and returned a number, and the script went on.
