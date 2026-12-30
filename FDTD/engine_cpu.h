@@ -53,8 +53,9 @@
   Temporal blocking (BuildBlockedPlans()): each thread advances its own
   tiles, blocks of lines along the split and the mid axis sized for its share
   of the cache, up to 8 timesteps at a time (Engine_BlockedPlan::Tiles(),
-  walked by Engine_ThreadPool), the extensions per step on the box of the
-  step (Engine_Extension::SupportsBoxes()). It needs every extension to
+  walked by Engine_ThreadPool), or tiles along the split axis only, each swept
+  along the mid axis (Engine_BlockedPlan::Wavefronts()); the extensions run per
+  step on its box (Engine_Extension::SupportsBoxes()). It needs every extension to
   support boxes, no cylindrical multi-grid, and a model larger than the cache;
   else the engine runs the flat sweep. The results are the same either way.
   */
