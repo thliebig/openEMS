@@ -949,7 +949,8 @@ class openEMS:
         around its bounding box, slanted and curved edges get none. `metal_edge_res`
         is for boxes only, for a polygon it gives a warning.
 
-        Other primitives, and ones with a transformation, are skipped with a warning.
+        Other primitives, ones with a transformation, and polygons on a cylindrical
+        mesh are skipped with a warning.
 
         Examples
         --------

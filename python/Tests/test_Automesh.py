@@ -143,8 +143,8 @@ class Test_MeshHintFromPolygon(unittest.TestCase):
 
     def test_linpoly_up_down_dir(self):
         lp = self.metal.AddLinPoly([[0, 10, 10], [0, 0, 5]], 'z', 1.0, 3.0)
-        self.assertEqual(mesh_hint_from_polygon(lp, 'z', up_dir=True, down_dir=False)[2], [4.0])
-        self.assertEqual(mesh_hint_from_polygon(lp, 'z', up_dir=False, down_dir=True)[2], [1.0])
+        self.assertEqual(mesh_hint_from_polygon(lp, 'xyz', down_dir=False), [[10.0], [5.0], [4.0]])
+        self.assertEqual(mesh_hint_from_polygon(lp, 'xyz', up_dir=False), [[0.0], [0.0], [1.0]])
 
     def test_combine_with_existing_mesh(self):
         poly = self.metal.AddPolygon([[20, 30, 30, 20], [0, 0, 5, 5]], 'z', 0)
@@ -172,11 +172,22 @@ class Test_MeshHintFromPolygon(unittest.TestCase):
 
     def test_metal_edge_res_warns(self):
         poly = self.metal.AddPolygon([[20, 30, 30, 20], [0, 0, 5, 5]], 'z', 0)
-        with self.assertWarnsRegex(UserWarning, 'metal_edge_res.*Polygon.*metal'):
-            hint = mesh_hint_from_polygon(poly, 'xyz', metal_edge_res=1.0)
+        with self.assertWarnsRegex(UserWarning, 'metal_edge_res.*Polygon.*metal') as warning:
+            hint = mesh_hint_from_primitive(poly, 'xyz', metal_edge_res=1.0)
+        self.assertEqual(warning.filename, __file__)   # the line of the script
         self.assertEqual(hint[0], [20.0, 30.0])
         self.assertEqual(hint[1], [0.0, 5.0])
         self.assertEqual(hint[2], [0.0])
+
+    def test_cylindrical_mesh_warns(self):
+        # x and y of a polygon are no r and alpha
+        csx = ContinuousStructure(CoordSystem=1)
+        poly = csx.AddMetal('metal').AddPolygon([[20, 30, 30, 20], [0, 0, 5, 5]], 'z', 0)
+        fdtd = openEMS(CoordSystem=1)
+        fdtd.SetCSX(csx)
+        with self.assertWarnsRegex(UserWarning, 'Polygon.*cylindrical'):
+            fdtd.AddEdges2Grid('all', primitives=poly)
+        self.assertEqual([csx.GetGrid().GetQtyLines(n) for n in range(3)], [0, 0, 0])
 
 
 class Test_MeshHintFromPrimitive(unittest.TestCase):
