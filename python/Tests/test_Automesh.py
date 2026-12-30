@@ -21,7 +21,12 @@ import numpy as np
 
 from CSXCAD import ContinuousStructure
 from openEMS import openEMS
-from openEMS.automesh import mesh_hint_from_primitive, mesh_hint_from_box, mesh_combine
+from openEMS.automesh import (
+    mesh_hint_from_primitive,
+    mesh_hint_from_box,
+    mesh_hint_from_polygon,
+    mesh_combine,
+)
 
 
 class TestMeshCombine(unittest.TestCase):
@@ -97,6 +102,83 @@ class Test_MeshHintFromBox(unittest.TestCase):
         self.assertIn(0.0,   hint[0])
 
 
+class Test_MeshHintFromPolygon(unittest.TestCase):
+    def setUp(self):
+        self.csx = ContinuousStructure()
+        self.metal = self.csx.AddMetal('metal')
+
+    def test_polygon_xy_plane(self):
+        poly = self.metal.AddPolygon([[20, 30, 30, 20], [0, 0, 5, 5]], 'z', 2.5)
+        hint = mesh_hint_from_polygon(poly, 'xyz')
+        self.assertEqual(hint[0], [20.0, 30.0])
+        self.assertEqual(hint[1], [0.0, 5.0])
+        self.assertEqual(hint[2], [2.5])
+
+    def test_polygon_all_norm_dirs(self):
+        # norm_dir='x': (y, z) plane; norm_dir='y': (z, x) plane
+        poly_x = self.metal.AddPolygon([[1, 4, 4], [2, 2, 6]], 'x', 7.0)
+        hint_x = mesh_hint_from_polygon(poly_x, 'xyz')
+        self.assertEqual(hint_x, [[7.0], [1.0, 4.0], [2.0, 6.0]])
+
+        poly_y = self.metal.AddPolygon([[3, 8, 8], [1, 1, 5]], 'y', -2.0)
+        hint_y = mesh_hint_from_polygon(poly_y, 'xyz')
+        self.assertEqual(hint_y, [[1.0, 5.0], [-2.0], [3.0, 8.0]])
+
+    def test_polygon_subset_dirs(self):
+        poly = self.metal.AddPolygon([[20, 30, 30, 20], [0, 0, 5, 5]], 'z', 0)
+        hint = mesh_hint_from_polygon(poly, 'xy')
+        self.assertEqual(hint[0], [20.0, 30.0])
+        self.assertEqual(hint[1], [0.0, 5.0])
+        self.assertIsNone(hint[2])
+
+    def test_linpoly_positive_negative_and_zero_length(self):
+        lp_pos = self.metal.AddLinPoly([[0, 10, 10, 0], [0, 0, 5, 5]], 'z', 1.0, 3.0)
+        self.assertEqual(mesh_hint_from_polygon(lp_pos, 'xyz')[2], [1.0, 4.0])
+
+        lp_neg = self.metal.AddLinPoly([[0, 10, 10, 0], [0, 0, 5, 5]], 'z', 4.0, -3.0)
+        self.assertEqual(mesh_hint_from_polygon(lp_neg, 'xyz')[2], [1.0, 4.0])
+
+        lp_zero = self.metal.AddLinPoly([[0, 10, 10, 0], [0, 0, 5, 5]], 'z', 1.0, 0.0)
+        self.assertEqual(mesh_hint_from_polygon(lp_zero, 'xyz')[2], [1.0])
+
+    def test_linpoly_up_down_dir(self):
+        lp = self.metal.AddLinPoly([[0, 10, 10], [0, 0, 5]], 'z', 1.0, 3.0)
+        self.assertEqual(mesh_hint_from_polygon(lp, 'z', up_dir=True, down_dir=False)[2], [4.0])
+        self.assertEqual(mesh_hint_from_polygon(lp, 'z', up_dir=False, down_dir=True)[2], [1.0])
+
+    def test_combine_with_existing_mesh(self):
+        poly = self.metal.AddPolygon([[20, 30, 30, 20], [0, 0, 5, 5]], 'z', 0)
+        existing = [[0.0, 10.0], None, None]
+        hint = mesh_hint_from_polygon(poly, 'xy', mesh=existing)
+        self.assertEqual(hint[0], [0.0, 10.0, 20.0, 30.0])
+        self.assertEqual(hint[1], [0.0, 5.0])
+        self.assertIsNone(hint[2])
+
+    def test_polygon_curved_outline(self):
+        theta = np.linspace(0, 2 * np.pi, 101)
+        poly = self.metal.AddPolygon([10 * np.cos(theta), 10 * np.sin(theta)], 'z', 0)
+        hint = mesh_hint_from_polygon(poly, 'xyz')
+        self.assertEqual(len(hint[0]), 2)
+        self.assertEqual(len(hint[1]), 2)
+        np.testing.assert_allclose(hint[0], [-10.0, 10.0])
+        np.testing.assert_allclose(hint[1], [-10.0, 10.0])
+        self.assertEqual(hint[2], [0.0])
+
+    def test_polygon_l_shape(self):
+        poly = self.metal.AddPolygon([[0, 10, 10, 4, 4, 0], [0, 0, 3, 3, 8, 8]], 'z', 0)
+        hint = mesh_hint_from_polygon(poly, 'xy')
+        self.assertEqual(hint[0], [0.0, 4.0, 10.0])
+        self.assertEqual(hint[1], [0.0, 3.0, 8.0])
+
+    def test_metal_edge_res_warns(self):
+        poly = self.metal.AddPolygon([[20, 30, 30, 20], [0, 0, 5, 5]], 'z', 0)
+        with self.assertWarnsRegex(UserWarning, 'metal_edge_res.*Polygon.*metal'):
+            hint = mesh_hint_from_polygon(poly, 'xyz', metal_edge_res=1.0)
+        self.assertEqual(hint[0], [20.0, 30.0])
+        self.assertEqual(hint[1], [0.0, 5.0])
+        self.assertEqual(hint[2], [0.0])
+
+
 class Test_MeshHintFromPrimitive(unittest.TestCase):
     def setUp(self):
         self.csx = ContinuousStructure()
@@ -107,16 +189,38 @@ class Test_MeshHintFromPrimitive(unittest.TestCase):
         hint = mesh_hint_from_primitive(box, 'xyz')
         self.assertIsNotNone(hint)
 
+    def test_polygon_and_linpoly_add_edges_to_grid(self):
+        box = self.metal.AddBox([0, 0, 0], [10, 5, 0])
+        poly = self.metal.AddPolygon([[20, 30, 30, 20], [0, 0, 5, 5]], 'z', 0)
+        linpoly = self.metal.AddLinPoly([[40, 50, 50, 40], [0, 0, 5, 5]], 'z', 1, 2)
+        fdtd = openEMS()
+        fdtd.SetCSX(self.csx)
+        fdtd.AddEdges2Grid('xyz', primitives=[box, poly, linpoly])
+        grid = self.csx.GetGrid()
+        self.assertEqual(list(grid.GetLines('x')), [0.0, 10.0, 20.0, 30.0, 40.0, 50.0])
+        self.assertEqual(list(grid.GetLines('y')), [0.0, 5.0])
+        self.assertEqual(list(grid.GetLines('z')), [0.0, 1.0, 3.0])
+
     def test_unsupported_primitive_warns(self):
         # no lines without a word: the mesh would miss the edges
         sphere = self.metal.AddSphere([0, 0, 0], 5)
+        rotpoly = self.metal.AddRotPoly([[1, 2, 2], [0, 0, 3]], 'x', 0, 'z', [0, np.pi])
         rotated = self.metal.AddBox([1, 2, 3], [4, 5, 6])
         rotated.AddTransform('RotateAxis', 'z', 30)
         moved = self.metal.AddPoint([1, 2, 3])
         moved.AddTransform('Translate', [3, 0, 0])
+        moved_poly = self.metal.AddPolygon([[0, 1, 1], [0, 0, 1]], 'z', 0)
+        moved_poly.AddTransform('Translate', [5, 0, 0])
         fdtd = openEMS()
         fdtd.SetCSX(self.csx)
-        for prim, reason in ((sphere, 'Sphere.*metal'), (rotated, 'Box.*transform'), (moved, 'Point.*transform')):
+        cases = (
+            (sphere, 'Sphere.*metal'),
+            (rotpoly, 'RotPoly.*metal'),
+            (rotated, 'Box.*transform'),
+            (moved, 'Point.*transform'),
+            (moved_poly, 'Polygon.*transform'),
+        )
+        for prim, reason in cases:
             with self.subTest(reason), self.assertWarnsRegex(UserWarning, reason) as warning:
                 fdtd.AddEdges2Grid('xyz', primitives=prim)
             self.assertEqual(warning.filename, __file__)   # the line of the script, not one in openEMS
