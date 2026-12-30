@@ -54,7 +54,7 @@ class nf2ff:
     frequency : float or sequence of float, optional
         Record at these frequencies in Hz only.
     sub_sampling : sequence of 3 int, optional
-        Record every n-th mesh line per direction.
+        Record every n-th mesh line per direction, and always the last one.
     opt_resolution : sequence of 3 floats, optional
         Resolution of the recording per direction, in drawing units.
     over_sampling : int, optional

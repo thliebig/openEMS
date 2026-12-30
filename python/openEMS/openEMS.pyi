@@ -859,7 +859,7 @@ class openEMS:
             Record at these frequencies in Hz only. By default the time signals are
             recorded, from which any frequency can be calculated, in larger files.
         sub_sampling : sequence of 3 int, optional
-            Record every n-th mesh line per direction.
+            Record every n-th mesh line per direction, and always the last one.
         opt_resolution : sequence of 3 floats, optional
             Resolution of the recording per direction, in drawing units.
         over_sampling : int, optional

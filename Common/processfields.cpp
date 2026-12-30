@@ -253,8 +253,9 @@ void ProcessFields::CalcMeshPos()
 		{
 			// construct new discLines
 			tmp_pos.clear();
-			for (unsigned int i=start[n]; i<=stop[n]; i+=subSample[n])
+			for (unsigned int i=start[n]; i<stop[n]; i+=subSample[n])
 				tmp_pos.push_back(i);
+			tmp_pos.push_back(stop[n]);   // always: sub-sampling must not shrink the box
 
 			numLines[n] = tmp_pos.size();
 			delete[] discLines[n];

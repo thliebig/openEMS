@@ -265,6 +265,9 @@ to what a user notices, in a few lines; the details belong in the commit.
   wrong, the directivity of a short dipole up to 1.8 dB too high with cells of
   1/15 wavelength: the faces of the box did not meet at its edges. A flat field
   dump on the nodes of the mesh now ends at the mesh lines closest to its sides.
+- A field dump with `sub_sampling` ended before the last mesh line of its box if
+  the number of cells is not a multiple of the step. The far field of such a
+  NF2FF box was wrong, e.g. by 1 dB with every 4th line.
 - A waveguide port around the whole axis of a closed cylindrical mesh missed two
   alpha lines: its power was too low, with 32 alpha lines by about 6 %.
 - A current probe around the whole axis of a closed cylindrical mesh missed one

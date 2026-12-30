@@ -48,7 +48,7 @@ public:
 
 	virtual void DefineStartStopCoord(double* dstart, double* dstop);
 
-	//! Define a field dump sub sampling rate for a given direction (default: \a dir = -1 means all directions)
+	//! Define a field dump sub sampling rate for a given direction (default: \a dir = -1 means all directions), the last line is always dumped
 	virtual void SetSubSampling(unsigned int subSampleRate, int dir=-1);
 
 	//! Define a field dump optimal resolution for a given direction (default: \a dir = -1 means all directions)
