@@ -8,14 +8,15 @@
  SetPhaseVelocity.
 
  Pass criteria:
-   max(dB(S11)) < -8 dB over 1..3 GHz
+   max(dB(S11)) < -13 dB over 1..3 GHz
 
  The bound is loose because this return loss is not the absorber alone: the line
- is referenced to 50 Ohm and its own mismatch is in there too. Measured -10.4 dB
- worst case (at the low band edge) and -19.5 dB at 2.5 GHz, against ~0 dB for an
- end that does not absorb -- which is the regression this catches. Placing the
- absorber directly on the PEC block, as done here, costs about 3 dB against the
- variant one cell away (see the commented-out start/stop below).
+ is referenced to 50 Ohm and its own mismatch is in there too. Measured -15.5 dB
+ worst case (at the low band edge) and -27.8 dB at 2.5 GHz, against ~0 dB for an
+ end that does not absorb, and -10.4 dB for an absorber that uses the size of the
+ cell behind it instead of the one in front. Placing the absorber directly on the
+ PEC block, as done here, is as good as one cell away (see the commented-out
+ start/stop below).
 
  Tested with
   - python 3.14
@@ -161,7 +162,7 @@ port1 = FDTD.AddLumpedPort(1, 50.0, start, stop, 'y', 1.0, priority=15, edges2gr
 
 v_phase = np.sqrt(1/(0.5*(1 + substrate_epsR)))*C0
 
-# Use this option to place directly on PEC. Absorption is ~ 3dB worse, this way, but less leakage.
+# Use this option to place directly on PEC: less leakage.
 start = [-microstrip_W*(1.0 + port_w_fact)*0.5, -cu_thick, Zz.item(idxTerm)]
 stop  = [ microstrip_W*(1.0 + port_w_fact)*0.5, substrate_thickness*(1.0 + port_h_fact), Zz.item(idxTerm)]
 # This places the absorber one mesh cell farther.
@@ -208,8 +209,8 @@ print('max(dB(S11)) = {:.1f} dB at {:.2f} GHz'.format(
 # The far end is a PEC block: without the absorber in front of it the line is
 # shorted and reflects everything. A diverging run lands here as well, either
 # through |S11| > 1 or as a NaN, which fails the comparison too.
-assert np.max(s11_dB) < -8, \
-    'FAIL: max(dB(S11)) = {:.1f} dB, expected < -8 dB'.format(np.max(s11_dB))
+assert np.max(s11_dB) < -13, \
+    'FAIL: max(dB(S11)) = {:.1f} dB, expected < -13 dB'.format(np.max(s11_dB))
 
 print('PASS')
 
