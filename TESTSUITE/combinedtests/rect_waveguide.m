@@ -30,6 +30,7 @@ physical_constants;
 limit_S11_dB  = -20;   % matched mode matching port into a PML
 limit_S21_dB  = 0.5;   % lossless waveguide
 limit_phase   = 0.02;  % 2% on the S21 phase delay
+limit_shift   = 0.05;  % rad, S21 between two reference planes in the same place
 
 % geometry, in mm: WR-42
 unit     = 1e-3;
@@ -114,5 +115,11 @@ phase_meas = unwrap(angle(S21));
 phase_meas = phase_meas + 2*pi*round((phase_ref(1) - phase_meas(1))/(2*pi));
 pass = ts_check_rel('S21 phase follows the waveguide dispersion', ...
                     phase_meas, phase_ref, limit_phase) && pass;
+
+% with the reference planes of both ports in the middle there is no delay
+port  = calcPort(port, Sim_Path, f, 'RefPlaneShift', wg_length/2 - z_p1(1));
+delay = max(abs(angle(port{2}.uf.ref ./ port{1}.uf.inc)));
+pass = ts_check('reference plane shift', delay <= limit_shift, ...
+                'max. phase of S21 = %.3g rad (limit %.3g rad)', delay, limit_shift) && pass;
 
 pass = ts_finish(opt, mfilename, pass, Sim_Path);

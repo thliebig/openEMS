@@ -109,7 +109,7 @@ port.ZL = k * Z0 ./ port.beta;    %analytic waveguide impedance
 % reference plane shift (lossless)
 if ~isnan(ref_shift)
     % shift relative to the beginning of the waveguide
-    ref_shift = ref_shift - port.measplanepos;
+    ref_shift = ref_shift - port.measplaneshift;
     ref_shift = ref_shift * port.drawingunit;
 
     % store the shifted frequency domain waveforms

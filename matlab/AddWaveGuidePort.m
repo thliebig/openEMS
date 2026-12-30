@@ -178,6 +178,7 @@ m_stop = stop;
 m_start(dir) = stop(dir);
 
 port.measplanepos = m_start(dir);
+port.measplaneshift = abs(stop(dir) - start(dir));   % from the beginning of the port
 port.U_filename = [PortNamePrefix 'port_ut' int2str(portnr)];
 origin_arg = {};
 if ~isempty(LocalOrigin)
