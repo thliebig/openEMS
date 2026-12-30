@@ -75,14 +75,14 @@ def mesh_hint_from_primitive(primitive: CSPrimitives.CSPrimitives, dirs: str, *,
                              down_dir: bool=True,
                              mesh: 'Sequence[Optional[Lines]] | None'=None) -> 'MeshHint | None':
     """
-    Mesh hints for a primitive, see :func:`mesh_hint_from_box` and
-    :func:`mesh_hint_from_point`.
+    Mesh hints for a primitive, see :func:`mesh_hint_from_box`,
+    :func:`mesh_hint_from_polygon` and :func:`mesh_hint_from_point`.
 
     Parameters
     ----------
     primitive : CSXCAD primitive
-        A box or a point. Others, and ones with a transformation, give a warning
-        and no hint.
+        A box, a point, a polygon or a linear polygon. Others, and ones with a
+        transformation, give a warning and no hint.
     dirs : str
         'x', 'y', 'z', a combination like 'xy', or 'all'.
     metal_edge_res, up_dir, down_dir, mesh : optional
@@ -94,16 +94,25 @@ def mesh_hint_from_primitive(primitive: CSPrimitives.CSPrimitives, dirs: str, *,
         Per direction the mesh lines in drawing units, or None for a direction
         without any. Add them with ``grid.AddLine(n, hint[n])``.
     """
-    if primitive.GetType() not in (CSPrimitives.PrimitiveType.POINT, CSPrimitives.PrimitiveType.BOX):
-        warnings.warn('no mesh lines for a {} (property "{}"), only for boxes and points'.format(
+    prim_type = primitive.GetType()
+    if prim_type not in (
+        CSPrimitives.PrimitiveType.POINT,
+        CSPrimitives.PrimitiveType.BOX,
+        CSPrimitives.PrimitiveType.POLYGON,
+        CSPrimitives.PrimitiveType.LINPOLY,
+    ):
+        warnings.warn('no mesh lines for a {} (property "{}"), only for boxes, points and polygons'.format(
             primitive.GetTypeName(), primitive.GetProperty().GetName()), stacklevel=2)
         return None
     if _has_transform(primitive):
         return None
-    if primitive.GetType() == CSPrimitives.PrimitiveType.POINT:
+    if prim_type == CSPrimitives.PrimitiveType.POINT:
         return mesh_hint_from_point(primitive, dirs, mesh=mesh)
-    return mesh_hint_from_box(primitive, dirs, metal_edge_res=metal_edge_res,
-                              up_dir=up_dir, down_dir=down_dir, mesh=mesh)
+    if prim_type == CSPrimitives.PrimitiveType.BOX:
+        return mesh_hint_from_box(primitive, dirs, metal_edge_res=metal_edge_res,
+                                  up_dir=up_dir, down_dir=down_dir, mesh=mesh)
+    return mesh_hint_from_polygon(primitive, dirs, metal_edge_res=metal_edge_res,
+                                  up_dir=up_dir, down_dir=down_dir, mesh=mesh)
 
 def mesh_hint_from_point(point: CSPrimitives.CSPrimPoint, dirs: str, *,
                          mesh: 'Sequence[Optional[Lines]] | None'=None) -> 'MeshHint | None':
@@ -187,6 +196,82 @@ def mesh_hint_from_box(box: CSPrimitives.CSPrimBox, dirs: str, *, metal_edge_res
                 hint[ny].append(stop[ny])
         else:
             hint[ny].append(start[ny])
+    if mesh is not None:
+        return mesh_combine(hint, mesh)
+    return hint
+
+def _polygon_edge_lines(x, y):
+    # the edges at a constant x and the bounding box; the corners of a curved
+    # or slanted outline would only give tiny cells
+    tol = 1e-6*max(np.ptp(x), np.ptp(y))
+    dx, dy = np.abs(np.roll(x, -1)-x), np.abs(np.roll(y, -1)-y)
+    lines = np.sort(np.concatenate([[x.min(), x.max()], x[(dx<=tol) & (dy>tol)]]))
+    return lines[np.r_[True, np.diff(lines)>tol]].tolist()
+
+def mesh_hint_from_polygon(polygon: CSPrimitives.CSPrimPolygon, dirs: str, *,
+                           metal_edge_res: Optional[float]=None, up_dir: bool=True,
+                           down_dir: bool=True,
+                           mesh: 'Sequence[Optional[Lines]] | None'=None) -> 'MeshHint | None':
+    """
+    The mesh lines of a polygon or a linear polygon: at the edges parallel to an
+    axis, around its bounding box and in its plane, or at both ends of its
+    length. Slanted and curved edges get no lines of their own.
+
+    Parameters
+    ----------
+    polygon : CSXCAD.CSPrimitives.CSPrimPolygon
+        The polygon or linear polygon.
+    dirs : str
+        'x', 'y', 'z', a combination like 'xy', or 'all'.
+    metal_edge_res : float, optional
+        Not supported for a polygon, ignored with a warning.
+    up_dir, down_dir : bool, optional
+        Lines at the upper and at the lower end of a linear polygon, both by
+        default.
+    mesh : list of 3, optional
+        Further hints to join with these.
+
+    Returns
+    -------
+    list of 3 or None
+        Per direction the mesh lines in drawing units, or None for a direction
+        without any. Add them with ``grid.AddLine(n, hint[n])``.
+    """
+    if _has_transform(polygon):
+        return None
+    if metal_edge_res is not None:
+        warnings.warn('metal_edge_res is ignored for a {} (property "{}")'.format(
+            polygon.GetTypeName(), polygon.GetProperty().GetName()), stacklevel=2)
+
+    norm_dir = polygon.GetNormDir()
+    dir_p  = (norm_dir + 1) % 3
+    dir_pp = (norm_dir + 2) % 3
+
+    x0, x1 = polygon.GetCoords()
+    elevation = float(polygon.GetElevation())
+
+    if polygon.GetType() == CSPrimitives.PrimitiveType.LINPOLY:
+        length = float(polygon.GetLength())
+        start, stop = sorted((elevation, elevation + length))
+        if stop - start:
+            norm_lines = []
+            if down_dir:
+                norm_lines.append(start)
+            if up_dir:
+                norm_lines.append(stop)
+        else:
+            norm_lines = [elevation]
+    else:
+        norm_lines = [elevation]
+
+    axis_lines = [None, None, None]
+    axis_lines[norm_dir] = norm_lines
+    axis_lines[dir_p]    = _polygon_edge_lines(x0, x1)
+    axis_lines[dir_pp]   = _polygon_edge_lines(x1, x0)
+
+    hint = [None, None, None]
+    for ny in _MultiDirs(dirs):
+        hint[ny] = axis_lines[ny]
     if mesh is not None:
         return mesh_combine(hint, mesh)
     return hint

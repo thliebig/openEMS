@@ -922,7 +922,7 @@ class openEMS:
         """
     def AddEdges2Grid(self, dirs: str, primitives: CSPrimitives | Sequence[CSPrimitives] | None = None, properties: CSProperties | Sequence[CSProperties] | None = None, *, metal_edge_res: float | None = None, up_dir: bool = True, down_dir: bool = True, mesh: Sequence[Lines | None] | None = None) -> None:
         """
-        Add mesh lines at the edges of boxes and points.
+        Add mesh lines at the edges of boxes and polygons, and at points.
 
         Parameters
         ----------
@@ -945,8 +945,11 @@ class openEMS:
 
         Notes
         -----
-        Other primitives than boxes and points, and ones with a transformation, are
-        skipped with a warning.
+        A polygon or linear polygon gets lines at its edges parallel to an axis and
+        around its bounding box, slanted and curved edges get none. `metal_edge_res`
+        is for boxes only, for a polygon it gives a warning.
+
+        Other primitives, and ones with a transformation, are skipped with a warning.
 
         Examples
         --------
