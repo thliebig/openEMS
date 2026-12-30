@@ -849,6 +849,7 @@ class Test_Run(unittest.TestCase):
         csx.AddDump('volume', dump_mode=1, file_type=1).AddBox([-23, -23, -3], [23, 23, 3])
         csx.AddDump('cells', dump_mode=2, file_type=1).AddBox([-20, -20, 0], [20, 20, 0])
         csx.AddDump('sub', file_type=1, sub_sampling=[3, 5, 1]).AddBox([-50, -50, 0], [50, 50, 0])
+        csx.AddDump('opt', file_type=1, opt_resolution=[10]*3).AddBox([-50, -50, -5], [50, 50, -5])
         self.fdtd.Run('sim', verbose=0)
         faces = [(f'nf2ff_E_{n}', [20, 20, 2.5]) for n in range(6)]
         for name, lines in faces + [('volume', [30, 30, 5]), ('cells', [25, 25, 1.25])]:
@@ -858,6 +859,8 @@ class Test_Run(unittest.TestCase):
         with h5py.File('sub.h5', 'r') as h:   # every n-th line, and always the last one
             for axis, lines in (('x', [-50, -20, 10, 40, 50]), ('y', [-50, 0, 50])):
                 np.testing.assert_allclose(h['Mesh'][axis][:]*1e3, lines, atol=1e-5)
+        with h5py.File('opt.h5', 'r') as h:   # flat, also on the first mesh line
+            np.testing.assert_allclose(h['Mesh/z'][:]*1e3, [-5], rtol=1e-6)
 
     def test_option_of_one_run_only(self):
         # an option is off again in the next run, also of the same object

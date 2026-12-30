@@ -268,6 +268,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - A field dump with `sub_sampling` ended before the last mesh line of its box if
   the number of cells is not a multiple of the step. The far field of such a
   NF2FF box was wrong, e.g. by 1 dB with every 4th line.
+- `CalcNF2FF` failed for a box with a face on the first mesh line recorded with
+  `opt_resolution`: a flat field dump there had this line twice.
 - A waveguide port around the whole axis of a closed cylindrical mesh missed two
   alpha lines: its power was too low, with 32 alpha lines by about 6 %.
 - A current probe around the whole axis of a closed cylindrical mesh missed one
