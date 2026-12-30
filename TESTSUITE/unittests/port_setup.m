@@ -72,6 +72,10 @@ pass = ts_check('lumped port excitation', ...
                 ~isempty(find_prop(CSX, 'Excitation', 'port_excite_1')), ...
                 'excite=true adds the excitation property') && pass;
 
+CSX_col = AddLumpedPort(base_csx(unit), 10, 1, 50, start.', stop, [0 0 1], true);
+pass = ts_check('lumped port, column vector', isequal(CSX_col, CSX), ...
+                'start as a column and stop as a row vector give the same port') && pass;
+
 % a port pointing the other way flips the current probe weight
 CSX = base_csx(unit);
 [CSX, port_rev] = AddLumpedPort(CSX, 10, 1, 50, stop, start, [0 0 1], false);

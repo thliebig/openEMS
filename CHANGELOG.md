@@ -141,6 +141,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - Python: coaxial, stripline and CPW ports had no `u_time` and `i_time`, unlike
   the other ports.
 - Matlab/Octave: `'RefPlaneShift'` of a waveguide port ended in an error.
+- Matlab/Octave: `AddLumpedPort` with a column vector as `start` or `stop` and a
+  row vector as the other one put the voltage probe in the wrong place.
 - Python: a second `CalcPort()` with a complex reference impedance kept
   `ut_inc`, `ut_ref`, `it_inc` and `it_ref` of the call before.
 - Python: a curve port ignored `ref_plane_shift` without the warning it meant to

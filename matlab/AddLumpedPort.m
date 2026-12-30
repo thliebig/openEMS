@@ -40,6 +40,10 @@ function [CSX, port] = AddLumpedPort( CSX, prio, portnr, R, start, stop, dir, ex
 %
 % See also InitCSX AddExcitation
 
+% make row vector
+start = reshape( start, 1, [] );
+stop  = reshape( stop , 1, [] );
+
 % check dir
 
 port.type='Lumped';
