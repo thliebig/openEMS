@@ -17,6 +17,7 @@
 
 #include "operator_ext_impedance_abc.h"
 #include "engine_ext_impedance_abc.h"
+#include "operator_ext_upml.h"
 
 #include "FDTD/operator_cylindermultigrid.h"
 
@@ -78,6 +79,27 @@ bool Operator_Ext_Impedance_ABC::BuildExtension()
 			m_SubGridLine = m_numLines[0]-2;
 	}
 
+	Operator_Ext_UPML* upml = NULL;   // any of them: all know the grading of all sides
+	for (size_t n=0; n<m_Op->GetNumberOfExtentions(); ++n)
+		if (Operator_Ext_UPML* ext = dynamic_cast<Operator_Ext_UPML*>(m_Op->GetExtension(n)))
+			upml = ext;
+	for (int a=0; a<2; ++a)
+	{
+		const int lo = m_Op->GetBCSize(2*dir[a]), hi = m_Op->GetBCSize(2*dir[a]+1);
+		m_Lo[a] = (upml && (lo>0)) ? lo+1 : 0;
+		m_Hi[a] = m_numLines[a] - ((upml && (hi>0)) ? hi+1 : 0);
+	}
+	if (HasPML())
+	{
+		for (int c=0; c<3; ++c)
+		{
+			m_pmlF[c].Init("IMP_pmlF", m_numLines);
+			m_pmlW[c].Init("IMP_pmlW", m_numLines);
+			m_pmlWo[c].Init("IMP_pmlWo", m_numLines);
+		}
+		m_pmlII.Init("IMP_pmlII", m_numLines);
+	}
+
 	unsigned int ij[2];
 	for (ij[0]=0; ij[0]<m_numLines[0]; ++ij[0])
 		for (ij[1]=0; ij[1]<m_numLines[1]; ++ij[1])
@@ -89,7 +111,8 @@ bool Operator_Ext_Impedance_ABC::BuildExtension()
 			for (int a=0; a<2; ++a)
 				pos[dir[a]] = inner[dir[a]] = next[dir[a]] = ij[a];
 
-			const bool pml = m_Op->IsInPML(pos);
+			const bool pml = InPML(ij[0], ij[1]);
+			double kappa_v[3], kappa_i[3];   // 0 along the normal of the wall
 			for (int c=0; c<2; ++c)
 			{
 				m_vv[c](ij[0], ij[1]) = 0;
@@ -98,8 +121,8 @@ bool Operator_Ext_Impedance_ABC::BuildExtension()
 				// no edge, or an edge on the adjacent wall too (line 0 of a closed alpha axis is a copy, see the engine)
 				if ((ij[c]+1>=m_numLines[c]) || (ij[1-c]==0) || (ij[1-c]+1>=m_numLines[1-c]))
 					continue;
-				// in a PML the wall is metal, as behind it; else the operator has left it open but for the metal of the model
-				if (pml || (m_Op->GetVI(t, pos)==0))
+				// the operator has left the wall open but for the metal of the model
+				if (m_Op->GetVI(t, pos)==0)
 					continue;
 				// the operator's circuit values on a wall are those of a whole cell
 				const double C_cell = m_Op->GetEC(Operator::EC_CAP, t, pos);
@@ -113,6 +136,14 @@ bool Operator_Ext_Impedance_ABC::BuildExtension()
 				const double G = share*m_Op->GetEC(Operator::EC_CON, t, pos) + G_wall;
 				m_vv[c](ij[0], ij[1]) = (C/dT - G/2) / (C/dT + G/2);
 				m_vi[c](ij[0], ij[1]) = 1 / (C/dT + G/2);
+				if (pml)
+				{
+					upml->GetKappa(t, pos, kappa_v, kappa_i);
+					const double div = 2*EPS0 + kappa_v[u]*dT;
+					m_pmlF[c](ij[0], ij[1])  = (2*EPS0 - kappa_v[u]*dT) / div;
+					m_pmlW[c](ij[0], ij[1])  = (2*EPS0 + kappa_v[t]*dT) / div;
+					m_pmlWo[c](ij[0], ij[1]) = (2*EPS0 - kappa_v[t]*dT) / div;
+				}
 			}
 
 			// the normal current on the wall, over the half cell: the face spanned by the edges of (i, j)
@@ -123,6 +154,15 @@ bool Operator_Ext_Impedance_ABC::BuildExtension()
 				const double L = m_Op->GetEC(Operator::EC_IND, m_ny, pos);
 				if (L>0)
 					m_iv(ij[0], ij[1]) = dT / (2*L);
+			}
+			if (pml)
+			{
+				upml->GetKappa(m_ny, pos, kappa_v, kappa_i);
+				const double div = 2*EPS0 + kappa_i[m_nyP]*dT, divF = 2*EPS0 + kappa_i[m_nyPP]*dT;
+				m_pmlII(ij[0], ij[1]) = (2*EPS0 - kappa_i[m_nyP]*dT) / div;
+				m_iv(ij[0], ij[1]) *= 2*EPS0 / div;
+				m_pmlF[2](ij[0], ij[1]) = (2*EPS0 - kappa_i[m_nyPP]*dT) / divF;
+				m_pmlW[2](ij[0], ij[1]) = m_pmlWo[2](ij[0], ij[1]) = 2*EPS0 / divF;
 			}
 		}
 

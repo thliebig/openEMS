@@ -507,6 +507,30 @@ def case_cylinder_closed():
     return FDTD, CSX
 
 
+def case_imp_pml():
+    """ the impedance ABC along PMLs in two directions and in their corner: a dielectric and a metal strip
+        run into the PML on the wall, a source and a dielectric are on the wall outside of it """
+    FDTD = openEMS(NrTS=700, EndCriteria=0)
+    FDTD.SetGaussExcite(5.5e9, 4.5e9)
+    FDTD.SetBoundaryCond(['PML_8', 'PMC', 'PML_6', 'IMP', 'IMP', 'IMP'])
+    CSX = ContinuousStructure()
+    FDTD.SetCSX(CSX)
+    mesh = CSX.GetGrid()
+    mesh.SetDeltaUnit(unit)
+    for ax in 'xyz':
+        mesh.AddLine(ax, np.arange(-10, 10.5, 1))
+    CSX.AddExcitation('dipole', exc_type=0, exc_val=[1, 1, 1]).AddBox([4, 2, 0], [5, 3, 1])
+    CSX.AddExcitation('wall', exc_type=0, exc_val=[1, 0, 0]).AddBox([3, 4, 10], [6, 4, 10])
+    CSX.AddMaterial('diel', epsilon=4).AddBox([-10, -10, 7], [10, 6, 10])
+    CSX.AddMetal('strip').AddBox([-10, 0, -10], [4, 2, -10], priority=10)
+    CSX.AddProbe('et', p_type=2).AddPoint([2, 1, -4])
+    CSX.AddProbe('et_wall', p_type=2).AddPoint([-6, 4, 10])
+    CSX.AddProbe('et_corner', p_type=2).AddPoint([-5, -6, 10])
+    CSX.AddProbe('ht', p_type=3).AddPoint([-5, 5, 9])
+    CSX.AddDump('Et', dump_type=0, file_type=1).AddBox([-10, -10, 10], [10, 10, 10])
+    return FDTD, CSX
+
+
 def case_cylinder_imp():
     """ closed cylindrical mesh including r=0 with the impedance ABC at r-max and both z ends:
         the closed alpha axis and the r=0 axis on the walls """
@@ -767,6 +791,7 @@ cases = [('excitation',             case_excitation),
          ('pml',                    case_pml),
          ('mur',                    case_mur),
          ('imp',                    case_imp),
+         ('imp_pml',                case_imp_pml),
          ('materials',              case_materials),
          ('surface_impedance',      case_surface_impedance),
          ('lumped',                 case_lumped),

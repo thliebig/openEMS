@@ -707,6 +707,15 @@ class Test_ImpedanceBoundary(unittest.TestCase):
             self._run(['PEC']*4 + ['IMP']*2, [n[3:21], np.arange(-10, 11)*np.pi/10, np.concatenate(([0], n[8:15], [22]))],
                       model(1, ([0]*3, [1]*3), [15, 0, 9]), NrTS=15000, CoordSystem=1, MultiGrid=[12], Z=1e12)
 
+    def test_does_not_grow_along_a_pml(self):
+        # slower than the cases above: the wall has to be the same resistor inside of the PML
+        def build(csx):
+            csx.AddExcitation('exc', exc_type=0, exc_val=[1, 1, 1]).AddBox([11, 10, 1], [11, 11, 2])
+            csx.AddProbe('u', p_type=0).AddBox([11, 16, 0], [11, 16, 2])
+        u = np.abs(self._run(['PML_8', 'PML_8', 'PEC', 'PEC', 'PEC', 'IMP'], [np.arange(n + 1.) for n in (22, 30, 2)], build, NrTS=30000)['u'])
+        self.assertGreater(u.max(), 0)
+        self.assertLess(u[-len(u)//10:].max(), 1e-2*u.max())
+
     def test_absorbs_a_plane_wave(self):
         # between a short and the boundary, everything has left after a few passes
         def channel(csx, source=20, metal=False, **material):

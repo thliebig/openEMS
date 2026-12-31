@@ -104,6 +104,7 @@ struct Op_Sheet
   Per point its node on the wall and its index (i*N1 + j) in the plane of the wall (lines along nyP, nyPP).
   hook 0 (pre voltages): s[c] = vv[c]*V_c + vi[c]*I_c, the currents into the half cell; 1 (apply): V_c = s[c]
   (a closed alpha axis: line 0 from line N-2); 2 (post currents): the normal current Hn on the wall.
+  In a PML both updates yield the flux W, and the field is F' = pmlF*F + pmlW*W' - pmlWo*W.
   */
 struct Op_ImpedanceWall
 {
@@ -116,6 +117,9 @@ struct Op_ImpedanceWall
 	CM_GLOBAL const float* iv;
 	CM_GLOBAL float* s[2];             //!< per plane index, the new voltages between the hooks
 	CM_GLOBAL float* Hn;               //!< per plane index
+	CM_GLOBAL const float* pml;        //!< 10 per plane index: pmlF, pmlW, pmlWo of the voltages nyP, nyPP and of Hn, and the loss of the flux of Hn
+	CM_GLOBAL float* W;                //!< 3 per plane index: the fluxes of the voltages and of Hn
+	uint32_t lo[2], hi[2];             //!< the lines lo to hi-1 along nyP, nyPP are not in a PML, only outside of them pml and W are used
 	uint64_t offset[2];                //!< the field offsets of the components nyP, nyPP
 	uint64_t strideP, stridePP;        //!< of a node along nyP, nyPP
 	uint64_t inner;                    //!< node offset of the inner tangential currents (0, or a line back for a top wall)
@@ -136,17 +140,26 @@ struct Op_ImpedanceWall
 		return i*N1 + j;
 	}
 
+	//! the field c (0, 1: voltage, 2: Hn) at the plane index k from its last value and its new flux
+	CM_FN float FromFlux(int c, uint64_t k, float field, float flux) const
+	{
+		const float last = W[3*k + c];
+		W[3*k + c] = flux;
+		return pml[10*k + 3*c]*field + pml[10*k + 3*c + 1]*flux - pml[10*k + 3*c + 2]*last;
+	}
+
 	CM_FN void operator()(uint64_t n) const
 	{
 		const uint32_t i = pij[n]/N1, j = pij[n]%N1;
-		const uint64_t p = node[n];
+		const uint64_t p = node[n], k = pij[n];
+		const bool inPML = (i<lo[0]) || (i>=hi[0]) || (j<lo[1]) || (j>=hi[1]);
 		if (hook==0)
 		{
 			for (int c=0; c<2; ++c)
 			{
 				if (vi[c][n]==0.0f)
 				{
-					s[c][pij[n]] = 0.0f;
+					s[c][k] = 0.0f;
 					continue;
 				}
 				// the inner tangential current: of the other component
@@ -158,7 +171,9 @@ struct Op_ImpedanceWall
 					I = (top ? -Iu : Iu) - Hn[H(i, j)] + Hn[H(i-1, j)];
 				if ((split!=0) && (c==1) && (i==split))
 					I += 0.5f*curr[p + splitCurr];
-				s[c][pij[n]] = vv[c][n]*volt[offset[c] + p] + vi[c][n]*I;
+				// in a PML from the last flux: the field holds values of the PML's update at this hook
+				const float V = vv[c][n]*(inPML ? W[3*k + c] : volt[offset[c] + p]) + vi[c][n]*I;
+				s[c][k] = inPML ? FromFlux(c, k, s[c][k], V) : V;
 			}
 		}
 		else if (hook==1)
@@ -176,13 +191,13 @@ struct Op_ImpedanceWall
 		else if (iv[n]!=0.0f)
 		{
 			const float circ = volt[offset[1] + p] - volt[offset[0] + p] - volt[offset[1] + p + strideP] + volt[offset[0] + p + stridePP];
-			Hn[pij[n]] = Hn[pij[n]] + iv[n]*circ;
+			Hn[k] = inPML ? FromFlux(2, k, Hn[k], pml[10*k + 9]*W[3*k + 2] + iv[n]*circ) : Hn[k] + iv[n]*circ;
 			// for the base grid, as of a whole cell; line N1-2 of a closed alpha axis is line 0
 			if ((subGrid!=0) && (i==subGrid) && !((wrap==1) && (j+2==N1)))
 			{
-				curr[p + offsetN] = 2.0f*Hn[pij[n]];
+				curr[p + offsetN] = 2.0f*Hn[k];
 				if ((wrap==1) && (j==0))
-					curr[p + offsetN + (N1-2)*stridePP] = 2.0f*Hn[pij[n]];
+					curr[p + offsetN + (N1-2)*stridePP] = 2.0f*Hn[k];
 			}
 		}
 	}

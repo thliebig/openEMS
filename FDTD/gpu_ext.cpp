@@ -331,6 +331,31 @@ public:
 		}
 		m_Op.iv = Upload(b, m_List.Sorted(iv));
 		m_Op.Hn = Upload(b, std::vector<float>((size_t)N0*N1, 0.0f));
+		std::vector<float> pml, W;
+		if (op->HasPML())
+		{
+			pml.assign((size_t)10*N0*N1, 0.0f);
+			W.assign((size_t)3*N0*N1, 0.0f);
+			for (unsigned int i=0; i<N0; ++i)
+				for (unsigned int j=0; j<N1; ++j)
+				{
+					float* p = &pml[10*((size_t)i*N1 + j)];
+					for (int c=0; c<3; ++c)
+					{
+						p[3*c]     = op->m_pmlF[c](i, j);
+						p[3*c + 1] = op->m_pmlW[c](i, j);
+						p[3*c + 2] = op->m_pmlWo[c](i, j);
+					}
+					p[9] = op->m_pmlII(i, j);
+				}
+		}
+		m_Op.pml = Upload(b, pml);
+		m_Op.W = Upload(b, W);
+		for (int a=0; a<2; ++a)
+		{
+			m_Op.lo[a] = op->m_Lo[a];
+			m_Op.hi[a] = op->m_Hi[a];
+		}
 		m_Op.offset[0] = op->m_nyP*nodes;
 		m_Op.offset[1] = op->m_nyPP*nodes;
 		m_Op.strideP = stride[op->m_nyP];

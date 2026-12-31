@@ -74,11 +74,21 @@ protected:
 	// Per point (i, j) of the wall (lines along nyP, nyPP) and tangential component c (0: nyP,
 	// 1: nyPP): V' = m_vv[c]*V + m_vi[c]*I, I the currents into the half cell (the inner
 	// tangential current and the wall's normal current); both 0 where the voltage stays 0
-	// (no edge, an edge tangential to the adjacent wall too, length 0, metal, in a PML).
+	// (no edge, an edge tangential to the adjacent wall too, length 0, metal).
 	ArrayLib::ArrayIJ<FDTD_FLOAT> m_vv[2];
 	ArrayLib::ArrayIJ<FDTD_FLOAT> m_vi[2];
 	//! the normal current on the wall, over the half cell: Hn += m_iv * (circulation of the wall's voltages)
 	ArrayLib::ArrayIJ<FDTD_FLOAT> m_iv;
+	// In a PML beside the wall the resistor goes on: with metal there the cross-section would change at the edge of the
+	// PML, and the fields can grow. The wall is stretched as the cells of the PML are (Operator_Ext_UPML, eq. (7.88) and
+	// (7.90)): the update above yields the flux W, and the field is F' = m_pmlF*F + m_pmlW*W' - m_pmlWo*W.
+	// Index 0, 1: the voltages, 2: the normal current. Set in the PML only.
+	unsigned int m_Lo[2] = {0,0}, m_Hi[2] = {0,0};   //!< the lines m_Lo to m_Hi-1 along nyP, nyPP are not in a PML
+	ArrayLib::ArrayIJ<FDTD_FLOAT> m_pmlF[3], m_pmlW[3], m_pmlWo[3];
+	ArrayLib::ArrayIJ<FDTD_FLOAT> m_pmlII;           //!< the loss of the flux of the normal current: W' = m_pmlII*W + ...
+	bool HasPML() const {return (m_Lo[0]>0) || (m_Lo[1]>0) || (m_Hi[0]<m_numLines[0]) || (m_Hi[1]<m_numLines[1]);}
+	bool InPML(unsigned int i, unsigned int j) const {return (i<m_Lo[0]) || (i>=m_Hi[0]) || (j<m_Lo[1]) || (j>=m_Hi[1]);}
+
 	//! the axis of the wall (0: nyP, 1: nyPP) that is a closed alpha axis, else -1: its line 0 is line N-2
 	int m_WrapAxis = -1;
 

@@ -268,14 +268,20 @@ bool Operator_Ext_UPML::SetGradingFunction(string func)
 		return true;
 
 	m_GradFunc = func;
-	// only checked here: the build parses it per thread (CalcGradingKappa())
-	FunctionParser grading;
-	int res = grading.Parse(m_GradFunc.c_str(), "D,dl,W,Z,N");
+	// for GetKappa() and to check it: the build parses it per thread (CalcGradingKappa())
+	m_Grading.reset(new FunctionParser);
+	int res = m_Grading->Parse(m_GradFunc.c_str(), "D,dl,W,Z,N");
 	if (res < 0) return true;
 
 	cerr << "Operator_Ext_UPML::SetGradingFunction: Warning, an error occurred parsing the pml grading function (see below) ..." << endl;
-	cerr << func << "\n" << string(res, ' ') << "^\n" << grading.ErrorMsg() << "\n";
+	cerr << func << "\n" << string(res, ' ') << "^\n" << m_Grading->ErrorMsg() << "\n";
 	return false;
+}
+
+void Operator_Ext_UPML::GetKappa(int ny, const unsigned int pos[3], double kappa_v[3], double kappa_i[3])
+{
+	unsigned int p[3] = {pos[0], pos[1], pos[2]};
+	CalcGradingKappa(*m_Grading, ny, p, Z0, kappa_v, kappa_i);
 }
 
 void Operator_Ext_UPML::CalcGradingKappa(FunctionParser& grading, int ny, unsigned int pos[3], double Zm, double kappa_v[3], double kappa_i[3])

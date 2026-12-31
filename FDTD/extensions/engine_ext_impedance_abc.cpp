@@ -30,10 +30,20 @@ Engine_Ext_Impedance_ABC::Engine_Ext_Impedance_ABC(Operator_Ext_Impedance_ABC* o
 	m_volt[0].Init("volt_nyP", m_numLines);
 	m_volt[1].Init("volt_nyPP", m_numLines);
 	m_Hn.Init("Hn", m_numLines);
+	if (m_Op_imp->HasPML())
+		for (int c=0; c<3; ++c)
+			m_W[c].Init("IMP_flux", m_numLines);
 }
 
 Engine_Ext_Impedance_ABC::~Engine_Ext_Impedance_ABC()
 {
+}
+
+inline FDTD_FLOAT Engine_Ext_Impedance_ABC::FromFlux(int c, unsigned int i, unsigned int j, FDTD_FLOAT field, FDTD_FLOAT flux)
+{
+	field = m_Op_imp->m_pmlF[c](i, j)*field + m_Op_imp->m_pmlW[c](i, j)*flux - m_Op_imp->m_pmlWo[c](i, j)*m_W[c](i, j);
+	m_W[c](i, j) = flux;
+	return field;
 }
 
 // The points of the wall, see operator_ext_impedance_abc.h.
@@ -46,6 +56,7 @@ void Engine_Ext_Impedance_ABC::PlaneImpl(EngType* eng, int hook, const Part& par
 	// a closed alpha axis: line N-2 is line 0
 	const unsigned int copyP  = (op.m_WrapAxis==0) ? m_numLines[0]-2 : m_numLines[0];
 	const unsigned int copyPP = (op.m_WrapAxis==1) ? m_numLines[1]-2 : m_numLines[1];
+	const bool hasPML = op.HasPML();
 	unsigned int pos[3], q[3];
 	pos[m_ny] = m_LineNr;
 	for (unsigned int i=part.i0; i<part.i1; ++i)
@@ -59,28 +70,39 @@ void Engine_Ext_Impedance_ABC::PlaneImpl(EngType* eng, int hook, const Part& par
 			q[m_ny] = std::min(m_LineNr, m_LineNr_Shift);
 			const FDTD_FLOAT sign = op.m_top ? 1 : -1;
 			const unsigned int iH = (i==copyP) ? 0 : i;
+			const bool split = (op.m_SplitLine!=0) && (i==op.m_SplitLine);
 			for (unsigned int j=part.j0; j<part.j1; ++j)
 			{
 				pos[m_nyPP] = q[m_nyPP] = j;
 				const FDTD_FLOAT H = m_Hn(iH, (j==copyPP) ? 0 : j);
 				const FDTD_FLOAT vi_P = op.m_vi[0](i, j), vi_PP = op.m_vi[1](i, j);
+				// in a PML from the last flux: the field holds values of the PML's update at this hook
+				const bool pml = hasPML && op.InPML(i, j);
 				FDTD_FLOAT V_P = 0, V_PP = 0;
 				if (vi_P!=0)
-					V_P = op.m_vv[0](i, j) * eng->EngType::GetVolt(m_nyP, pos)
+				{
+					V_P = op.m_vv[0](i, j) * (pml ? m_W[0](i, j) : eng->EngType::GetVolt(m_nyP, pos))
 					    + vi_P * (H - m_Hn(iH, j-1) + sign*eng->EngType::GetCurr(m_nyPP, q));
+					if (pml)
+						V_P = FromFlux(0, i, j, m_volt[0](i, j), V_P);
+				}
 				if (vi_PP!=0)
-					V_PP = op.m_vv[1](i, j) * eng->EngType::GetVolt(m_nyPP, pos)
-					     + vi_PP * (m_Hn(i-1, (j==copyPP) ? 0 : j) - H - sign*eng->EngType::GetCurr(m_nyP, q));
+				{
+					FDTD_FLOAT Hm = m_Hn(i-1, (j==copyPP) ? 0 : j);
+					if (split)
+					{
+						// that of the sub-grid's wall, for a whole cell
+						const unsigned int s[3] = {i-1, j, m_LineNr};   // a z-wall: nyP is 0
+						Hm += FDTD_FLOAT(0.5) * eng->EngType::GetCurr(m_ny, s);
+					}
+					V_PP = op.m_vv[1](i, j) * (pml ? m_W[1](i, j) : eng->EngType::GetVolt(m_nyPP, pos))
+					     + vi_PP * (Hm - H - sign*eng->EngType::GetCurr(m_nyP, q));
+					if (pml)
+						V_PP = FromFlux(1, i, j, m_volt[1](i, j), V_PP);
+				}
 				m_volt[0](i, j) = V_P;
 				m_volt[1](i, j) = V_PP;
 			}
-			if ((op.m_SplitLine==0) || (i!=op.m_SplitLine))
-				continue;
-			// the normal current of the line before is that of the sub-grid's wall, for a whole cell
-			q[m_nyP] = i-1;
-			q[m_ny] = m_LineNr;
-			for (q[m_nyPP]=part.j0; q[m_nyPP]<part.j1; ++q[m_nyPP])
-				m_volt[1](i, q[m_nyPP]) += op.m_vi[1](i, q[m_nyPP]) * FDTD_FLOAT(0.5) * eng->EngType::GetCurr(m_ny, q);
 		}
 		else if (hook==1)
 		{
@@ -110,7 +132,10 @@ void Engine_Ext_Impedance_ABC::PlaneImpl(EngType* eng, int hook, const Part& par
 				q[m_nyP] = i;
 				q[m_nyPP] = j+1;
 				circ += eng->EngType::GetVolt(m_nyP, q);
-				m_Hn(i, j) += iv * circ;
+				if (hasPML && op.InPML(i, j))
+					m_Hn(i, j) = FromFlux(2, i, j, m_Hn(i, j), op.m_pmlII(i, j)*m_W[2](i, j) + iv * circ);
+				else
+					m_Hn(i, j) += iv * circ;
 			}
 			if ((op.m_SubGridLine==0) || (i!=op.m_SubGridLine))
 				continue;

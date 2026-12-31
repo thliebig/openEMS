@@ -23,6 +23,8 @@
 
 #include "tools/arraylib/array_nijk.h"
 
+#include <memory>
+
 class FunctionParser;
 
 //! Operator extension implementation an uniaxial perfectly matched layer (upml)
@@ -77,6 +79,9 @@ public:
 
 	virtual void ShowStat(std::ostream &ostr) const;
 
+	//! The conductivities of the PML along each axis for the voltage \a ny at \a pos and for the current there (not thread safe)
+	void GetKappa(int ny, const unsigned int pos[3], double kappa_v[3], double kappa_i[3]);
+
 	//! The coefficient vv of eq. (7.88) of the voltage \a n at \a pos, NULL if the PML does not update it
 	/*!
 	  If it does, the main coefficients of the edge are those of its flux, eq. (7.85).
@@ -101,6 +106,7 @@ protected:
 	unsigned int m_numLines[3];
 
 	std::string m_GradFunc;
+	std::unique_ptr<FunctionParser> m_Grading;   //!< m_GradFunc parsed, for GetKappa()
 
 	//! the grading of the cell at \a pos, with \a grading parsed from m_GradFunc (fparser evaluates on one thread at a time per parser)
 	void CalcGradingKappa(FunctionParser& grading, int ny, unsigned int pos[3], double Zm, double kappa_v[3], double kappa_i[3]);

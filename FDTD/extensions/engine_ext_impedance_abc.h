@@ -47,11 +47,14 @@ protected:
 	//! the points \a part of the wall: hook 0 the new voltages (pre), 1 write them (apply), 2 the normal current (post currents)
 	template <typename EngType>
 	void PlaneImpl(EngType* eng, int hook, const Part& part);
+	//! the field \a c (0, 1: voltage, 2: normal current) at a point in a PML from its last value and its new flux
+	FDTD_FLOAT FromFlux(int c, unsigned int i, unsigned int j, FDTD_FLOAT field, FDTD_FLOAT flux);
 
 	Operator_Ext_Impedance_ABC* m_Op_imp;
 
-	ArrayLib::ArrayIJ<FDTD_FLOAT> m_volt[2];   //!< the new voltages (nyP, nyPP), between the hooks
+	ArrayLib::ArrayIJ<FDTD_FLOAT> m_volt[2];   //!< the new voltages (nyP, nyPP), between the hooks; in a PML kept for the next timestep
 	ArrayLib::ArrayIJ<FDTD_FLOAT> m_Hn;        //!< the normal current on the wall, over the half cell
+	ArrayLib::ArrayIJ<FDTD_FLOAT> m_W[3];      //!< in a PML: the fluxes of the voltages and the normal current
 };
 
 #endif // ENGINE_EXT_IMPEDANCE_ABC_H
