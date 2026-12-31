@@ -20,7 +20,6 @@
 #include <algorithm>
 #include <climits>
 #include <cstdlib>
-#include <numeric>
 #include <stdexcept>
 #include <string>
 
@@ -63,15 +62,6 @@ static std::vector<unsigned int> Borders(unsigned int N, unsigned int tiles)
 	for (unsigned int i=0; i<=tiles; ++i)
 		border.push_back((unsigned long long)i*N/tiles);
 	return border;
-}
-
-size_t Engine_BlockedPlan::SpannedCache(std::vector<size_t> caches, unsigned int numThreads, unsigned int cores, unsigned int& spanned)
-{
-	const unsigned int count = caches.size();
-	const unsigned int coresPer = (std::max)(1u, cores/(std::max)(1u, count));
-	spanned = (std::min)(count, (numThreads+coresPer-1)/coresPer);
-	std::sort(caches.begin(), caches.end());
-	return std::accumulate(caches.begin(), caches.begin()+spanned, (size_t)0);
 }
 
 //! The tile borders along an axis of \a N lines, tiles of \a width lines at least

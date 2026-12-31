@@ -91,12 +91,6 @@ struct Engine_BlockedPlan
 	std::vector< std::vector< std::vector<Engine_Step> > > phases;   //!< [phase][thread] its steps
 
 	unsigned int GetNumThreads() const {return phases.empty() ? 0 : phases[0].size();}
-	//! The bytes of the \a spanned caches that \a numThreads threads fill at least, of \a caches (the bytes of each) for \a cores cores
-	/*!
-	  The smallest ones: the trials still find larger tiles and the flat sweep, but a model said to fit the cache gets no trials.
-	  */
-	static size_t SpannedCache(std::vector<size_t> caches, unsigned int numThreads, unsigned int cores, unsigned int& spanned);
-
 	//! The tiles of \a width lines at least along an axis of \a N lines; the lines left over are spread over the tiles
 	static unsigned int TileCount(unsigned int N, unsigned int width) {return (std::max)(1u, N/(std::max)(1u, width));}
 

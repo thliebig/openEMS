@@ -21,7 +21,7 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
-#include <map>
+#include <set>
 #include <stdexcept>
 #include <utility>
 #ifdef OPENEMS_CPU_AVX2
@@ -290,16 +290,19 @@ static size_t SysfsBytes(const std::string& size)
 		return bytes<<20;
 	return bytes;
 }
+#endif
 
-// the bytes of each cache of \a level of the CPUs this process may run on (shared_cpu_list in sysfs), \a bytes
-// for one if it does not say
-static std::vector<size_t> CachesSysfs(int level, size_t bytes)
-{
-	std::map<std::string, size_t> distinct;
 #if defined(__linux__)
+// the distinct caches of \a level of the CPUs this process may run on (shared_cpu_list in sysfs), 0 if it does not say
+// (other systems: 1); \a bytes becomes the size of the smallest if it says
+static unsigned int CacheInstancesSysfs(int level, size_t& bytes)
+{
 	cpu_set_t set;
-	const bool known = (sched_getaffinity(0, sizeof(set), &set)==0);
-	for (int cpu=0; known && (cpu<CPU_SETSIZE); ++cpu)
+	if (sched_getaffinity(0, sizeof(set), &set)!=0)
+		return 1;
+	std::set<std::string> distinct;
+	size_t smallest = 0;
+	for (int cpu=0; cpu<CPU_SETSIZE; ++cpu)
 	{
 		if (!CPU_ISSET(cpu, &set))
 			continue;
@@ -311,58 +314,64 @@ static std::vector<size_t> CachesSysfs(int level, size_t bytes)
 			std::string type, cpus, size;
 			if ((fl >> l) && (ft >> type) && (fc >> cpus) && (l==level) && (type!="Instruction"))
 			{
+				distinct.insert(cpus);
 				const size_t own = (fs >> size) ? SysfsBytes(size) : 0;
-				distinct[cpus] = (own>0) ? own : bytes;
+				if ((own>0) && ((smallest==0) || (own<smallest)))
+					smallest = own;
 				break;
 			}
 		}
 	}
-#endif
-	std::vector<size_t> caches;
-	for (const auto& c : distinct)
-		caches.push_back(c.second);
-	if (caches.empty())
-		caches.push_back(bytes);
-	return caches;
+	if (smallest>0)
+		bytes = smallest;
+	return distinct.size();
 }
+#else
+static unsigned int CacheInstancesSysfs(int, size_t&) {return 1;}
 #endif
 
-// the bytes of each last level cache this process may use (e.g. one per CCD of a Zen CPU or per socket; they can differ,
-// 96 and 32 MiB on a Ryzen 9 9950X3D), and where they come from; one of 32 MiB if the system does not say
-static std::vector<size_t> LastLevelCaches(std::string& source)
+// the bytes of the smallest last level cache this process may use, where they come from, and how many such caches there
+// are (\a instances, e.g. one per CCD of a Zen CPU or per socket); 32 MiB and one if the system does not say. The
+// smallest: they can differ (96 and 32 MiB on a Ryzen 9 9950X3D), and every thread gets an equal slice of the model
+static size_t CacheBytes(std::string& source, unsigned int& instances)
 {
+	instances = 1;
 #if defined(_WIN32)
+	// the smallest cache of the highest level
 	DWORD len = 0;
 	GetLogicalProcessorInformationEx(RelationCache, NULL, &len);
 	if (len>0)
 	{
 		std::vector<char> buf(len);
 		SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX* info = (SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)buf.data();
-		// the CPUs this process may run on; with several processor groups any
-		DWORD_PTR process = 0, system = 0;
-		if ((GetActiveProcessorGroupCount()>1) || !GetProcessAffinityMask(GetCurrentProcess(), &process, &system) || (process==0))
-			process = ~(DWORD_PTR)0;
 		if (GetLogicalProcessorInformationEx(RelationCache, info, &len))
 		{
+			const uint64_t affinity = ProcessAffinity();
 			int level = 0;
-			std::vector<size_t> caches;
+			size_t bytes = 0;
+			unsigned int count = 0;   // the caches of that level, each an entry with its processors
 			for (DWORD off=0; off<len; )
 			{
 				const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX* e = (const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)(buf.data()+off);
 				if ((e->Relationship==RelationCache) && (e->Cache.Type!=CacheInstruction) && (e->Cache.CacheSize>0)
-				    && (e->Cache.GroupMask.Mask & process) && (e->Cache.Level>=level))
+				    && (e->Cache.GroupMask.Mask & affinity) && (e->Cache.Level>=level))
 				{
 					if (e->Cache.Level>level)
-						caches.clear();
-					level = e->Cache.Level;
-					caches.push_back(e->Cache.CacheSize);
+					{
+						level = e->Cache.Level;
+						bytes = e->Cache.CacheSize;
+						count = 0;
+					}
+					bytes = std::min<size_t>(bytes, e->Cache.CacheSize);
+					++count;
 				}
 				off += e->Size;
 			}
-			if (!caches.empty())
+			if (bytes>0)
 			{
+				instances = count;
 				source = "L" + std::to_string(level) + " (Windows)";
-				return caches;
+				return bytes;
 			}
 		}
 	}
@@ -377,13 +386,13 @@ static std::vector<size_t> LastLevelCaches(std::string& source)
 		{
 			source = name;
 			// the performance cores of a larger Apple chip are several clusters, an L2 each
-			int cores = 0, perL2 = 0, instances = 1;
+			int cores = 0, perL2 = 0;
 			size_t s1 = sizeof(cores), s2 = sizeof(perL2);
 			if ((std::string(name)=="hw.perflevel0.l2cachesize")
 			    && (sysctlbyname("hw.perflevel0.physicalcpu", &cores, &s1, NULL, 0)==0)
 			    && (sysctlbyname("hw.perflevel0.cpusperl2", &perL2, &s2, NULL, 0)==0) && (cores>0) && (perL2>0))
 				instances = std::max(1, cores/perL2);
-			return std::vector<size_t>(instances, (size_t)bytes);
+			return (size_t)bytes;
 		}
 	}
 #else
@@ -392,7 +401,9 @@ static std::vector<size_t> LastLevelCaches(std::string& source)
 	if (l3>0)
 	{
 		source = "L3 (sysconf)";
-		return CachesSysfs(3, l3);
+		size_t bytes = l3;
+		instances = std::max(CacheInstancesSysfs(3, bytes), 1u);
+		return bytes;
 	}
 #endif
 	// some systems (e.g. ARM) do not say through sysconf: the cache descriptions of cpu0, the highest level
@@ -416,11 +427,12 @@ static std::vector<size_t> LastLevelCaches(std::string& source)
 	if (best>0)
 	{
 		source = "L" + std::to_string(bestLevel) + " (sysfs)";
-		return CachesSysfs(bestLevel, best);
+		instances = std::max(CacheInstancesSysfs(bestLevel, best), 1u);
+		return best;
 	}
 #endif
 	source = "assumed, the system does not say";
-	return std::vector<size_t>(1, 32u<<20);
+	return 32u<<20;
 }
 
 bool Engine_CPU::BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice& choice)
@@ -479,10 +491,12 @@ bool Engine_CPU::BuildBlockedPlans(unsigned int numThreads, Engine_BlockedChoice
 		// the caches of the fewest the threads span (all at the default threads, all physical cores; with fewer
 		// threads the scheduler may spread them wider, the trials try larger tiles)
 		std::string source;
-		const std::vector<size_t> caches = LastLevelCaches(source);
-		unsigned int spanned = 1;
-		size_t cache = Engine_BlockedPlan::SpannedCache(caches, numThreads, PhysicalCores(), spanned);
-		source += ", " + std::to_string(spanned) + " of " + std::to_string(caches.size()) + " such caches for " + std::to_string(numThreads) + " threads";
+		unsigned int instances = 1;
+		size_t cache = CacheBytes(source, instances);
+		const unsigned int coresPer = std::max(1u, PhysicalCores()/instances);
+		const unsigned int spanned = std::min(instances, (numThreads+coresPer-1)/coresPer);
+		cache *= spanned;
+		source += ", " + std::to_string(spanned) + " of " + std::to_string(instances) + " such caches for " + std::to_string(numThreads) + " threads";
 		if (const double mib = Engine_NumberFromEnv("OPENEMS_CPU_CACHE", 0, false))   // to try other cache sizes
 		{
 			cache = (size_t)(mib*1048576.0);

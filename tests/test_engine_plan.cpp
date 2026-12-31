@@ -197,12 +197,6 @@ int main()
 				}
 			}
 
-	// the cache the threads fill (MiB): two caches of a size, two that differ, the smaller one of those
-	unsigned int spanned = 0;
-	CHECK(Engine_BlockedPlan::SpannedCache({32, 32}, 16, 16, spanned)==64, "16 threads on 32 + 32 MiB");
-	CHECK(Engine_BlockedPlan::SpannedCache({96, 32}, 16, 16, spanned)==128, "16 threads on 96 + 32 MiB");
-	CHECK(Engine_BlockedPlan::SpannedCache({96, 32}, 8, 16, spanned)==32, "8 threads on 96 + 32 MiB");
-
 	// tiles along two axes: widths that divide the axes and ones that do not, a single tile along one or both
 	const unsigned int tsizes[][3] = {{23, 17, 4}, {16, 9, 3}, {9, 30, 5}, {5, 5, 6}};
 	const unsigned int kww[][3] = {{2, 5, 5}, {3, 7, 9}, {2, 8, 6}, {4, 9, 9}, {2, 5, 30}};
