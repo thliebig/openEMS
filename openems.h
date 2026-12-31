@@ -120,7 +120,9 @@ public:
 	int Get_BC_Type(int idx);
 	void Set_BC_PML(int idx, unsigned int size);
 	int Get_PML_Size(int idx);
+	//! the phase velocity (m/s) of the Mur ABC at boundary \a idx, 0: the material's
 	void Set_Mur_PhaseVel(int idx, double val);
+	double Get_Mur_PhaseVel(int idx) const;
 	//! the wave impedance (Ohm) of the impedance ABC at boundary \a idx, 0: the material's
 	void Set_IMP_Impedance(int idx, double val);
 	double Get_IMP_Impedance(int idx) const;

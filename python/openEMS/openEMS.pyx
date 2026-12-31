@@ -31,6 +31,21 @@ _SETTINGS = ('NrTS', 'EndCriteria', 'MaxTime', 'OverSampling', 'CoordSystem', 'M
              'TimeStep', 'TimeStepFactor', 'TimeStepMethod', 'CellConstantMaterial',
              'SeamlessMetal')
 
+def _side_values(name, val, bc, used, sides):
+    # an option of SetBoundaryCond() that only the boundary condition bc has: its values for the six sides, 0 is the default
+    if val is None or np.ndim(val)==0:
+        if val is not None and not any(used):
+            raise ValueError("SetBoundaryCond: {} is given, but no side is '{}'".format(name, bc))
+        val = [val if u else None for u in used]
+    if not len(val)==6:
+        raise ValueError('SetBoundaryCond: {} needs one value or 6, got {}'.format(name, len(val)))
+    for n in range(6):
+        if val[n] is not None and not used[n]:
+            raise ValueError("SetBoundaryCond: {} is given for {}, which is not '{}'".format(name, sides[n], bc))
+        if val[n] is not None and not (val[n]>0 and np.isfinite(val[n])):
+            raise ValueError('SetBoundaryCond: {} is {!r} for {}, needs a positive value'.format(name, val[n], sides[n]))
+    return [0 if v is None else v for v in val]
+
 cdef class openEMS:
     """
     The FDTD solver: its settings, the excitation, the boundary conditions, the
@@ -173,6 +188,7 @@ cdef class openEMS:
             BC.append('PML_{}'.format(self.thisptr.Get_PML_Size(n)) if bc == 3 else ('PEC', 'PMC', 'MUR', None, 'IMP')[bc])
         add('BC', BC, ['PEC']*6)
         add('IMP_Impedance', [self.thisptr.Get_IMP_Impedance(n) or None if bc == 'IMP' else None for n, bc in enumerate(BC)], [None]*6)
+        add('MUR_PhaseVelocity', [self.thisptr.Get_Mur_PhaseVel(n) or None if bc == 'MUR' else None for n, bc in enumerate(BC)], [None]*6)
 
         # Excitation::ExciteTypes, -1 is none
         kind = self.thisptr.GetExciteType()
@@ -503,7 +519,8 @@ cdef class openEMS:
         """
         self.thisptr.SetCustomExcite(_str.encode('UTF-8'), f0, fmax)
 
-    def SetBoundaryCond(self, BC: BoundaryConds, IMP_Impedance: float | Sequence[float | None] | None = None) -> None:
+    def SetBoundaryCond(self, BC: BoundaryConds, IMP_Impedance: float | Sequence[float | None] | None = None,
+                        MUR_PhaseVelocity: float | Sequence[float | None] | None = None) -> None:
         """
         Set the boundary conditions at the six sides of the mesh.
 
@@ -526,6 +543,9 @@ cdef class openEMS:
             Wave impedance in Ohm of the ``'IMP'`` boundaries, one for all or one per
             side, e.g. that of a waveguide mode. Default (None, also for a single
             side): that of the material at the boundary.
+        MUR_PhaseVelocity : float or sequence of 6, optional
+            Phase velocity in m/s of the ``'MUR'`` boundaries, in the same way: that of the
+            wave that arrives there, e.g. of a waveguide mode.
 
         Examples
         --------
@@ -553,21 +573,11 @@ cdef class openEMS:
                 raise ValueError("SetBoundaryCond: {} is {!r}, needs 'PEC', 'PMC', 'MUR', 'IMP', 'PML_8' (or another number of "
                                  "cells) or 0..4".format(sides[n], bc))
 
-        imp = [self.thisptr.Get_BC_Type(n)==4 for n in range(6)]
-        if IMP_Impedance is None or np.ndim(IMP_Impedance)==0:
-            if IMP_Impedance is not None and not any(imp):
-                raise ValueError("SetBoundaryCond: IMP_Impedance is given, but no side is 'IMP'")
-            Z = [IMP_Impedance if is_imp else None for is_imp in imp]
-        else:
-            Z = list(IMP_Impedance)
-            if not len(Z)==6:
-                raise ValueError('SetBoundaryCond: IMP_Impedance needs one value or 6, got {}'.format(len(Z)))
+        Z = _side_values('IMP_Impedance', IMP_Impedance, 'IMP', [self.thisptr.Get_BC_Type(n)==4 for n in range(6)], sides)
+        v = _side_values('MUR_PhaseVelocity', MUR_PhaseVelocity, 'MUR', [self.thisptr.Get_BC_Type(n)==2 for n in range(6)], sides)
         for n in range(6):
-            if Z[n] is not None and not imp[n]:
-                raise ValueError("SetBoundaryCond: IMP_Impedance is given for {}, which is not 'IMP'".format(sides[n]))
-            if Z[n] is not None and not (Z[n]>0 and np.isfinite(Z[n])):
-                raise ValueError('SetBoundaryCond: IMP_Impedance is {!r} for {}, needs a positive value in Ohm'.format(Z[n], sides[n]))
-            self.thisptr.Set_IMP_Impedance(n, 0 if Z[n] is None else Z[n])
+            self.thisptr.Set_IMP_Impedance(n, Z[n])
+            self.thisptr.Set_Mur_PhaseVel(n, v[n])
 
     def AddLumpedPort(self, port_nr: int, R: float, start: Vec3, stop: Vec3, p_dir: Direction,
                       excite: float=0, *, priority: int=0, PortNamePrefix: str='', delay: float=0,

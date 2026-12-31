@@ -946,6 +946,13 @@ void openEMS::Set_Mur_PhaseVel(int idx, double val)
 	m_Mur_v_ph[idx] = val;
 }
 
+double openEMS::Get_Mur_PhaseVel(int idx) const
+{
+	if ((idx<0) || (idx>5))
+		return 0;
+	return m_Mur_v_ph[idx];
+}
+
 void openEMS::Set_IMP_Impedance(int idx, double val)
 {
 	if ((idx<0) || (idx>5))

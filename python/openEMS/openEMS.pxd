@@ -67,6 +67,7 @@ cdef extern from "openEMS/openems.h":
         void Set_BC_PML(int idx, unsigned int size)
         int Get_PML_Size(int idx)
         void Set_Mur_PhaseVel(int idx, double val)
+        double Get_Mur_PhaseVel(int idx)
         void Set_IMP_Impedance(int idx, double val)
         double Get_IMP_Impedance(int idx)
 

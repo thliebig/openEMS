@@ -337,7 +337,7 @@ class openEMS:
         >>> FDTD = openEMS(NrTS=1e4)
         >>> FDTD.SetCustomExcite('(1-exp(-(t/1e-9)^2))*sin(2*pi*1e9*t)', 1e9, 1e9)
         """
-    def SetBoundaryCond(self, BC: BoundaryConds, IMP_Impedance: float | Sequence[float | None] | None = None) -> None:
+    def SetBoundaryCond(self, BC: BoundaryConds, IMP_Impedance: float | Sequence[float | None] | None = None, MUR_PhaseVelocity: float | Sequence[float | None] | None = None) -> None:
         """
         Set the boundary conditions at the six sides of the mesh.
 
@@ -360,6 +360,9 @@ class openEMS:
             Wave impedance in Ohm of the ``'IMP'`` boundaries, one for all or one per
             side, e.g. that of a waveguide mode. Default (None, also for a single
             side): that of the material at the boundary.
+        MUR_PhaseVelocity : float or sequence of 6, optional
+            Phase velocity in m/s of the ``'MUR'`` boundaries, in the same way: that of the
+            wave that arrives there, e.g. of a waveguide mode.
 
         Examples
         --------

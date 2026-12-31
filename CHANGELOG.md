@@ -33,6 +33,8 @@ to what a user notices, in a few lines; the details belong in the commit.
   dielectric or metal ends close to it. For a waveguide mode give its wave
   impedance, `SetBoundaryCond(BC, IMP_Impedance=500)` (Matlab
   `'IMP_Impedance',500`).
+- Python: the phase velocity of a `'MUR'` boundary, e.g. for a waveguide mode:
+  `SetBoundaryCond(BC, MUR_PhaseVelocity=4e8)`, as in Matlab.
 - A DC-free Gaussian pulse, `SetGaussExcite(f0, fc, dc_free=True)` (Matlab
   `'DCFree',1`): it leaves no static charge behind, e.g. in a structure
   closed by PEC.

@@ -222,12 +222,13 @@ class Test_BoundaryConditions(unittest.TestCase):
             with self.subTest(bc=bc), self.assertRaisesRegex(ValueError, "ymin.*'PML_8'"):
                 self.fdtd.SetBoundaryCond(['PEC', 'PEC', bc, 'PEC', 'PEC', 'PEC'])
 
-    def test_invalid_impedance_raises(self):
-        for Z, text in ((0, 'xmin'), (-50, 'xmin'), (float('nan'), 'xmin'), ([50]*5, '6'), ([None, 50] + [None]*4, 'xmax')):
-            with self.subTest(Z=Z), self.assertRaisesRegex(ValueError, 'IMP_Impedance.*' + text):
-                self.fdtd.SetBoundaryCond(['IMP', 'PEC', 'PEC', 'PEC', 'PEC', 'PEC'], IMP_Impedance=Z)
-        with self.assertRaisesRegex(ValueError, 'IMP_Impedance'):
-            self.fdtd.SetBoundaryCond(['MUR']*6, IMP_Impedance=50)
+    def test_invalid_impedance_or_velocity_raises(self):
+        for bc, other, name in (('IMP', 'MUR', 'IMP_Impedance'), ('MUR', 'IMP', 'MUR_PhaseVelocity')):
+            for val, text in ((0, 'xmin'), (-50, 'xmin'), (float('nan'), 'xmin'), ([50]*5, '6'), ([None, 50] + [None]*4, 'xmax')):
+                with self.subTest(name=name, val=val), self.assertRaisesRegex(ValueError, name + '.*' + text):
+                    self.fdtd.SetBoundaryCond([bc, 'PEC', 'PEC', 'PEC', 'PEC', 'PEC'], **{name: val})
+            with self.assertRaisesRegex(ValueError, name):
+                self.fdtd.SetBoundaryCond([other]*6, **{name: 50})
 
 
 class Test_ExcitationMaxFreq(unittest.TestCase):
@@ -280,11 +281,12 @@ class Test_Repr(unittest.TestCase):
     def test_settings_are_those_in_use(self):
         self.assertEqual(repr(openEMS()), 'openEMS()')
         FDTD = openEMS(NrTS=100, TimeStepFactor=0.5)
-        FDTD.SetBoundaryCond(['IMP', 'PMC', 'MUR', 'PML_8', 'PML_12', 'IMP'], IMP_Impedance=[None]*5 + [500.5])
+        FDTD.SetBoundaryCond(['IMP', 'PMC', 'MUR', 'PML_8', 'PML_12', 'IMP'], IMP_Impedance=[None]*5 + [500.5], MUR_PhaseVelocity=4e8)
         FDTD.SetSinusExcite(1e9)
         FDTD.SetCSX(ContinuousStructure())
         text = ("openEMS(NrTS=100, TimeStepFactor=0.5, BC=['IMP', 'PMC', 'MUR', 'PML_8', 'PML_12', 'IMP'], "
-                "IMP_Impedance=[None, None, None, None, None, 500.5], excite=Sine(f0=1e+09))")
+                "IMP_Impedance=[None, None, None, None, None, 500.5], "
+                "MUR_PhaseVelocity=[None, None, 4e+08, None, None, None], excite=Sine(f0=1e+09))")
         self.assertEqual(repr(FDTD), text)
         # a file sets them without a call from here
         with tempfile.TemporaryDirectory() as tmp:
