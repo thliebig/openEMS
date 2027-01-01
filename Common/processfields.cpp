@@ -212,9 +212,9 @@ void ProcessFields::DefineStartStopCoord(double* dstart, double* dstop)
 	}
 }
 
-double ProcessFields::CalcTotalEnergyEstimate() const
+double ProcessFields::CalcTotalEnergyEstimate(double* magnetic) const
 {
-	return m_Eng_Interface->CalcFastEnergy();
+	return m_Eng_Interface->CalcFastEnergy(magnetic);
 }
 
 void ProcessFields::SetSubSampling(unsigned int subSampleRate, int dir)

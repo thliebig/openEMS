@@ -30,7 +30,7 @@ Engine_Interface_SSE_FDTD::~Engine_Interface_SSE_FDTD()
 	m_Eng_SSE=NULL;
 }
 
-double Engine_Interface_SSE_FDTD::CalcFastEnergy() const
+double Engine_Interface_SSE_FDTD::CalcFastEnergy(double* magnetic) const
 {
 	f4vector E_energy;
 	E_energy.f[0]=0;
@@ -61,5 +61,7 @@ double Engine_Interface_SSE_FDTD::CalcFastEnergy() const
 		}
 	}
 
+	if (magnetic)
+		*magnetic = H_energy.f[0]+H_energy.f[1]+H_energy.f[2]+H_energy.f[3];
 	return EPS0*(E_energy.f[0]+E_energy.f[1]+E_energy.f[2]+E_energy.f[3]) + MUE0*(H_energy.f[0]+H_energy.f[1]+H_energy.f[2]+H_energy.f[3]);
 }

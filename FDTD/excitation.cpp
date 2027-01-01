@@ -16,6 +16,7 @@
 */
 
 #include "tools/useful.h"
+#include <climits>
 #include <iostream>
 #include <fstream>
 #include <sstream>
@@ -153,6 +154,20 @@ unsigned int Excitation::GetMaxExcitationTimestep() const
 		}
 	}
 	return maxStep;
+}
+
+// a custom function covers the whole run, its pulse mostly not
+unsigned int Excitation::GetEndTimestep() const
+{
+	if (m_Excit_Type==Step)
+		return UINT_MAX;
+	unsigned int end=0;
+	for (unsigned int n=0; n<m_length; ++n)
+	{
+		if (m_signal_volt[n]!=0)
+			end = n+1;
+	}
+	return end;
 }
 
 double Excitation::CalcGaussianPulse(double f0, double fc, double t) const

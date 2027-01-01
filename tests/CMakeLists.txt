@@ -11,6 +11,7 @@ set(TESTS
   test_surface_impedance
   test_hdf5_writer
   test_primitive_lookup
+  test_energy_growth
 )
 
 foreach(test ${TESTS})

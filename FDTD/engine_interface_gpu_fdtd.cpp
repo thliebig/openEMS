@@ -34,7 +34,7 @@ Engine_Interface_GPU_FDTD::~Engine_Interface_GPU_FDTD()
 	m_Eng_GPU = NULL;
 }
 
-double Engine_Interface_GPU_FDTD::CalcFastEnergy() const
+double Engine_Interface_GPU_FDTD::CalcFastEnergy(double* magnetic) const
 {
 	// the end criteria asks for this every Nyquist period, so it is worth the
 	// device implementation; without one the host mirror has to be brought up to
@@ -44,9 +44,13 @@ double Engine_Interface_GPU_FDTD::CalcFastEnergy() const
 		numNodes[n] = m_Op->GetNumberOfLines(n)-1;
 	double E_energy=0.0, H_energy=0.0;
 	if (m_Eng_GPU->CalcFastEnergy(numNodes, E_energy, H_energy))
+	{
+		if (magnetic)
+			*magnetic = H_energy;
 		return EPS0*E_energy + MUE0*H_energy;
+	}
 	m_Eng_GPU->UpdateHostMirror();
-	return Engine_Interface_FDTD::CalcFastEnergy();
+	return Engine_Interface_FDTD::CalcFastEnergy(magnetic);
 }
 
 void Engine_Interface_GPU_FDTD::PrepareFieldAccess()

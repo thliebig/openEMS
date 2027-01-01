@@ -57,6 +57,9 @@ public:
 	//! Get the excitation timestep with the (first) max amplitude
 	virtual unsigned int GetMaxExcitationTimestep() const;
 
+	//! Get the timestep at which the pulse has ended, UINT_MAX for a step
+	unsigned int GetEndTimestep() const;
+
 	void SetNyquistNum(unsigned int nyquist) {m_nyquistTS=nyquist;}
 	unsigned int GetNyquistNum() const {return m_nyquistTS;}
 

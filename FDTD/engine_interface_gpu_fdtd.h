@@ -46,7 +46,7 @@ public:
 	Engine_Interface_GPU_FDTD(Operator* op);
 	virtual ~Engine_Interface_GPU_FDTD();
 
-	virtual double CalcFastEnergy() const;
+	virtual double CalcFastEnergy(double* magnetic=NULL) const;
 
 	virtual void PrepareFieldAccess();
 	virtual bool TakeFieldSnapshot(const float* &volt, const float* &curr);

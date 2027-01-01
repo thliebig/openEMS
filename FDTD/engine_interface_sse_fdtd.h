@@ -27,7 +27,7 @@ public:
 	Engine_Interface_SSE_FDTD(Operator* op);
 	virtual ~Engine_Interface_SSE_FDTD();
 
-	virtual double CalcFastEnergy() const;
+	virtual double CalcFastEnergy(double* magnetic=NULL) const;
 
 protected:
 	Engine_sse* m_Eng_SSE;

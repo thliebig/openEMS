@@ -28,6 +28,7 @@
 #include "tools/denormal.h"
 #include "FDTD/operator_cylinder.h"
 #include "FDTD/operator_cylindermultigrid.h"
+#include "FDTD/energy_growth.h"
 #include "FDTD/engine_sse.h"
 #include "FDTD/extensions/operator_ext_excitation.h"
 #include "FDTD/extensions/operator_ext_tfsf.h"
@@ -63,6 +64,7 @@
 #include "CSPropProbeBox.h"
 #include "CSPrimBox.h"
 #include "CSPropDumpBox.h"
+#include "CSPropExcitation.h"
 #include "CSUseful.h"
 
 using namespace std;
@@ -1585,6 +1587,29 @@ void openEMS::RunFDTD()
 	PA->AddProcessing(ProcField);
 	double maxE=0,currE=0;
 
+	// the delays of the sources may differ, their signal is the same
+	double sourceDelay=0;
+	for (CSProperties* source : m_CSX->GetPropertyByType(CSProperties::EXCITATION))
+		sourceDelay = (std::max)(sourceDelay, source->ToExcitation()->GetDelay());
+	sourceDelay /= FDTD_Op->GetTimestep();
+	EnergyGrowth totalEnergy("energy", *m_Exc, sourceDelay);
+	// a static electric field, left by the pulse, hides a growing wave from the total energy
+	EnergyGrowth magneticEnergy("magnetic energy", *m_Exc, sourceDelay);
+	const EnergyGrowth* growing = NULL;   // the first of them that grows
+	auto updateEnergy = [&]()
+	{
+		double magnetic;
+		currE = ProcField->CalcTotalEnergyEstimate(&magnetic);
+		const unsigned int timestep = FDTD_Eng->GetNumberOfTimesteps();
+		const bool totalGrows = totalEnergy.Update(timestep, currE);
+		const bool magneticGrows = magneticEnergy.Update(timestep, MUE0*magnetic, currE);
+		if (growing || !(totalGrows || magneticGrows))
+			return;
+		growing = totalGrows ? &totalEnergy : &magneticEnergy;
+		cerr << "RunFDTD: Warning: the fields grow although the sources have ended (" << growing->GetState()
+		     << "): the simulation is most likely unstable, do not trust its results!" << endl;
+	};
+
 	//init processings
 	PA->InitAll();
 
@@ -1644,7 +1669,7 @@ void openEMS::RunFDTD()
 			change = Eng_Ext_SSD->GetLastDiff(); // cheap: extension keeps this up to date itself
 		else if (ProcField->CheckTimestep())
 		{
-			currE = ProcField->CalcTotalEnergyEstimate();
+			updateEnergy();
 			if (currE>maxE)
 				maxE=currE;
 			if (exactEndCrit && maxE)
@@ -1683,7 +1708,7 @@ void openEMS::RunFDTD()
 			{
 				if (!exactEndCrit) // otherwise already kept current above, every Nyquist period
 				{
-					currE = ProcField->CalcTotalEnergyEstimate();
+					updateEnergy();
 					if (currE>maxE)
 						maxE=currE;
 					if (maxE)
@@ -1725,9 +1750,13 @@ void openEMS::RunFDTD()
 		;
 	else if ((change>endCrit) && (FDTD_Op->GetExcitationSignal()->GetExciteType()==0))
 		cerr << "RunFDTD: Warning: Max. number of timesteps was reached before the end-criteria of -" << fabs(10.0*log10(endCrit)) << "dB was reached... " << endl << \
-				"\tYou may want to choose a higher number of max. timesteps... " << endl;
+				(growing ? "\tMore timesteps will not help if the simulation is unstable."
+				         : "\tYou may want to choose a higher number of max. timesteps... ") << endl;
 	else if (FDTD_Op->GetExcitationSignal()->GetExciteType()==0)
 		cout << "RunFDTD: end-criteria of -" << fabs(10.0*log10(endCrit)) << "dB reached after " << FDTD_Eng->GetNumberOfTimesteps() << " timesteps (-" << decay.str() << "dB)" << endl;
+
+	if (growing)
+		growing->ReportChange(cerr);
 
 	gettimeofday(&currTime,NULL);
 	t_diff = CalcDiffTime(currTime,startTime);

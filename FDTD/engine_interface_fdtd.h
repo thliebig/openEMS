@@ -52,7 +52,7 @@ public:
 	virtual double GetTime(bool dualTime=false) const {return ((double)m_Eng->GetNumberOfTimesteps() + (double)dualTime*0.5)*m_Op->GetTimestep();};
 	virtual unsigned int GetNumberOfTimesteps() const {return m_Eng->GetNumberOfTimesteps();}
 
-	virtual double CalcFastEnergy() const;
+	virtual double CalcFastEnergy(double* magnetic=NULL) const;
 
 	//! The precomputed evaluation (Field_Gather_FDTD) for the CPU engine, on its fields; NULL for the others
 	virtual Engine_Field_Gather* CreateFieldGather(bool h_field, const unsigned int numLines[3], unsigned int* const posLines[3]) const;
