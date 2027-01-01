@@ -645,8 +645,8 @@ void openEMS::SetupProcessing()
 				// an explicit per-box override applies to both TD and FD; absent that, TD keeps the
 				// global OverSampling default while FD is sampled as often as its frequency needs,
 				// see Processing::AddFrequency()
-				unsigned int probeOverSampling = (pb->GetOverSampling()>=0) ? (unsigned int)pb->GetOverSampling() : m_OverSampling;
-				unsigned int probeFDOverSampling = (pb->GetOverSampling()>=0) ? (unsigned int)pb->GetOverSampling() : 1;
+				unsigned int probeOverSampling = (pb->GetOverSampling()>0) ? (unsigned int)pb->GetOverSampling() : m_OverSampling;
+				unsigned int probeFDOverSampling = (pb->GetOverSampling()>0) ? (unsigned int)pb->GetOverSampling() : 1;
 				proc->SetProcessInterval(Nyquist/probeOverSampling);
 				if (pb->GetStartTime()>0 || pb->GetStopTime()>0)
 					proc->SetProcessStartStopTime(pb->GetStartTime(), pb->GetStopTime());
@@ -722,8 +722,8 @@ void openEMS::SetupProcessing()
 						// an explicit per-box override applies to both TD and FD; absent that, TD keeps the
 						// global OverSampling default while FD is sampled as often as its frequency needs,
 						// see Processing::AddFrequency()
-						unsigned int dumpOverSampling = (db->GetOverSampling()>=0) ? (unsigned int)db->GetOverSampling() : m_OverSampling;
-						unsigned int dumpFDOverSampling = (db->GetOverSampling()>=0) ? (unsigned int)db->GetOverSampling() : 1;
+						unsigned int dumpOverSampling = (db->GetOverSampling()>0) ? (unsigned int)db->GetOverSampling() : m_OverSampling;
+						unsigned int dumpFDOverSampling = (db->GetOverSampling()>0) ? (unsigned int)db->GetOverSampling() : 1;
 						ProcField->SetProcessInterval(Nyquist/dumpOverSampling);
 						if (db->GetStopTime()>0 || db->GetStartTime()>0)
 							ProcField->SetProcessStartStopTime(db->GetStartTime(), db->GetStopTime());

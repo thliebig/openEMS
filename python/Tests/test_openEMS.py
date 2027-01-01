@@ -256,6 +256,23 @@ class Test_ExcitationMaxFreq(unittest.TestCase):
 
 
 class Test_InvalidSettings(unittest.TestCase):
+    def test_over_sampling_of_a_box_below_one(self):
+        # a model can say so, it divided by zero in the setup
+        cwd = os.getcwd()
+        with tempfile.TemporaryDirectory() as sim_path:
+            FDTD = openEMS(NrTS=10)
+            FDTD.SetGaussExcite(1e9, 0.5e9)
+            CSX = ContinuousStructure()
+            for direction in 'xyz':
+                CSX.GetGrid().SetLines(direction, np.arange(0, 0.05, 0.005))
+            FDTD.SetCSX(CSX)
+            CSX.AddProbe('u', 0, over_sampling=0).AddBox([0.01, 0.01, 0.01], [0.01, 0.01, 0.02])
+            CSX.AddDump('et', over_sampling=0).AddBox([0, 0, 0.02], [0.04, 0.04, 0.02])
+            try:
+                FDTD.Run(sim_path, setup_only=True, verbose=0)
+            finally:
+                os.chdir(cwd)
+
     def test_solver_settings(self):
         # these were ignored, or ended the interpreter in Run()
         fdtd = openEMS()

@@ -143,6 +143,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 - Python: `CalcPort()` with both `ref_impedance` and `ref_plane_shift` moved the
   reference plane with the wrong line impedance, which gave wrong S-parameters,
   e.g. in the CRLH extraction tutorial.
+- An over sampling of 0, from Octave/Matlab, a model file or `AddDump()` and
+  `AddProbe()` (`over_sampling=0`), crashed the setup. It sets nothing now.
 - Python: a numpy number as port resistance or reference impedance left the
   port without `ut_inc`, `ut_ref`, `it_inc` and `it_ref`.
 - Python: coaxial, stripline and CPW ports had no `u_time` and `i_time`, unlike

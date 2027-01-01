@@ -70,7 +70,7 @@ public:
 	void SetNumberOfTimeSteps(unsigned int val) {NrTS = (val>(unsigned int)INT_MAX) ? (unsigned int)INT_MAX : val;}
 	void SetEnableDumps(bool val) {Enable_Dumps=val;}
 	void SetEndCriteria(double val) {endCrit=val;}
-	void SetOverSampling(int val) {m_OverSampling=val;}
+	void SetOverSampling(int val) {if (val>0) m_OverSampling=val;} //!< a value below 1 sets nothing
 	void SetCellConstantMaterial(bool val) {m_CellConstantMaterial=val;}
 	//! Mesh metal without gaps, unless its property says otherwise
 	void SetSeamlessMetal(bool val) {m_SeamlessMetal=val;}
