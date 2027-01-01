@@ -1559,6 +1559,15 @@ bool Operator::AverageMatCellCenter(int ny, const unsigned int* pos, double* Eff
 	int nPP = (n+2)%3;
 
 	int loc_pos[3] = {(int)pos[0],(int)pos[1],(int)pos[2]};
+	// the cell above the last line is outside of the mesh: the material of the one below, as AverageMatQuarterCell()
+	auto cellCenter = [&]() {
+		if (!GetCellCenterMaterialAvgCoord(loc_pos,coord))
+			return false;
+		for (int i=0; i<3; ++i)
+			if (coord[i] > discLines[i][numLines[i]-1])
+				coord[i] = 0.5*(discLines[i][numLines[i]-2] + discLines[i][numLines[i]-1]);
+		return true;
+	};
 	double A_n;
 	double area = 0;
 	EffMat[0] = 0;
@@ -1568,7 +1577,7 @@ bool Operator::AverageMatCellCenter(int ny, const unsigned int* pos, double* Eff
 
 	//******************************* epsilon,kappa averaging *****************************//
 	//shift up-right
-	if (GetCellCenterMaterialAvgCoord(loc_pos,coord))
+	if (cellCenter())
 	{
 		A_n = GetNodeArea(ny,loc_pos,true);
 		GetMaterials(n, coord, 0, 1, eps, kappa, vPrims);
@@ -1579,7 +1588,7 @@ bool Operator::AverageMatCellCenter(int ny, const unsigned int* pos, double* Eff
 
 	//shift up-left
 	--loc_pos[nP];
-	if (GetCellCenterMaterialAvgCoord(loc_pos,coord))
+	if (cellCenter())
 	{
 		A_n = GetNodeArea(ny,loc_pos,true);
 		GetMaterials(n, coord, 0, 1, eps, kappa, vPrims);
@@ -1591,7 +1600,7 @@ bool Operator::AverageMatCellCenter(int ny, const unsigned int* pos, double* Eff
 	//shift down-right
 	++loc_pos[nP];
 	--loc_pos[nPP];
-	if (GetCellCenterMaterialAvgCoord(loc_pos,coord))
+	if (cellCenter())
 	{
 		A_n = GetNodeArea(ny,loc_pos,true);
 		GetMaterials(n, coord, 0, 1, eps, kappa, vPrims);
@@ -1602,7 +1611,7 @@ bool Operator::AverageMatCellCenter(int ny, const unsigned int* pos, double* Eff
 
 	//shift down-left
 	--loc_pos[nP];
-	if (GetCellCenterMaterialAvgCoord(loc_pos,coord))
+	if (cellCenter())
 	{
 		A_n = GetNodeArea(ny,loc_pos,true);
 		GetMaterials(n, coord, 0, 1, eps, kappa, vPrims);
@@ -1622,7 +1631,7 @@ bool Operator::AverageMatCellCenter(int ny, const unsigned int* pos, double* Eff
 	double delta_ny,sigma;
 	//shift down
 	--loc_pos[n];
-	if (GetCellCenterMaterialAvgCoord(loc_pos,coord))
+	if (cellCenter())
 	{
 		delta_ny = GetNodeWidth(n,loc_pos,true);
 		GetMaterials(n, coord, 2, 3, mue, sigma, vPrims);
@@ -1636,7 +1645,7 @@ bool Operator::AverageMatCellCenter(int ny, const unsigned int* pos, double* Eff
 
 	//shift up
 	++loc_pos[n];
-	if (GetCellCenterMaterialAvgCoord(loc_pos,coord))
+	if (cellCenter())
 	{
 		delta_ny = GetNodeWidth(n,loc_pos,true);
 		GetMaterials(n, coord, 2, 3, mue, sigma, vPrims);

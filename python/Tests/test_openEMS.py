@@ -739,6 +739,19 @@ class Test_ImpedanceBoundary(unittest.TestCase):
                 self.assertGreater(u.max(), 0)
                 self.assertLess(u[-len(u)//8:].max(), 5e-3*u.max())
 
+    def test_material_ends_on_the_wall(self):
+        # what is drawn outside of the mesh does not matter
+        def build(csx, end):
+            csx.AddMaterial('fill', epsilon=4).AddBox([0, 0, 0], [4, 4, end])
+            csx.AddExcitation('exc', exc_type=0, exc_val=[1, 0, 0]).AddBox([0, 0, 20], [4, 4, 20])
+            csx.AddProbe('u', p_type=0).AddBox([0, 2, 40], [4, 2, 40])
+        for cell_constant in (False, True):
+            at_wall, beyond = [self._run(['PEC', 'PEC', 'PMC', 'PMC', 'PEC', 'IMP'], [np.arange(5.), np.arange(5.), np.arange(61.)],
+                                         lambda csx: build(csx, end), NrTS=600, CellConstantMaterial=cell_constant)['u'] for end in (60, 65)]
+            with self.subTest(CellConstantMaterial=cell_constant):
+                self.assertGreater(np.abs(beyond).max(), 0)
+                np.testing.assert_allclose(at_wall, beyond, atol=1e-5*np.abs(beyond).max())
+
     def test_metal_on_the_wall(self):
         # no voltage along it, whatever kind of metal it is
         def build(csx):
