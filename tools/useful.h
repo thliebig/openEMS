@@ -19,6 +19,7 @@
 #define USEFUL_H
 
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <vector>
 #include <string>
@@ -37,6 +38,11 @@ unsigned int AvailableThreads();
 
 //! The physical cores among the CPUs of this process (SMT siblings counted once), at most MachineThreads(); MachineThreads() if the system does not say
 unsigned int PhysicalCores();
+
+#if defined(_WIN32)
+//! The CPUs this process may run on, a bit each; all bits with several processor groups or if the system does not say
+uint64_t ProcessAffinity();
+#endif
 
 //! Limit AvailableThreads() to n threads (the numThreads option); 0 removes the limit
 void SetThreadLimit(unsigned int n);

@@ -254,6 +254,16 @@ unsigned int MachineThreads()
 }
 }
 
+#if defined(_WIN32)
+uint64_t ProcessAffinity()
+{
+	DWORD_PTR process = 0, system = 0;
+	if ((GetActiveProcessorGroupCount()>1) || !GetProcessAffinityMask(GetCurrentProcess(), &process, &system) || (process==0))
+		return UINT64_MAX;
+	return process;
+}
+#endif
+
 unsigned int PhysicalCores()
 {
 	static unsigned int cores = 0;
@@ -288,14 +298,21 @@ unsigned int PhysicalCores()
 	if ((sysctlbyname("hw.physicalcpu", &count, &size, NULL, 0)==0) && (count>0))
 		n = count;
 #elif defined(_WIN32)
+	// the cores with a CPU this process may run on
+	const uint64_t affinity = ProcessAffinity();
 	DWORD len = 0;
 	GetLogicalProcessorInformationEx(RelationProcessorCore, NULL, &len);
 	if (len>0)
 	{
 		std::vector<char> buf(len);
 		if (GetLogicalProcessorInformationEx(RelationProcessorCore, (SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)buf.data(), &len))
-			for (DWORD off=0; off<len; off+=((SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)(buf.data()+off))->Size)
-				++n;
+			for (DWORD off=0; off<len; )
+			{
+				const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX* e = (const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)(buf.data()+off);
+				if (e->Processor.GroupMask[0].Mask & affinity)
+					++n;
+				off += e->Size;
+			}
 	}
 #endif
 	const unsigned int threads = MachineThreads();   // the affinity and the cgroup quota

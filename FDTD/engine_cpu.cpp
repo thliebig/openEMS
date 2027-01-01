@@ -278,15 +278,30 @@ void Engine_CPU::InitKernels()
 		cout << "Engine_CPU: kernels for " << m_ISA << endl;
 }
 
+#if !defined(_WIN32) && !defined(__APPLE__)
+// the bytes of a cache size in sysfs, e.g. 32768K
+static size_t SysfsBytes(const std::string& size)
+{
+	const size_t bytes = std::strtoul(size.c_str(), NULL, 10);
+	const char unit = size.empty() ? 0 : size.back();
+	if ((unit=='K') || (unit=='k'))
+		return bytes<<10;
+	if ((unit=='M') || (unit=='m'))
+		return bytes<<20;
+	return bytes;
+}
+#endif
+
 #if defined(__linux__)
 // the distinct caches of \a level of the CPUs this process may run on (shared_cpu_list in sysfs), 0 if it does not say
-// (other systems: 1)
-static unsigned int CacheInstancesSysfs(int level)
+// (other systems: 1); \a bytes becomes the size of the smallest if it says
+static unsigned int CacheInstancesSysfs(int level, size_t& bytes)
 {
 	cpu_set_t set;
 	if (sched_getaffinity(0, sizeof(set), &set)!=0)
 		return 1;
 	std::set<std::string> distinct;
+	size_t smallest = 0;
 	for (int cpu=0; cpu<CPU_SETSIZE; ++cpu)
 	{
 		if (!CPU_ISSET(cpu, &set))
@@ -294,29 +309,35 @@ static unsigned int CacheInstancesSysfs(int level)
 		for (int index=0; index<8; ++index)
 		{
 			const std::string dir = "/sys/devices/system/cpu/cpu" + std::to_string(cpu) + "/cache/index" + std::to_string(index) + "/";
-			std::ifstream fl(dir + "level"), ft(dir + "type"), fs(dir + "shared_cpu_list");
+			std::ifstream fl(dir + "level"), ft(dir + "type"), fc(dir + "shared_cpu_list"), fs(dir + "size");
 			int l = 0;
-			std::string type, cpus;
-			if ((fl >> l) && (ft >> type) && (fs >> cpus) && (l==level) && (type!="Instruction"))
+			std::string type, cpus, size;
+			if ((fl >> l) && (ft >> type) && (fc >> cpus) && (l==level) && (type!="Instruction"))
 			{
 				distinct.insert(cpus);
+				const size_t own = (fs >> size) ? SysfsBytes(size) : 0;
+				if ((own>0) && ((smallest==0) || (own<smallest)))
+					smallest = own;
 				break;
 			}
 		}
 	}
+	if (smallest>0)
+		bytes = smallest;
 	return distinct.size();
 }
 #else
-static unsigned int CacheInstancesSysfs(int) {return 1;}
+static unsigned int CacheInstancesSysfs(int, size_t&) {return 1;}
 #endif
 
-// the bytes of one last level cache, where they come from, and how many such caches the machine has (\a instances,
-// e.g. one per CCD of a Zen CPU or per socket); 32 MiB and one if the system does not say
+// the bytes of the smallest last level cache this process may use, where they come from, and how many such caches there
+// are (\a instances, e.g. one per CCD of a Zen CPU or per socket); 32 MiB and one if the system does not say. The
+// smallest: they can differ (96 and 32 MiB on a Ryzen 9 9950X3D), and every thread gets an equal slice of the model
 static size_t CacheBytes(std::string& source, unsigned int& instances)
 {
 	instances = 1;
 #if defined(_WIN32)
-	// the largest cache of the highest level
+	// the smallest cache of the highest level
 	DWORD len = 0;
 	GetLogicalProcessorInformationEx(RelationCache, NULL, &len);
 	if (len>0)
@@ -325,33 +346,30 @@ static size_t CacheBytes(std::string& source, unsigned int& instances)
 		SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX* info = (SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)buf.data();
 		if (GetLogicalProcessorInformationEx(RelationCache, info, &len))
 		{
+			const uint64_t affinity = ProcessAffinity();
 			int level = 0;
 			size_t bytes = 0;
+			unsigned int count = 0;   // the caches of that level, each an entry with its processors
 			for (DWORD off=0; off<len; )
 			{
 				const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX* e = (const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)(buf.data()+off);
-				if ((e->Relationship==RelationCache) && (e->Cache.Type!=CacheInstruction))
+				if ((e->Relationship==RelationCache) && (e->Cache.Type!=CacheInstruction) && (e->Cache.CacheSize>0)
+				    && (e->Cache.GroupMask.Mask & affinity) && (e->Cache.Level>=level))
 				{
-					const int l = e->Cache.Level;
-					if ((l>level) || ((l==level) && (e->Cache.CacheSize>bytes)))
+					if (e->Cache.Level>level)
 					{
-						level = l;
+						level = e->Cache.Level;
 						bytes = e->Cache.CacheSize;
+						count = 0;
 					}
+					bytes = std::min<size_t>(bytes, e->Cache.CacheSize);
+					++count;
 				}
 				off += e->Size;
 			}
 			if (bytes>0)
 			{
-				unsigned int count = 0;   // the caches of that level, each an entry with its processors
-				for (DWORD off=0; off<len; )
-				{
-					const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX* e = (const SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX*)(buf.data()+off);
-					if ((e->Relationship==RelationCache) && (e->Cache.Type!=CacheInstruction) && (e->Cache.Level==level))
-						++count;
-					off += e->Size;
-				}
-				instances = std::max(count, 1u);
+				instances = count;
 				source = "L" + std::to_string(level) + " (Windows)";
 				return bytes;
 			}
@@ -383,8 +401,9 @@ static size_t CacheBytes(std::string& source, unsigned int& instances)
 	if (l3>0)
 	{
 		source = "L3 (sysconf)";
-		instances = std::max(CacheInstancesSysfs(3), 1u);
-		return l3;
+		size_t bytes = l3;
+		instances = std::max(CacheInstancesSysfs(3, bytes), 1u);
+		return bytes;
 	}
 #endif
 	// some systems (e.g. ARM) do not say through sysconf: the cache descriptions of cpu0, the highest level
@@ -398,12 +417,7 @@ static size_t CacheBytes(std::string& source, unsigned int& instances)
 		std::string type, size;
 		if (!(fl >> level) || !(ft >> type) || !(fs >> size) || (type=="Instruction") || size.empty())
 			continue;
-		size_t bytes = std::strtoul(size.c_str(), NULL, 10);
-		const char unit = size.back();
-		if ((unit=='K') || (unit=='k'))
-			bytes <<= 10;
-		else if ((unit=='M') || (unit=='m'))
-			bytes <<= 20;
+		const size_t bytes = SysfsBytes(size);
 		if ((level>bestLevel) && (bytes>0))
 		{
 			best = bytes;
@@ -413,7 +427,7 @@ static size_t CacheBytes(std::string& source, unsigned int& instances)
 	if (best>0)
 	{
 		source = "L" + std::to_string(bestLevel) + " (sysfs)";
-		instances = std::max(CacheInstancesSysfs(bestLevel), 1u);
+		instances = std::max(CacheInstancesSysfs(bestLevel, best), 1u);
 		return best;
 	}
 #endif
