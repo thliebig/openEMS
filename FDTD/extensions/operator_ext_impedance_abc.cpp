@@ -20,6 +20,7 @@
 #include "operator_ext_upml.h"
 
 #include "FDTD/operator_cylindermultigrid.h"
+#include "CSPropConductingSheet.h"
 
 #include <algorithm>
 #include <cmath>
@@ -100,6 +101,41 @@ bool Operator_Ext_Impedance_ABC::BuildExtension()
 		m_pmlII.Init("IMP_pmlII", m_numLines);
 	}
 
+	// The conductance of a conducting sheet along the edge n of the wall, INFINITY: metal. Its own model is built later, and
+	// the voltage is set here. It is in parallel to the wall, so a film is right as well as copper
+	const bool sheets = m_Op->GetGeometryCSX()->GetQtyPropertyType(CSProperties::CONDUCTINGSHEET)>0;
+	PrimitiveLookup lookup(m_Op, CSProperties::MATERIAL | CSProperties::METAL);
+	auto sheetConductance = [&](int n, int u, unsigned int p[3]) -> double {
+		double coord[3];
+		// a lumped element replaces the sheet
+		if (!sheets || m_Op->IsLumpedEdge(n, p) || !m_Op->GetYeeCoords(n, p, coord, false))
+			return 0;
+		const std::vector<CSPrimitives*>& prims = lookup.Near(p);
+		CSPrimitives* prim = NULL;
+		auto find = [&]() {
+			return dynamic_cast<CSPropConductingSheet*>(m_Op->GetGeometryCSX()->GetPropertyByCoordPriority(coord, prims, false, &prim));
+		};
+		CSPropConductingSheet* sheet = find();
+		if (!sheet)
+			return 0;
+		const double G = sheet->GetConductivity()*sheet->GetThickness();
+		if ((prim->GetDimension()!=2) || !(G>0))
+			return INFINITY;
+		// the part of the cell that it covers, on each side of the edge
+		const double lo = m_Op->GetDiscLine(u, p[u]-1, true), line = coord[u], hi = m_Op->GetDiscLine(u, p[u], true);
+		double part = 0;
+		for (double side : {lo, hi})
+		{
+			coord[u] = side;
+			if (find()==sheet)
+				part += fabs(side-line)/(hi-lo);
+		}
+		// on none: it ends on the wall, in the half cell
+		const int w = (part>0) ? u : m_ny;
+		const double width = (n==0) ? m_Op->GetEdgeLength(w, p, true) : m_Op->GetNodeWidth(w, p);
+		return G * ((part>0) ? part : 0.5)*width / m_Op->GetEdgeLength(n, p);
+	};
+
 	unsigned int ij[2];
 	for (ij[0]=0; ij[0]<m_numLines[0]; ++ij[0])
 		for (ij[1]=0; ij[1]<m_numLines[1]; ++ij[1])
@@ -122,7 +158,8 @@ bool Operator_Ext_Impedance_ABC::BuildExtension()
 				if ((ij[c]+1>=m_numLines[c]) || (ij[1-c]==0) || (ij[1-c]+1>=m_numLines[1-c]))
 					continue;
 				// the operator has left the wall open but for the metal of the model
-				if (m_Op->GetVI(t, pos)==0)
+				const double G_sheet = sheetConductance(t, u, pos);
+				if ((m_Op->GetVI(t, pos)==0) || std::isinf(G_sheet))
 					continue;
 				// the operator's circuit values on a wall are those of a whole cell
 				const double C_cell = m_Op->GetEC(Operator::EC_CAP, t, pos);
@@ -133,7 +170,7 @@ bool Operator_Ext_Impedance_ABC::BuildExtension()
 				// half of the cell, but all of a lumped element
 				const double share = m_Op->IsLumpedEdge(t, pos) ? 1 : 0.5;
 				const double C = share*C_cell;
-				const double G = share*m_Op->GetEC(Operator::EC_CON, t, pos) + G_wall;
+				const double G = share*m_Op->GetEC(Operator::EC_CON, t, pos) + G_wall + G_sheet;
 				m_vv[c](ij[0], ij[1]) = (C/dT - G/2) / (C/dT + G/2);
 				m_vi[c](ij[0], ij[1]) = 1 / (C/dT + G/2);
 				if (pml)

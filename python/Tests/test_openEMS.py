@@ -745,14 +745,32 @@ class Test_ImpedanceBoundary(unittest.TestCase):
             csx.AddMetal('box').AddBox([1, 2, 0], [3, 2, 4])
             csx.AddMetal('wire').AddCurve([[1, 3], [6, 6], [0, 0]])
             csx.AddMetal('seamless', seamless=True).AddBox([1, 10.3, 0], [3, 10.3, 4])   # between two lines
-            csx.AddExcitation('exc', exc_type=0, exc_val=[1, 0, 0]).AddBox([0, 0, 8], [4, 16, 8])
-            for name, y in (('box', 2), ('wire', 6), ('seamless', 10), ('none', 14)):
+            csx.AddConductingSheet('sheet', conductivity=56e6, thickness=18e-6).AddBox([1, 13, 0], [3, 15, 0])
+            csx.AddConductingSheet('rough', conductivity=56e6, thickness=18e-6, roughness=1e-6).AddBox([1, 18, 0], [3, 20, 0])
+            csx.AddExcitation('exc', exc_type=0, exc_val=[1, 0, 0]).AddBox([0, 0, 8], [4, 26, 8])
+            for name, y in (('box', 2), ('wire', 6), ('seamless', 10), ('sheet', 14), ('rough', 19), ('none', 24)):
                 csx.AddProbe('u_' + name, p_type=0).AddBox([1, y, 0], [3, y, 0])
-        u = self._run(['PEC', 'PEC', 'PMC', 'PMC', 'IMP', 'PEC'], [np.arange(5.), np.arange(17.), np.arange(17.)], build, NrTS=300)
+        u = self._run(['PEC', 'PEC', 'PMC', 'PMC', 'IMP', 'PEC'], [np.arange(5.), np.arange(27.), np.arange(17.)], build, NrTS=300)
         peak = {name: np.abs(val).max() for name, val in u.items()}
         self.assertGreater(peak['u_none'], 0)
         for name in ('box', 'wire', 'seamless'):
             self.assertLess(peak['u_' + name], 1e-6*peak['u_none'], name)
+        for name in ('sheet', 'rough'):   # copper of 1 mOhm per square
+            self.assertLess(peak['u_' + name], 1e-5*peak['u_none'], name)
+
+    def test_film_on_the_wall(self):
+        # a film is in parallel to the wall: 377 Ohm per square leave 2/3 of the voltage of a wave. So does a better one on
+        # 4 of the 7 cells between the magnetic walls, as these are far smaller than the wavelength
+        def build(csx, film):
+            if film:
+                csx.AddConductingSheet('film', conductivity=7/4/376.73/1e-6, thickness=1e-6).AddBox([0, 0.2, 0], [0.4, 0.6, 0])
+            csx.AddExcitation('exc', exc_type=0, exc_val=[1, 0, 0]).AddBox([0, 0, 1], [0.4, 0.8, 1])
+            csx.AddProbe('u', p_type=0).AddBox([0, 0.4, 0], [0.4, 0.4, 0])
+        lines = [np.arange(5)*0.1, np.arange(9)*0.1, np.arange(21)*0.1]
+        free, film = [self._run(['PEC', 'PEC', 'PMC', 'PMC', 'IMP', 'IMP'], lines, lambda csx: build(csx, film), NrTS=3000)['u']
+                      for film in (False, True)]
+        self.assertGreater(np.abs(free).max(), 0)
+        np.testing.assert_allclose(film, 2/3*free, atol=2e-2*np.abs(free).max())
 
     def test_beside_a_magnetic_wall(self):
         # a plane wave has the same voltage next to it as in the middle
