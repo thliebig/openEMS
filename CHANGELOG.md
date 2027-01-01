@@ -197,6 +197,11 @@ to what a user notices, in a few lines; the details belong in the commit.
   cylindrical mesh.
 - A conducting sheet with other metal on it had too much resistance in the
   cells beside that metal.
+- A conducting sheet much thinner than the skin depth was nearly a short
+  circuit at high frequencies, e.g. the film of a resistor or an absorber, or
+  copper below 1 um (#288). Where a resistive film leaves the model use the `IMP`
+  boundary: a sheet is a perfect conductor inside of a PML, and with a film the
+  fields can grow there.
 - Lumped elements inside a lossy or dispersive material or on a conducting
   sheet replace the material of their mesh edges, as they do on metal. Before,
   the fields could grow without bound, or the sheet shorted the element (#266).

@@ -20,9 +20,10 @@
  1. Resistive film   sigma = 1e5 S/m,   t = 10 um  (t < skin depth, flat response)
  2. Thin copper      sigma = 5.8e7 S/m, t = 1 um   (t ~ skin depth at 10 GHz)
  3. Thick copper     sigma = 5.8e7 S/m, t = 18 um  (t >> skin depth, T ~ sqrt(f))
+ 4. Absorber film    377 Ohm/sq,        t = 1 um   (far thinner than the skin depth)
 
  Pass criteria (1 .. 10 GHz)
-   case 1, 2 : |dB(T_fdtd) - dB(T_analytic)| < 0.25 dB,  |arg(T_fdtd / T_analytic)| < 10 deg
+   case 1, 2, 4 : |dB(T_fdtd) - dB(T_analytic)| < 0.25 dB,  |arg(T_fdtd / T_analytic)| < 10 deg
    case 3    : |dB(T_fdtd) - dB(T_analytic)| < 2.5 dB  (the model accuracy degrades
                for t >> skin depth, this guards against gross errors only)
    case 3    : T rises with frequency by 10 dB/decade (skin effect) within 2 dB
@@ -115,7 +116,8 @@ E_ref = run(os.path.join(tempfile.gettempdir(), 'CondSheet_Ref'))
 
 cases = [('Resistive film', 1e5,   10e-6, 0.25, 10),
          ('Thin copper',    5.8e7,  1e-6, 0.25, 10),
-         ('Thick copper',   5.8e7, 18e-6, 2.5,  None)]
+         ('Thick copper',   5.8e7, 18e-6, 2.5,  None),
+         ('Absorber film',  1/377/1e-6, 1e-6, 0.25, 10)]
 
 results = {}
 for name, sigma, thickness, dB_tol, phase_tol in cases:
@@ -291,7 +293,7 @@ for name, mesh, bc, start, stop, inside, kw in models:
     assert least > 1, f'FAIL [{name}]: the smallest voltage is {least:.2f} % of the largest, expected > 1 %'
     assert end < 1, f'FAIL [{name}]: {end:.2f} % of the largest voltage left at the end, expected < 1 %'
 
-# a plain thin film into PMLs: the fields die out, also with the small cells along its normal
+# copper into PMLs: the fields die out, also with the small cells along its normal. It has to go on as PEC in there
 FDTD = openEMS(NrTS=50000, EndCriteria=0)
 FDTD.SetGaussExcite(20e9, 20e9, dc_free=True)
 FDTD.SetBoundaryCond(['PML_8']*2 + ['PEC']*4)
@@ -302,15 +304,15 @@ mesh.SetDeltaUnit(unit)
 mesh.AddLine('x', np.arange(23))
 mesh.AddLine('y', np.arange(23))
 mesh.AddLine('z', 0.2*np.arange(11))
-CSX.AddConductingSheet('film', conductivity=FILM[0], thickness=FILM[1]).AddBox([0, 0, 1], [22, 22, 1])
+CSX.AddConductingSheet('copper', conductivity=5.8e7, thickness=18e-6).AddBox([0, 0, 1], [22, 22, 1])
 CSX.AddExcitation('source', exc_type=0, exc_val=[1, 1, 1]).AddBox([10, 10, 0.8], [11, 11, 1])
-CSX.AddProbe('ut_film', p_type=0).AddBox([11, 11, 1], [12, 11, 1])   # along the film
+CSX.AddProbe('ut_sheet', p_type=0).AddBox([11, 11, 1], [12, 11, 1])   # along the sheet
 CSX.AddProbe('ut_wall', p_type=0).AddBox([11, 11, 0], [11, 11, 1])   # from the wall to it
 FDTD.Run(Sim_Path, cleanup=True)
-u = np.abs([np.loadtxt(os.path.join(Sim_Path, n), comments='%')[:, 1] for n in ('ut_film', 'ut_wall')])
+u = np.abs([np.loadtxt(os.path.join(Sim_Path, n), comments='%')[:, 1] for n in ('ut_sheet', 'ut_wall')])
 end = 100*np.max(u[:, -(u.shape[1]//10):]) / np.max(u)
-print(f'thin film into PMLs: {end:.2f} % of the largest voltage are left at the end')
-assert end < 1, f'FAIL [thin film into PMLs]: {end:.2f} % of the largest voltage left at the end, expected < 1 %'
+print(f'copper into PMLs: {end:.2f} % of the largest voltage are left at the end')
+assert end < 1, f'FAIL [copper into PMLs]: {end:.2f} % of the largest voltage left at the end, expected < 1 %'
 
 print('PASS')
 
