@@ -4,7 +4,7 @@ Tutorials / 7T MRI Loop Coil
 
 Tested with
   - python 3.14
-  - openEMS v0.37
+  - openEMS v0.37+
 
 (c) 2013-2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -88,7 +88,7 @@ if not use_body_model:
 ## * This is less accurate but is required for SAR averaging according to IEC/IEEE 62704-1
 FDTD = openEMS(EndCriteria=1e-4, CellConstantMaterial=True)
 FDTD.SetGaussExcite(f0, fc)
-FDTD.SetBoundaryCond(['MUR'] * 6)
+FDTD.SetBoundaryCond(['IMP'] * 6)
 
 CSX = ContinuousStructure()
 FDTD.SetCSX(CSX)

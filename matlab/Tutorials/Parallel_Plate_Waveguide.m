@@ -3,7 +3,7 @@
 %
 % Tested with
 %  - Octave 11.3
-%  - openEMS v0.37
+%  - openEMS v0.37+
 %
 % (C) 2011,2012 Sebastian Held <sebastian.held@gmx.de>
 % (C) 2012-2026 Thorsten Liebig <thorsten.liebig@gmx.de>
@@ -16,12 +16,13 @@ clc
 %% -----------------------------------------
 %% Run 200 time steps with a 10 MHz sinusoidal excitation to reach steady
 %% state quickly. PEC boundaries on ±y model the conducting plates; PMC on
-%% ±x makes the structure periodic in x; Mur ABCs on ±z absorb outgoing waves.
+%% ±x makes the structure periodic in x; IMP boundaries on ±z absorb outgoing
+%% waves.
 
 % init and define FDTD parameter
 FDTD = InitFDTD(200,0,'OverSampling',50);
 FDTD = SetSinusExcite(FDTD,10e6);
-BC = {'PMC' 'PMC' 'PEC' 'PEC' 'MUR' 'MUR'};
+BC = {'PMC' 'PMC' 'PEC' 'PEC' 'IMP' 'IMP'};
 FDTD = SetBoundaryCond(FDTD,BC);
 
 %% CSXCAD Geometry and Mesh

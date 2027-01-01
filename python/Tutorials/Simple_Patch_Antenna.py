@@ -4,7 +4,7 @@
 
  Tested with
   - python 3.14
-  - openEMS v0.37
+  - openEMS v0.37+
 
  (c) 2015-2023 Thorsten Liebig <thorsten.liebig@gmx.de>
      04-Jan-2026: modified to use matplotlib.pyplot instead of pylab
@@ -54,7 +54,7 @@ fc = 1e9 # 20 dB corner frequency
 ## * Define a reduced end criteria of -40dB
 FDTD = openEMS(NrTS=30000, EndCriteria=1e-4)
 FDTD.SetGaussExcite( f0, fc )
-FDTD.SetBoundaryCond( ['MUR', 'MUR', 'MUR', 'MUR', 'MUR', 'MUR'] )
+FDTD.SetBoundaryCond( ['IMP', 'IMP', 'IMP', 'IMP', 'IMP', 'IMP'] )
 
 
 CSX = ContinuousStructure()

@@ -3,7 +3,7 @@
 %
 % Tested with
 %  - Octave 11.3
-%  - openEMS v0.37
+%  - openEMS v0.37+
 %
 % (C) 2012-2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -46,11 +46,11 @@ SimBox = [1 1 1.5]*2*lambda0;
 %% --------------------------
 %% Initialise the time-domain solver and choose the excitation signal. A
 %% Gaussian pulse centred on f0 with bandwidth fc excites all frequencies
-%% of interest in a single simulation run. PML absorbing boundaries on
-%% five sides and a Mur ABC on the remaining faces truncate the open space.
+%% of interest in a single simulation run. IMP absorbing boundaries on
+%% five sides and a PML at the top truncate the open space.
 FDTD = InitFDTD( );
 FDTD = SetGaussExcite( FDTD, f0, fc );
-BC = {'MUR' 'MUR' 'MUR' 'MUR' 'MUR' 'PML_8'}; % boundary conditions
+BC = {'IMP' 'IMP' 'IMP' 'IMP' 'IMP' 'PML_8'}; % boundary conditions
 FDTD = SetBoundaryCond( FDTD, BC );
 
 %% Mesh Setup

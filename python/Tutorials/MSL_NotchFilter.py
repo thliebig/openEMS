@@ -4,7 +4,7 @@
 
  Tested with
   - python 3.14
-  - openEMS v0.37
+  - openEMS v0.37+
 
  (c) 2016-2023 Thorsten Liebig <thorsten.liebig@gmx.de>
  15-Dec-2025: modified to use matplotlib.pyplot instead of pylab
@@ -36,7 +36,7 @@ f_max = 7e9
 ### Setup FDTD parameters & excitation function
 FDTD = openEMS()
 FDTD.SetGaussExcite( f_max/2, f_max/2 )
-FDTD.SetBoundaryCond( ['PML_8', 'PML_8', 'MUR', 'MUR', 'PEC', 'MUR'] )
+FDTD.SetBoundaryCond( ['PML_8', 'PML_8', 'IMP', 'IMP', 'PEC', 'IMP'] )
 
 ### Setup Geometry & Mesh
 CSX = ContinuousStructure()

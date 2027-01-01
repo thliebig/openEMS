@@ -4,7 +4,7 @@
 
  Tested with
   - python 3.14
-  - openEMS v0.37
+  - openEMS v0.37+
 
  (c) 2015-2025 Thorsten Liebig <thorsten.liebig@gmx.de>
       04-Jan-2026: modified to use matplotlib.pyplot instead of pylab
@@ -48,7 +48,7 @@ SimBox = np.array([1, 1, 1.5])*2.0*lambda0
 ### Setup FDTD parameter & excitation function
 FDTD = openEMS(EndCriteria=1e-4)
 FDTD.SetGaussExcite( f0, fc )
-FDTD.SetBoundaryCond( ['MUR', 'MUR', 'MUR', 'MUR', 'MUR', 'PML_8'] )
+FDTD.SetBoundaryCond( ['IMP', 'IMP', 'IMP', 'IMP', 'IMP', 'PML_8'] )
 
 ### Setup Geometry & Mesh
 CSX = CSXCAD.ContinuousStructure()

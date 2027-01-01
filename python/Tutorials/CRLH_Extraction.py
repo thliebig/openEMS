@@ -4,7 +4,7 @@
 
  Tested with
   - python 3.14
-  - openEMS v0.37
+  - openEMS v0.37+
 
  (c) 2016-2023 Thorsten Liebig <thorsten.liebig@gmx.de>
      04-Jan-2026: modified to use matplotlib.pyplot instead of pylab
@@ -110,8 +110,7 @@ if __name__ == '__main__':
     CRLH.createProperties(CSX)
 
     FDTD.SetGaussExcite((f_start+f_stop)/2, (f_stop-f_start)/2 )
-    BC   = {'PML_8' 'PML_8' 'MUR' 'MUR' 'PEC' 'PML_8'}
-    FDTD.SetBoundaryCond( ['PML_8', 'PML_8', 'MUR', 'MUR', 'PEC', 'PML_8'] )
+    FDTD.SetBoundaryCond( ['PML_8', 'PML_8', 'IMP', 'IMP', 'PEC', 'PML_8'] )
 
     ### Setup a basic mesh and create the CRLH unit cell
     resolution = C0/(f_stop*np.sqrt(max(substrate_epsr)))/unit /30 # resolution of lambda/30

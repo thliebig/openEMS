@@ -3,7 +3,7 @@
 %
 % Tested with
 %  - Octave 11.3
-%  - openEMS v0.37
+%  - openEMS v0.37+
 %
 % (C) 2013-2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -49,12 +49,12 @@ SimBox.height = 1.5*200;
 %% (``CoordSystem=1``) because the antenna geometry is naturally described
 %% in (r, alpha, z). A Gaussian pulse centred at 2 GHz with a 1 GHz
 %% bandwidth excites the resonance while keeping the simulation short;
-%% Mur absorbing boundaries terminate all six faces of the domain.
+%% impedance (IMP) absorbing boundaries terminate all six faces of the domain.
 FDTD = InitFDTD('CoordSystem', 1); % init a cylindrical FDTD
 f0 = 2e9; % center frequency
 fc = 1e9; % 20 dB corner frequency
 FDTD = SetGaussExcite( FDTD, f0, fc );
-BC = {'MUR' 'MUR' 'MUR' 'MUR' 'MUR' 'MUR'}; % boundary conditions
+BC = {'IMP' 'IMP' 'IMP' 'IMP' 'IMP' 'IMP'}; % boundary conditions
 FDTD = SetBoundaryCond( FDTD, BC );
 
 %% Geometry Initialization

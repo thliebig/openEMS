@@ -3,7 +3,7 @@
 %
 % Tested with
 %  - Octave 11.3
-%  - openEMS v0.37
+%  - openEMS v0.37+
 %
 % (C) 2011-2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -43,11 +43,11 @@ f_stop  = 6e9;
 %% ------------------------------
 %% A Gaussian pulse centred at the band mid-point covers the full 0.8-6 GHz
 %% range in a single run.  PML absorbers terminate the feed direction and
-%% the open top; MUR conditions damp the lateral faces; the PEC boundary
+%% the open top; IMP conditions damp the lateral faces; the PEC boundary
 %% on the bottom acts as the ground plane.
 FDTD = InitFDTD();
 FDTD = SetGaussExcite( FDTD, (f_start+f_stop)/2, (f_stop-f_start)/2 );
-BC   = {'PML_8' 'PML_8' 'MUR' 'MUR' 'PEC' 'PML_8'};
+BC   = {'PML_8' 'PML_8' 'IMP' 'IMP' 'PEC' 'PML_8'};
 FDTD = SetBoundaryCond( FDTD, BC );
 
 %% Mesh Initialization and CRLH Unit Cell

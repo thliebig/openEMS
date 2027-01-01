@@ -7,7 +7,7 @@
 
  Tested with
   - python 3.14
-  - openEMS v0.37
+  - openEMS v0.37+
 
  (c) 2017-2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -52,7 +52,7 @@ meas_shift  = 5000
 ### Setup FDTD parameters & excitation
 FDTD = openEMS(EndCriteria=1e-4)
 FDTD.SetGaussExcite(f_max/2, f_max/2)
-FDTD.SetBoundaryCond(['PML_8', 'PML_8', 'MUR', 'MUR', 'PEC', 'MUR'])
+FDTD.SetBoundaryCond(['PML_8', 'PML_8', 'IMP', 'IMP', 'PEC', 'IMP'])
 
 ### Setup CSXCAD geometry & mesh
 CSX = ContinuousStructure()

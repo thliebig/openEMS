@@ -9,7 +9,7 @@
 %
 % Tested with
 %  - Octave 11.3
-%  - openEMS v0.37
+%  - openEMS v0.37+
 %
 % (C) 2010-2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -50,17 +50,18 @@ SimBox = [200 200 150];
 
 %% Setup FDTD Parameter & Excitation Function
 %% ------------------------------------------
-%% Configure the broadband Gaussian pulse and the first-order Mur absorbing
-%% boundary conditions. The centre frequency ``f0`` and 20 dB bandwidth ``fc``
-%% should bracket the expected patch resonance so that the full S-parameter
-%% response is captured in a single simulation run. Mur boundaries are chosen
-%% here because the antenna sits well inside the box; switch to PML if you
-%% need stronger absorption for a more compact simulation domain.
+%% Configure the broadband Gaussian pulse and the first-order impedance
+%% (IMP) absorbing boundary conditions. The centre frequency ``f0`` and 20
+%% dB bandwidth ``fc`` should bracket the expected patch resonance so that
+%% the full S-parameter response is captured in a single simulation run.
+%% IMP boundaries are chosen here because the antenna sits well inside the
+%% box; switch to PML if you need stronger absorption for a more compact
+%% simulation domain.
 f0 = 2e9; % center frequency
 fc = 1e9; % 20 dB corner frequency
 FDTD = InitFDTD( 'NrTs', 30000 );
 FDTD = SetGaussExcite( FDTD, f0, fc );
-BC = {'MUR' 'MUR' 'MUR' 'MUR' 'MUR' 'MUR'}; % boundary conditions
+BC = {'IMP' 'IMP' 'IMP' 'IMP' 'IMP' 'IMP'}; % boundary conditions
 FDTD = SetBoundaryCond( FDTD, BC );
 
 %% Setup CSXCAD Geometry & Mesh
@@ -117,7 +118,7 @@ CSX = DefineRectGrid(CSX, unit, mesh);
 CSX = AddDump(CSX,'Hf', 'DumpType', 11, 'Frequency',[2.4e9]);
 CSX = AddBox(CSX,'Hf',10,[-substrate.width -substrate.length -10*substrate.thickness],[substrate.width +substrate.length 10*substrate.thickness]); %assign box
 
-% add a nf2ff calc box; size is 3 cells away from MUR boundary condition
+% add a nf2ff calc box; size is 3 cells away from the IMP boundary condition
 start = [mesh.x(4)     mesh.y(4)     mesh.z(4)];
 stop  = [mesh.x(end-3) mesh.y(end-3) mesh.z(end-3)];
 [CSX nf2ff] = CreateNF2FFBox(CSX, 'nf2ff', start, stop);

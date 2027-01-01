@@ -3,7 +3,7 @@
 %
 % Tested with
 %  - Octave 11.3
-%  - openEMS v0.37
+%  - openEMS v0.37+
 %
 % (C) 2013-2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -88,7 +88,7 @@ mesh_box.resolution = 2;
 %% The air box extends the simulation domain beyond the structure so that
 %% the absorbing boundary conditions operate in free space rather than
 %% inside heterogeneous tissue. A 150 mm margin is sufficient at 298 MHz
-%% to keep reflections from the MUR boundaries below the solver's
+%% to keep reflections from the IMP boundaries below the solver's
 %% convergence threshold before they can reach the coil.
 Air_Box = 150;      % size of the surrounding air box (150mm)
 
@@ -100,7 +100,7 @@ Air_Box = 150;      % size of the surrounding air box (150mm)
 %% disables the default sub-cell material averaging so that every Yee cell
 %% holds a single homogeneous material. That models the tissue boundaries
 %% more coarsely, but it is what the SAR calculation assumes and what
-%% IEC/IEEE 62704-1 requires. MUR first-order absorbing boundaries
+%% IEC/IEEE 62704-1 requires. IMP first-order absorbing boundaries
 %% terminate the domain on all six faces.
 % init FDTD structure
 FDTD = InitFDTD( 'EndCriteria', 1e-4, 'CellConstantMaterial', 1); % constant material per voxel, required for SAR
@@ -111,7 +111,7 @@ fc = 300e6; % 20 dB corner frequency
 FDTD = SetGaussExcite( FDTD, f0, fc );
 
 % setup boundary conditions
-BC = {'MUR' 'MUR' 'MUR' 'MUR' 'MUR' 'MUR'}; % boundary conditions
+BC = {'IMP' 'IMP' 'IMP' 'IMP' 'IMP' 'IMP'}; % boundary conditions
 FDTD = SetBoundaryCond( FDTD, BC );
 
 %% Geometry Initialisation
@@ -256,7 +256,7 @@ CSX = AddBox(CSX,'SAR_xz',0, body_box.start.*[1 0 1], body_box.stop.*[1 0 1]);
 %% Absorbing Boundary Padding
 %% --------------------------
 %% ``AddPML`` inserts ten extra mesh lines at each face of the simulation
-%% domain to host the perfectly matched layer or MUR absorbing boundaries
+%% domain to host the perfectly matched layer or IMP absorbing boundaries
 %% without distorting the interior mesh. These lines are added after mesh
 %% smoothing so that they do not interfere with the automatic grading
 %% applied inside the body region.

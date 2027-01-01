@@ -3,7 +3,7 @@
 %
 % Tested with
 %  - Octave 11.3
-%  - openEMS v0.37
+%  - openEMS v0.37+
 %
 % (C) 2011-2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -32,7 +32,7 @@ f_max = 7e9;
 %% waves; a PEC plane closes the bottom of the mesh (ground plane).
 FDTD = InitFDTD();
 FDTD = SetGaussExcite( FDTD, f_max/2, f_max/2 );
-BC   = {'PML_8' 'PML_8' 'MUR' 'MUR' 'PEC' 'MUR'};
+BC   = {'PML_8' 'PML_8' 'IMP' 'IMP' 'PEC' 'IMP'};
 FDTD = SetBoundaryCond( FDTD, BC );
 
 %% Geometry and Mesh

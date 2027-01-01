@@ -3,7 +3,7 @@
 %
 % Tested with
 %  - Octave 11.3
-%  - openEMS v0.37
+%  - openEMS v0.37+
 %
 % (C) 2017-2026 Thorsten Liebig <thorsten.liebig@gmx.de>
 
@@ -46,11 +46,11 @@ meas_shift = 5000;
 %% --------------------------------------------
 %% A Gaussian pulse centered at f_max/2 with half-bandwidth f_max/2 sweeps
 %% near-DC to 10 GHz in a single simulation run. PML_8 on the ±x port faces
-%% cleanly absorbs guided modes; MUR handles the open lateral and top sides;
+%% cleanly absorbs guided modes; IMP handles the open lateral and top sides;
 %% the PEC bottom is the stripline reference ground.
 FDTD = InitFDTD();
 FDTD = SetGaussExcite( FDTD, f_max/2, f_max/2);
-BC   = {'PML_8' 'PML_8' 'MUR' 'MUR' 'PEC' 'MUR'};
+BC   = {'PML_8' 'PML_8' 'IMP' 'IMP' 'PEC' 'IMP'};
 FDTD = SetBoundaryCond( FDTD, BC );
 
 %% Setup CSXCAD Geometry & Mesh

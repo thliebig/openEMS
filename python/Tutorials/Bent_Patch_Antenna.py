@@ -4,7 +4,7 @@
 
  Tested with
   - python 3.14
-  - openEMS v0.37
+  - openEMS v0.37+
 
  (c) 2016-2023 Thorsten Liebig <thorsten.liebig@gmx.de>
      04-Jan-2026: modified to use matplotlib.pyplot instead of pylab
@@ -57,11 +57,11 @@ SimBox_rad    = 2*100
 SimBox_height = 1.5*200
 
 ### Setup FDTD parameter & excitation function
-FDTD = openEMS(CoordSystem=1, EndCriteria=1e-4) # init a cylindrical FDTD
+FDTD = openEMS(CoordSystem=1, EndCriteria=1e-5) # init a cylindrical FDTD
 f0 = 2e9 # center frequency
 fc = 1e9 # 20 dB corner frequency
 FDTD.SetGaussExcite(f0, fc)
-FDTD.SetBoundaryCond(['MUR', 'MUR', 'MUR', 'MUR', 'MUR', 'MUR']) # boundary conditions
+FDTD.SetBoundaryCond(['IMP', 'IMP', 'IMP', 'IMP', 'IMP', 'IMP']) # boundary conditions
 
 ### Setup the Geometry & Mesh
 # init a cylindrical mesh
@@ -197,7 +197,7 @@ else:
     # --- Second subplot (xy-plane) ---
     ax2 = fig.add_subplot(1, 2, 2, polar=True)
     E_norm_xy = 20.0*np.log10(nf2ff_res_theta90.E_norm/np.max(nf2ff_res_theta90.E_norm)) + 10.0*np.log10(nf2ff_res_theta90.Dmax)
-    
+
     ax2.plot(np.deg2rad(phi), 10**(np.squeeze(E_norm_xy)/20), linewidth=2, label='xy-plane')
     ax2.grid(True)
     ax2.set_xlabel('phi (deg)')

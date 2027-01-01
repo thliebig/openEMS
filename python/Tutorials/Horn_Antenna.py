@@ -89,7 +89,7 @@ print(f'Pin cross-section:      {2*pin_r:.1f} x {2*pin_r:.1f} mm')
 ### FDTD setup
 FDTD = openEMS(EndCriteria=1e-4)
 FDTD.SetGaussExcite(0.5*(f_start+f_stop), 0.5*(f_stop-f_start))
-FDTD.SetBoundaryCond(['PML_8']*6)
+FDTD.SetBoundaryCond(['IMP', 'IMP', 'IMP', 'IMP', 'IMP', 'PML_8'])
 
 ### Geometry and mesh
 CSX = ContinuousStructure()
@@ -101,7 +101,7 @@ max_res   = C0/f_stop/unit/20       # ≈ lambda/20 at highest frequency ≈ 0.8
 
 # Simulation box dimensions: structure edge + lambda/4 air gap + 8-cell PML estimate
 lam0      = C0/f0/unit            # free-space wavelength at f0 [mm]
-bc_offset = 9                     # PML_8 + 1 cell, matches CreateNF2FFBox placement
+bc_offset = 9                     # PML_8 + 1 cell, the same on the IMP sides
 margin    = lam0/2 + bc_offset*max_res   # lambda/2 air gap + PML overhead [mm]
 
 x_max     = horn_ax + margin      # x boundary (same margin used for y)

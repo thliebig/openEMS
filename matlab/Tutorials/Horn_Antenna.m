@@ -64,13 +64,14 @@ aperture.z = cos(max(horn.angle))*horn.length;
 %% FDTD Solver and Excitation Setup
 %% ---------------------------------
 %% Configure the FDTD time-stepper and the broadband Gaussian pulse
-%% excitation. PML absorbing boundaries on all six faces prevent outgoing
-%% waves from reflecting back and corrupting the far-field result. The
-%% Gaussian pulse covers the entire frequency range of interest in a single
-%% simulation run, making wideband characterisation efficient.
+%% excitation. IMP absorbing boundaries on five faces and a PML in front of
+%% the aperture prevent outgoing waves from reflecting back and corrupting
+%% the far-field result. The Gaussian pulse covers the entire frequency
+%% range of interest in a single simulation run, making wideband
+%% characterisation efficient.
 FDTD = InitFDTD('EndCriteria', 1e-4);
 FDTD = SetGaussExcite(FDTD,0.5*(f_start+f_stop),0.5*(f_stop-f_start));
-BC = {'PML_8' 'PML_8' 'PML_8' 'PML_8' 'PML_8' 'PML_8'}; % boundary conditions
+BC = {'IMP' 'IMP' 'IMP' 'IMP' 'IMP' 'PML_8'}; % boundary conditions
 FDTD = SetBoundaryCond( FDTD, BC );
 
 %% CSXCAD Geometry and Mesh Initialization
@@ -170,7 +171,7 @@ CSX = AddBox(CSX,'pin',10,start,stop);
 
 %% Near-Field to Far-Field Transformation Box
 %% -------------------------------------------
-%% Place the NF2FF recording surface a few cells inside the PML boundaries
+%% Place the NF2FF recording surface a few cells inside the boundaries
 %% so that it fully encloses the antenna. Only the fields at f0 are recorded;
 %% without 'Frequency' it is all fields over time, 3 MB become 300 MB.
 start = [mesh.x(9) mesh.y(9) mesh.z(9)];
