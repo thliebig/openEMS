@@ -11,7 +11,7 @@ close all
 clear
 clc
 
-post_proc_only = 1;
+post_proc_only = 0;
 
 close all
 

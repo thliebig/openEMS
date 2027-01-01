@@ -14,7 +14,7 @@ clc
 
 %% FDTD Parameters and Boundary Conditions
 %% -----------------------------------------
-%% Run 100 time steps with a 10 MHz sinusoidal excitation to reach steady
+%% Run 200 time steps with a 10 MHz sinusoidal excitation to reach steady
 %% state quickly. PEC boundaries on ±y model the conducting plates; PMC on
 %% ±x makes the structure periodic in x; Mur ABCs on ±z absorb outgoing waves.
 

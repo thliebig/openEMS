@@ -157,7 +157,7 @@ RunOpenEMS( Sim_Path, Sim_CSX );
 %% -10 dB across 1.9-4.2 GHz confirms good impedance matching of the LWA.
 close all
 f = linspace( f_start, f_stop, 1601 );
-port = calcPort( port, Sim_Path, f, 'RefPlaneShift', feed_length*unit);
+port = calcPort( port, Sim_Path, f, 'RefPlaneShift', feed_length);
 
 s11 = port{1}.uf.ref./ port{1}.uf.inc;
 s21 = port{2}.uf.ref./ port{1}.uf.inc;
