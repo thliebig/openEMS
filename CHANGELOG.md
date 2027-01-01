@@ -323,11 +323,11 @@ to what a user notices, in a few lines; the details belong in the commit.
 - An option of `Run()` stayed on for later runs in the same Python script: after
   `Run(..., no_simulation=True)` the same object never simulated anything, and
   `legacyHDF5Dumps=True` even applied to all other simulations.
-- Python: `CalcNF2FF()` returned the stored far field also after another
-  simulation in the same folder or for another phase center. It is now
-  calculated again unless it is the requested one and the recorded fields are
-  unchanged. Without recorded fields it raises an error, before the directivity
-  was 0. A recording box with a single face works.
+- `CalcNF2FF()` (Python and Matlab/Octave) returned the stored far field also
+  after another simulation in the same folder or for other settings, e.g. the
+  phase center. It is calculated again unless settings and recorded fields are
+  unchanged, and a failure is an error, as is deleting or switching off only
+  some of the recorded faces. A Python recording box with a single face works.
 - Python: `CalcPort()` of a waveguide port takes a list of frequencies, like
   the other ports.
 

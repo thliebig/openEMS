@@ -63,11 +63,26 @@ public:
 
 	void SetVerboseLevel(int level) {m_Verbose=level;}
 
+	//! How a result file relates to what this object would calculate
+	enum ResultState {RESULT_OUTDATED, RESULT_UP_TO_DATE, RESULT_FIELDS_MISSING};
+	//! Compare \a filename, written by Write2HDF5(), with the settings of this object and with the
+	//! recorded \a files which are there. Deleted recordings leave a result usable, but only all of
+	//! them together: with some of them left it is RESULT_FIELDS_MISSING.
+	ResultState CheckResult(const std::string &filename, const std::vector<std::string> &files) const;
+
+	//! Calculate as described by an "nf2ff" element. With the attribute ReadCached the result file is
+	//! kept if it was calculated with the same settings from the same recorded fields.
 	static bool AnalyseXMLNode(TiXmlElement* ti_nf2ff);
 	static bool AnalyseXMLFile(std::string filename);
 
 protected:
+	//! An ID of all settings which go into the result
+	std::string SettingsID() const;
+
 	std::vector<float> m_freq;
+	std::vector<float> m_center;
+	int m_mirrorType[3] = {0,0,0};
+	float m_mirrorPos[3] = {0,0,0};
 	std::vector<float> m_permittivity;
 	std::vector<float> m_permeability;
 	unsigned int m_numTheta;

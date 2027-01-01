@@ -64,5 +64,11 @@ cdef class _nf2ff:
     def Write2HDF5(self, filename):
         return self.thisptr.Write2HDF5(filename.encode('UTF-8'))
 
+    def CheckResult(self, filename, files):
+        """ 'outdated', 'up to date' or 'fields missing', see nf2ff::CheckResult() """
+        cdef vector[string] names = [f.encode('UTF-8') for f in files]
+        state = self.thisptr.CheckResult(filename.encode('UTF-8'), names)
+        return ('outdated', 'up to date', 'fields missing')[state]
+
     def SetVerboseLevel(self, level):
         self.thisptr.SetVerboseLevel(level)

@@ -19,9 +19,12 @@ function nf2ff = CalcNF2FF(nf2ff, Sim_Path, freq, theta, phi, varargin)
 %             !! Make sure the center is never outside of your nf2ff box!!
 %             Definition is the correct coordinate system necessary
 %             --> either Cartesian or cylindrical coordinates
-% - 'Mode':   'Mode', 0 -> read only, if data already exist (default)
+% - 'Mode':   'Mode', 0 -> keep an existing result if it was calculated with the
+%                          same settings from the same recorded fields, else
+%                          calculate (default)
 %             'Mode', 1 -> calculate anyway, overwrite existing
-%             'Mode', 2 -> read only, fail if not existing
+%             'Mode', 2 -> read only, fail if not existing. Only freq, theta and
+%                          phi are compared with the request.
 % - 'Outfile': alternative nf2ff result hdf5 file name
 %              default is: <nf2ff.name>.h5
 % - 'Verbose': set verbose level for the nf2ff calculation 0-2 supported
@@ -96,6 +99,11 @@ nf2ff_xml.phi = phi;
 nf2ff.xml = [Sim_Path '' filesep '' filename '.xml'];
 nf2ff.hdf5 = [Sim_Path '' filesep '' nf2ff_xml.ATTRIBUTE.Outfile];
 
+if (mode==0)
+    % the nf2ff binary knows whether the existing result is still the requested one
+    nf2ff_xml.ATTRIBUTE.ReadCached = 1;
+end
+
 % create nf2ff structure
 struct_2_xml(nf2ff.xml,nf2ff_xml,'nf2ff');
 
@@ -110,7 +118,7 @@ else
     nf2ff_bin = searchBinary('nf2ff.exe',[dir_name filesep '..' filesep], 0);
 end
 
-if ((exist(nf2ff.hdf5,'file') && (mode==0)) || (mode==2))
+if (mode==2)
     disp('CalcNF2FF: Reading nf2ff data only...')
     nf2ff = ReadNF2FF(nf2ff);
 
@@ -130,15 +138,21 @@ try
     end
     if isunix
         % remove LD_LIBRARY_PATH set by matlab
-        system(['export LD_LIBRARY_PATH=; ' nf2ff_bin ' ' filename '.xml']);
+        status = system(['export LD_LIBRARY_PATH=; ' nf2ff_bin ' ' filename '.xml']);
     else
-        system([nf2ff_bin ' ' filename '.xml']);
+        status = system([nf2ff_bin ' ' filename '.xml']);
     end
-    nf2ff.hdf5;
     cd(savePath);
 catch
     cd(savePath);
     error 'CalcNF2FF: failed'
+end
+if (status~=0)
+    msg = 'nf2ff failed, see its messages above';
+    if exist(nf2ff.hdf5,'file')
+        msg = [msg '. ''Mode'', 2 reads the existing result as it is'];
+    end
+    error('openEMS:CalcNF2FF', '%s', msg);
 end
 
 nf2ff = ReadNF2FF(nf2ff);

@@ -24,10 +24,15 @@
 #include "../tools/hdf5_file_writer.h"
 #include <hdf5.h>
 #include <boost/algorithm/string.hpp>
+#include <boost/uuid/uuid.hpp>
+#include <boost/uuid/uuid_generators.hpp>
+#include <boost/uuid/uuid_io.hpp>
+#include <algorithm>
 #include <clocale>
 #include <vector>
 #include <cmath>
 #include <complex>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 
@@ -40,6 +45,7 @@ nf2ff::nf2ff(vector<float> freq, vector<float> theta, vector<float> phi, vector<
 {
 	setlocale(LC_NUMERIC, "en_US.UTF-8");
 	m_freq = freq;
+	m_center = (center.size()==3) ? center : vector<float>(3, 0);
 
 	m_numTheta = theta.size();
 	m_theta = new float[m_numTheta];
@@ -133,6 +139,60 @@ void nf2ff::SetMirror(int type, int dir, float pos)
 		cerr << "Enable mirror of type: "<< type << " in direction: " << dir << " at: " << pos << endl;
 	for (size_t fn=0;fn<m_nf2ff.size();++fn)
 		m_nf2ff.at(fn)->SetMirror(type, dir, pos);
+	// one mirror per direction, as nf2ff_calc keeps it
+	if ((dir>=0) && (dir<3) && ((type==MIRROR_PEC) || (type==MIRROR_PMC)))
+	{
+		m_mirrorType[dir] = type;
+		m_mirrorPos[dir] = pos;
+	}
+}
+
+string nf2ff::SettingsID() const
+{
+	// everything which changes the result: add a new setting here, too
+	string settings;
+	auto add = [&settings](const float* values, size_t num)
+	{
+		settings += to_string(num) + ':';
+		settings.append(reinterpret_cast<const char*>(values), num*sizeof(float));
+	};
+	add(m_freq.data(), m_freq.size());
+	add(m_theta, m_numTheta);
+	add(m_phi, m_numPhi);
+	add(m_center.data(), m_center.size());
+	add(&m_radius, 1);
+	add(m_permittivity.data(), m_permittivity.size());
+	add(m_permeability.data(), m_permeability.size());
+	add(m_mirrorPos, 3);
+	for (int type : m_mirrorType)
+		settings += to_string(type);
+	settings += m_legacy_fmt ? 'L' : 'C';
+
+	boost::uuids::name_generator generator(boost::uuids::uuid{});
+	return boost::uuids::to_string(generator(settings));
+}
+
+nf2ff::ResultState nf2ff::CheckResult(const string &filename, const vector<string> &files) const
+{
+	if (!ifstream(filename).good())
+		return RESULT_OUTDATED;
+
+	HDF5_File_Reader result(filename);
+	vector<string> stored_settings, stored_IDs;
+	if (!result.ReadAttribute("/nf2ff", "SettingsID", stored_settings) || !result.ReadAttribute("/nf2ff", "RecordedDataIDs", stored_IDs))
+		return RESULT_OUTDATED;
+
+	for (const string &file : files)
+	{
+		string id = HDF5_File_Reader(file).ReadDataID();
+		if (id.empty() || (find(stored_IDs.begin(), stored_IDs.end(), id)==stored_IDs.end()))
+			return RESULT_OUTDATED;
+	}
+	// before the settings: a new calculation would miss the deleted faces
+	if (!files.empty() && (files.size()<stored_IDs.size()))
+		return RESULT_FIELDS_MISSING;
+
+	return (stored_settings==vector<string>{SettingsID()}) ? RESULT_UP_TO_DATE : RESULT_OUTDATED;
 }
 
 
@@ -231,6 +291,21 @@ bool nf2ff::AnalyseXMLNode(TiXmlElement* ti_nf2ff)
 	}
 	vector<float> phi = SplitString2Float(ti_phi_text->Value());
 
+	// the recorded files, E and H in turn
+	vector<string> files;
+	for (TiXmlElement* ti_Planes = ti_nf2ff->FirstChildElement("Planes"); ti_Planes!=NULL; ti_Planes = ti_Planes->NextSiblingElement("Planes"))
+	{
+		const char* E_name = ti_Planes->Attribute("E_Field");
+		const char* H_name = ti_Planes->Attribute("H_Field");
+		if ((E_name==NULL) || (H_name==NULL) || (*E_name=='\0') || (*H_name=='\0'))
+		{
+			cerr << "nf2ff::AnalyseXMLNode: Error, invalid plane entry ... " << endl;
+			return false;
+		}
+		files.push_back(E_name);
+		files.push_back(H_name);
+	}
+
 	nf2ff* l_nf2ff = new nf2ff(freq,theta,phi,center,numThreads);
 	l_nf2ff->SetVerboseLevel(Verbose);
 
@@ -269,33 +344,40 @@ bool nf2ff::AnalyseXMLNode(TiXmlElement* ti_nf2ff)
 		ti_Mirror = ti_Mirror->NextSiblingElement("Mirror");
 	}
 
-	TiXmlElement* ti_Planes = ti_nf2ff->FirstChildElement("Planes");
-	string E_name;
-	string H_name;
-	while (ti_Planes!=NULL)
+	int read_cached = 0;
+	if ((ti_nf2ff->QueryIntAttribute("ReadCached",&read_cached) == TIXML_SUCCESS) && read_cached)
 	{
-		E_name = string(ti_Planes->Attribute("E_Field"));
-		H_name = string(ti_Planes->Attribute("H_Field"));
-		if ((!E_name.empty()) && (!H_name.empty()))
+		ResultState state = l_nf2ff->CheckResult(outfile, files);
+		if (state!=RESULT_OUTDATED)
 		{
-			if (l_nf2ff->AnalyseFile(E_name,H_name)==false)
-			{
-				cerr << "nf2ff::AnalyseXMLNode: Error, analysing Plane ... " << endl;
-				delete l_nf2ff;
-				return false;
-			}
+			if (state==RESULT_UP_TO_DATE)
+				cout << "nf2ff: " << outfile << " is up to date, not calculated again" << endl;
+			else
+				cerr << "nf2ff::AnalyseXMLNode: Error, the result is from more recorded fields than given now: run the simulation again, "
+					 << "or, if a face was switched off on purpose, calculate without ReadCached (CalcNF2FF: 'Mode', 1)" << endl;
+			delete l_nf2ff;
+			return state==RESULT_UP_TO_DATE;
 		}
-		else
+	}
+	if (files.empty())
+	{
+		cerr << "nf2ff::AnalyseXMLNode: Error, no recorded fields, run the simulation first" << endl;
+		delete l_nf2ff;
+		return false;
+	}
+
+	for (size_t n=0;n<files.size();n+=2)
+	{
+		if (l_nf2ff->AnalyseFile(files.at(n),files.at(n+1))==false)
 		{
-			cerr << "nf2ff::AnalyseXMLNode: Error, invalid plane entry ... " << endl;
+			cerr << "nf2ff::AnalyseXMLNode: Error, analysing Plane ... " << endl;
 			delete l_nf2ff;
 			return false;
 		}
-		ti_Planes = ti_Planes->NextSiblingElement("Planes");
 	}
-	l_nf2ff->Write2HDF5(outfile);
+	bool ok = l_nf2ff->Write2HDF5(outfile);
 	delete l_nf2ff;
-	return true;
+	return ok;
 }
 
 bool nf2ff::AnalyseXMLFile(string filename)
@@ -724,6 +806,11 @@ bool nf2ff::Write2HDF5(string filename)
 		hdf_file.WriteAttribute("/nf2ff", "Mue_r",buffer,m_permeability.size());
 		delete[] buffer;
 	}
+
+	hdf_file.WriteAttribute("/nf2ff", "Center", m_center);
+
+	// last, a result without it is not complete
+	hdf_file.WriteAttribute("/nf2ff", "SettingsID", vector<string>{SettingsID()});
 
 	return true;
 }

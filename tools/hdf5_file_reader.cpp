@@ -187,21 +187,38 @@ template bool HDF5_File_Reader::ReadAttribute<bool>(std::string grp_name, std::s
 
 std::string HDF5_File_Reader::ReadDataID()
 {
-	hid_t hdf5_file = getFile();
-	if ((hdf5_file<0) || (H5Aexists(hdf5_file, "data_id")<=0))
+	std::vector<std::string> id;
+	if (!ReadAttribute("/", "data_id", id) || (id.size()!=1))
 		return "";
-	std::string id;
-	hid_t attr = H5Aopen(hdf5_file, "data_id", H5P_DEFAULT);
+	return id.front();
+}
+
+bool HDF5_File_Reader::ReadAttribute(std::string grp_name, std::string attr_name, std::vector<std::string> &attr_values)
+{
+	attr_values.clear();
+	hid_t hdf5_file = getFile();
+	if ((hdf5_file<0) || ((grp_name!="/") && (H5Lexists(hdf5_file, grp_name.c_str(), H5P_DEFAULT)<=0))
+			|| (H5Aexists_by_name(hdf5_file, grp_name.c_str(), attr_name.c_str(), H5P_DEFAULT)<=0))
+		return false;
+
+	hid_t attr = H5Aopen_by_name(hdf5_file, grp_name.c_str(), attr_name.c_str(), H5P_DEFAULT, H5P_DEFAULT);
 	hid_t type = H5Aget_type(attr);
-	if ((H5Tget_class(type)==H5T_STRING) && (H5Tis_variable_str(type)==0))
+	bool ok = (H5Tget_class(type)==H5T_STRING) && (H5Tis_variable_str(type)==0);
+	if (ok)
 	{
-		id.resize(H5Tget_size(type));
-		if (H5Aread(attr, type, &id[0])<0)
-			id.clear();
+		size_t length = H5Tget_size(type);
+		size_t num = H5Aget_storage_size(attr)/length;
+		std::string buffer(num*length, '\0');
+		ok = H5Aread(attr, type, &buffer[0])>=0;
+		for (size_t n=0;ok && n<num;++n)
+		{
+			std::string value = buffer.substr(n*length, length);
+			attr_values.push_back(value.substr(0, value.find('\0')));
+		}
 	}
 	H5Tclose(type);
 	H5Aclose(attr);
-	return id;
+	return ok;
 }
 
 bool HDF5_File_Reader::ReadAttribute(std::string grp_name, std::string attr_name, std::vector<float> &attr_values)

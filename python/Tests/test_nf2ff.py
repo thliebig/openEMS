@@ -276,14 +276,24 @@ class TestTransform(unittest.TestCase):
         self.record(names, faces, 2*self.moment)
         np.testing.assert_allclose(self.calc().Prad, 4*first.Prad, rtol=1e-5)
 
-        # the recorded fields are large, and not needed for the stored result: for any other one they are, all of them
-        for name in names:
-            for field in 'EH':
-                os.remove(os.path.join(self.tmp.name, 'nf2ff_{}{}.h5'.format(field, name)))
-                with self.subTest(deleted=field+name):
-                    np.testing.assert_allclose(self.calc().Prad, 4*first.Prad, rtol=1e-5)
-                    with self.assertRaisesRegex(FileNotFoundError, 'fields recorded for "nf2ff"'):
-                        self.calc(theta=[45, 60])
+        # a face less than the stored result is from: only on request
+        stored = self.calc().Prad
+        with self.assertRaisesRegex(FileNotFoundError, 'not all fields recorded for "nf2ff"'):
+            self.calc(directions=[1, 1, 1, 1, 1, 0])
+        self.assertLess(self.calc(directions=[1, 1, 1, 1, 1, 0], read_cached=False).Prad[0], 0.99*stored[0])
+        np.testing.assert_allclose(self.calc().Prad, stored, rtol=1e-5)
+
+        # the recorded fields are large, and not needed for the stored result: but all of them or none
+        paths = [os.path.join(self.tmp.name, 'nf2ff_{}{}.h5'.format(field, name)) for name in names for field in 'EH']
+        os.remove(paths[0])
+        for theta in ((0, 90), [45, 60]):
+            with self.assertRaisesRegex(FileNotFoundError, 'not all fields recorded for "nf2ff"'):
+                self.calc(theta=theta)
+        for path in paths[1:]:
+            os.remove(path)
+        np.testing.assert_allclose(self.calc().Prad, stored, rtol=1e-5)
+        with self.assertRaisesRegex(FileNotFoundError, 'no fields recorded for "nf2ff"'):
+            self.calc(theta=[45, 60])
 
         # fields without an ID, recorded by an older openEMS, can have changed at any time
         for moment in (self.moment, 2*self.moment):

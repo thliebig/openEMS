@@ -30,7 +30,6 @@ if TYPE_CHECKING:
                                 Frequencies, Lines, PathLike, Vec3)
 import h5py
 from openEMS import _nf2ff
-from openEMS import utilities
 from openEMS.utilities import _format
 
 class nf2ff:
@@ -183,8 +182,9 @@ class nf2ff:
         outfile : str, optional
             Result file in `sim_path`, default ``<name>.h5``.
         read_cached : bool, optional
-            Return the result in the file if it is the requested one and the recorded
-            fields are still the same, default True.
+            Return the result in the file if it was calculated with the same settings
+            from the same recorded fields, default True. With False it is calculated
+            from the fields which are there.
         verbose : int, optional
             Verbosity, default 0.
 
@@ -196,7 +196,7 @@ class nf2ff:
         Raises
         ------
         FileNotFoundError
-            If the fields are not recorded in `sim_path`.
+            If the fields are not recorded in `sim_path`, or not all of them any more.
 
         Examples
         --------
@@ -228,38 +228,32 @@ class nf2ff:
         else:
             fn = os.path.join(sim_path,  outfile)
         files = self._RecordedFiles(sim_path)
-        current = [self._DataID(f) for pair in files for f in pair if os.path.exists(f)]
-        try:
-            result = nf2ff_results(fn)
-        except (OSError, KeyError):     # there is none, or it was not completed
-            result = None
-        # the result was calculated from the recorded fields that are (still) there, unless one has no ID
-        stored = [] if result is None or result.recorded is None else list(result.recorded)
-        unchanged = len(stored)>0 and all(i and i in stored for i in current)
-        if not (read_cached and unchanged and self._IsRequested(result, radius)):
-            deleted = unchanged and len(current)<len(stored)
-            if deleted or len(current)==0:
-                raise FileNotFoundError('CalcNF2FF: {} fields recorded for "{}" in "{}", run the simulation first (with the same sim_path)'.format(
-                                        'not all' if deleted else 'no', self.name, os.path.abspath(sim_path)))
-            nfc = _nf2ff._nf2ff(self.freq, np.deg2rad(theta), np.deg2rad(phi), center, verbose=verbose)
 
-            for ny in range(3):
-                nfc.SetMirror(self.mirror[2*ny]  , ny, self.start[ny])
-                nfc.SetMirror(self.mirror[2*ny+1], ny, self.stop[ny])
+        nfc = _nf2ff._nf2ff(self.freq, np.deg2rad(theta), np.deg2rad(phi), center, verbose=verbose)
+        for ny in range(3):
+            nfc.SetMirror(self.mirror[2*ny]  , ny, self.start[ny])
+            nfc.SetMirror(self.mirror[2*ny+1], ny, self.stop[ny])
+        nfc.SetRadius(radius)
 
-            nfc.SetRadius(radius)
+        if read_cached:
+            state = nfc.CheckResult(fn, [f for pair in files for f in pair if os.path.exists(f)])
+            if state=='up to date':
+                return nf2ff_results(fn)
+            if state=='fields missing':
+                raise FileNotFoundError('CalcNF2FF: not all fields recorded for "{}" in "{}" are there any more, run the simulation again, '
+                                        'or, if a face was switched off on purpose, use read_cached=False'.format(
+                                        self.name, os.path.abspath(sim_path)))
+        if not files:
+            raise FileNotFoundError('CalcNF2FF: no fields recorded for "{}" in "{}", run the simulation first (with the same sim_path)'.format(
+                                    self.name, os.path.abspath(sim_path)))
 
-            for fn_e, fn_h in files:
-                if not nfc.AnalyseFile(fn_e, fn_h):
-                    raise RuntimeError('CalcNF2FF: unable to analyse "{}" and "{}"'.format(fn_e, fn_h))
+        for fn_e, fn_h in files:
+            if not nfc.AnalyseFile(fn_e, fn_h):
+                raise RuntimeError('CalcNF2FF: unable to analyse "{}" and "{}"'.format(fn_e, fn_h))
 
-            if not nfc.Write2HDF5(fn):
-                raise RuntimeError('CalcNF2FF: unable to write "{}"'.format(fn))
-            with h5py.File(fn, 'a') as h5_file:
-                h5_file['nf2ff'].attrs['Center'] = center
-                h5_file['nf2ff'].attrs['Mirror'] = self.mirror
-            result = nf2ff_results(fn)
-        return result
+        if not nfc.Write2HDF5(fn):
+            raise RuntimeError('CalcNF2FF: unable to write "{}"'.format(fn))
+        return nf2ff_results(fn)
 
     def _RecordedFiles(self, sim_path):
         """ The E- and H-field file of each recorded face. A face outside of the mesh has none. """
@@ -268,23 +262,6 @@ class nf2ff:
         numbers = [''] if num==1 else ['_{}'.format(n) for n in range(num)]
         files = [[os.path.join(sim_path, '{}{}.h5'.format(name, nr)) for name in (self.e_file, self.h_file)] for nr in numbers]
         return [f for f in files if os.path.exists(f[0]) or os.path.exists(f[1])]
-
-    @staticmethod
-    def _DataID(fn):
-        """ The ID of the data in a file, openEMS changes it with every write. Empty for a file of openEMS v0.37 or older. """
-        try:
-            with h5py.File(fn, 'r') as h5_file:
-                return h5_file.attrs.get('data_id', b'')
-        except OSError:     # not a complete file, AnalyseFile() will say so
-            return b''
-
-    def _IsRequested(self, result, radius):
-        """ Whether the *result* is for these angles, frequencies, ... """
-        return (np.array_equal(result.center, self.center) and np.array_equal(result.mirror, self.mirror)
-                and np.abs((result.r-radius)/radius)<1e-6
-                and utilities.Check_Array_Equal(np.rad2deg(result.theta), self.theta, 1e-4)
-                and utilities.Check_Array_Equal(np.rad2deg(result.phi), self.phi, 1e-4)
-                and utilities.Check_Array_Equal(result.freq, self.freq, 1e-6, relative=True))
 
 class nf2ff_results:
     """
@@ -319,12 +296,7 @@ class nf2ff_results:
     P_rad : list of array
         Per frequency: the radiated power density in W/m^2, over (theta, phi).
     center : array or None
-        Phase center in m, None in a file not written by CalcNF2FF.
-    mirror : array or None
-        Mirroring at the six faces, None in a file not written by CalcNF2FF.
-    recorded : sequence of bytes or None
-        The ``data_id`` of each file with recorded fields, None in a file of openEMS
-        v0.37 or older.
+        Phase center in m, None in a file of openEMS v0.37 or older.
     fn : str
         The file.
     """
@@ -336,8 +308,6 @@ class nf2ff_results:
     Dmax: 'FloatArray'
     Prad: 'FloatArray'
     center: 'Optional[FloatArray]'
-    mirror: 'Optional[FloatArray]'
-    recorded: Optional[Sequence[bytes]]
     E_theta: 'list[ComplexArray]'
     E_phi: 'list[ComplexArray]'
     E_norm: 'list[FloatArray]'
@@ -365,8 +335,6 @@ class nf2ff_results:
             self.Dmax = np.array(data.attrs['Dmax'])
             self.Prad = np.array(data.attrs['Prad'])
             self.center = data.attrs.get('Center')
-            self.mirror = data.attrs.get('Mirror')
-            self.recorded = data.attrs.get('RecordedDataIDs')
 
             THETA, PHI = np.meshgrid(self.theta, self.phi, indexing='ij')
             cos_phi = np.cos(PHI)

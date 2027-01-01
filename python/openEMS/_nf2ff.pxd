@@ -35,6 +35,8 @@ cdef extern from "openEMS/nf2ff.h":
 
         bool Write2HDF5(string filename) nogil
 
+        int CheckResult(string filename, vector[string] files) except +
+
         void SetVerboseLevel(int level)
 
 cdef class _nf2ff:

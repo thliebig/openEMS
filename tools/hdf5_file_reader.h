@@ -85,6 +85,8 @@ public:
 
 	bool ReadAttribute(std::string grp_name, std::string attr_name, std::vector<double> &attr_values);
 	bool ReadAttribute(std::string grp_name, std::string attr_name, std::vector<float> &attr_values);
+	//! Read fixed length strings, false without an error message if there are none
+	bool ReadAttribute(std::string grp_name, std::string attr_name, std::vector<std::string> &attr_values);
 
 	template <typename T>
 	bool ReadAttribute(std::string grp_name, std::string attr_name, T &value, bool silent=false);

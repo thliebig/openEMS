@@ -107,4 +107,21 @@ pass = ts_check('no cross polarization', crosspol <= limit_crosspol, ...
                 'max|E_phi| / max|E_theta| = %.3g (limit %.3g)', ...
                 crosspol, limit_crosspol) && pass;
 
+%% a second call keeps the result, but only if it is the requested one
+cached = {nf2ff, Sim_Path, f_max, theta, phi, 'Outfile', 'nf2ff_cache.h5', 'Verbose', 0};
+first = CalcNF2FF(cached{:});
+written = stat(first.hdf5).mtime;
+pause(1.1);          % the resolution of the file time
+second = CalcNF2FF(cached{:});
+pass = ts_check('the same request keeps the result', stat(second.hdf5).mtime == written, ...
+                'result file written %g s later', stat(second.hdf5).mtime - written) && pass;
+
+% another phase center only turns the phase of the far field
+moved = CalcNF2FF(cached{:}, 'Center', [0 0 lambda/15*drawingunit]);
+turned = max(abs(angle(moved.E_theta{1}(idx,1) ./ first.E_theta{1}(idx,1))));
+pass = ts_check('another center is calculated again', turned > 0.1, ...
+                'the phase changes by %.3g rad', turned) && pass;
+pass = ts_check_rel('the center does not change the magnitude', ...
+                    abs(moved.E_theta{1}(idx,1)), abs(first.E_theta{1}(idx,1)), 1e-4) && pass;
+
 pass = ts_finish(opt, mfilename, pass, Sim_Path);
