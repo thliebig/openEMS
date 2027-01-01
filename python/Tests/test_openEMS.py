@@ -256,6 +256,21 @@ class Test_ExcitationMaxFreq(unittest.TestCase):
 
 
 class Test_InvalidSettings(unittest.TestCase):
+    def test_over_sampling_of_one_from_xml(self):
+        # 1 was taken for no setting, so the default of 4 samples was used
+        with tempfile.TemporaryDirectory() as path:
+            fn = os.path.join(path, 'setup.xml')
+            FDTD = openEMS(OverSampling=1)
+            FDTD.SetGaussExcite(1e9, 0.5e9)
+            CSX = ContinuousStructure()    # deleted with its openEMS
+            for direction in 'xyz':
+                CSX.GetGrid().SetLines(direction, np.arange(0, 0.05, 0.005))
+            FDTD.SetCSX(CSX)
+            self.assertTrue(FDTD.Write2XML(fn))
+            FDTD = openEMS()
+            self.assertTrue(FDTD.ReadFromXML(fn))
+            self.assertIn('OverSampling=1', repr(FDTD))
+
     def test_over_sampling_of_a_box_below_one(self):
         # a model can say so, it divided by zero in the setup
         cwd = os.getcwd()

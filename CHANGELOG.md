@@ -330,6 +330,9 @@ to what a user notices, in a few lines; the details belong in the commit.
   some of the recorded faces. A Python recording box with a single face works.
 - Python: `CalcPort()` of a waveguide port takes a list of frequencies, like
   the other ports.
+- An `OverSampling` of 1 in a model file, e.g. from
+  `InitFDTD(..., 'OverSampling', 1)`, was ignored and 4 was used. Probes and
+  dumps of such a model have four times fewer samples now.
 
 ### Build
 

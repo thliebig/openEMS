@@ -1040,8 +1040,7 @@ bool openEMS::Parse_XML_FDTDSetup(TiXmlElement* FDTD_Opts)
 
 	ihelp = 0;
 	FDTD_Opts->QueryIntAttribute("OverSampling",&ihelp);
-	if (ihelp>1)
-		this->SetOverSampling(ihelp);
+	this->SetOverSampling(ihelp);
 
 	// check for cell constant material averaging
 	if (FDTD_Opts->QueryIntAttribute("CellConstantMaterial",&ihelp)==TIXML_SUCCESS)
