@@ -140,6 +140,7 @@ to what a user notices, in a few lines; the details belong in the commit.
 
 ### Fixed
 
+- Models with more than 2^32 cells got the materials of their cells mixed up.
 - Python: `CalcPort()` with both `ref_impedance` and `ref_plane_shift` moved the
   reference plane with the wrong line impedance, which gave wrong S-parameters,
   e.g. in the CRLH extraction tutorial.

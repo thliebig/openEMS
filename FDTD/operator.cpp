@@ -2312,7 +2312,7 @@ const std::vector<CSPrimitives*>& PrimitiveLookup::Near(const unsigned int pos[3
 
 void Operator::Calc_EC_Range(unsigned int xStart, unsigned int xStop, EC_Table* table)
 {
-	unsigned int ipos;
+	size_t ipos;
 	unsigned int pos[3];
 	double inEC[4];
 	EC_Table::Entry entry;
