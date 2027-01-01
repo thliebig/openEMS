@@ -18,6 +18,11 @@
 #ifndef OPENEMS_GLOBAL_H
 #define OPENEMS_GLOBAL_H
 
+#ifdef _MSC_VER
+// members of exported classes are of types of the standard library
+#pragma warning(disable:4251)
+#endif
+
 #if defined(_WIN32)
 	#ifdef BUILD_OPENEMS_LIB
 	#define OPENEMS_EXPORT __declspec(dllexport)

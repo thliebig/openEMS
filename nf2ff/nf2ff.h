@@ -23,6 +23,11 @@
 #include <complex>
 #include <string>
 
+#ifdef _MSC_VER
+// members of exported classes are of types of the standard library
+#pragma warning(disable:4251)
+#endif
+
 #if defined(_WIN32)
 	#ifdef BUILD_NF2FF_LIB
 	#define NF2FF_EXPORT __declspec(dllexport)

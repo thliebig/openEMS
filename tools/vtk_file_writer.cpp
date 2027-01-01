@@ -15,8 +15,6 @@
 *	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-using namespace std;
-
 #include "vtk_file_writer.h"
 
 #include <cmath>
@@ -26,6 +24,8 @@ using namespace std;
 #include <sstream>
 
 #include <zlib.h>
+
+using namespace std;
 
 namespace
 {

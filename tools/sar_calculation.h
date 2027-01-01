@@ -25,6 +25,11 @@
 #include "arraylib/array_ijk.h"
 #include "arraylib/array_nijk.h"
 
+#ifdef _MSC_VER
+// members of exported classes are of types of the standard library
+#pragma warning(disable:4251)
+#endif
+
 #if defined(_WIN32)
 	#ifdef BUILD_OPENEMS_LIB
 	#define SAR_EXPORT __declspec(dllexport)

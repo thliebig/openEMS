@@ -326,7 +326,7 @@ static unsigned int CacheInstancesSysfs(int level, size_t& bytes)
 		bytes = smallest;
 	return distinct.size();
 }
-#else
+#elif !defined(_WIN32) && !defined(__APPLE__)
 static unsigned int CacheInstancesSysfs(int, size_t&) {return 1;}
 #endif
 

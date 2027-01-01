@@ -356,6 +356,7 @@ to what a user notices, in a few lines; the details belong in the commit.
   along.
 - With vcpkg (Windows), only the Boost libraries openEMS uses are built
   instead of all of Boost, which is much faster.
+- Builds without warnings with GCC, Clang and MSVC.
 
 ### Upgrade notes
 

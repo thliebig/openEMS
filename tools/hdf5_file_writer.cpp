@@ -15,8 +15,6 @@
 *	along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-using namespace std;
-
 #include "hdf5_file_writer.h"
 #include <boost/algorithm/string.hpp>
 #include <boost/uuid/uuid.hpp>
@@ -28,6 +26,8 @@ using namespace std;
 #include <iostream>
 #include <iomanip>
 #include "hdf5_file_reader.h"
+
+using namespace std;
 
 HDF5_File_Writer::HDF5_File_Writer(string filename)
 {

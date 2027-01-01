@@ -79,6 +79,15 @@ ENDIF()
 
 ADD_DEFINITIONS(-DGIT_VERSION=\"${VERSION}\")
 
+# getenv() and other standard functions are called unsafe, also by clang on Windows
+IF(WIN32)
+  ADD_DEFINITIONS( -D_CRT_SECURE_NO_WARNINGS )
+ENDIF()
+IF(MSVC)
+  # conversions to a narrower type, which GCC and Clang do not report either
+  SET(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /wd4244 /wd4267 /wd4305")
+ENDIF()
+
 #
 # Set up RPATH for the project
 #
@@ -264,6 +273,10 @@ IF(ENABLE_HIP AND OPENEMS_HIP_AS_CUDA)
   set(CMAKE_CUDA_STANDARD 17)
   # the same rounding as the HIP flags below give on the other systems
   set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --fmad=false")
+  if(MSVC)
+    # nvcc does not pass the C++ flags on to the host compiler
+    set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} -Xcompiler=/wd4244 -Xcompiler=/wd4267 -Xcompiler=/wd4305")
+  endif()
   IF(ENABLE_FLUSH_TO_ZERO)
     set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --ftz=true")
   ENDIF()

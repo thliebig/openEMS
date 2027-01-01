@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include "sar_calculation.h"
 #include "cfloat"
 #include "useful.h"
@@ -761,7 +762,7 @@ int SAR_Calculation::FindFittingCubicalMass(unsigned int pos[3], float box_size,
 	bool voxel_valid;
 	double tol_mass = m_massTolerance*m_avg_mass;
 	float min_size = 0;
-	float max_size = 1e99;
+	float max_size = std::numeric_limits<float>::infinity();
 
 	//iterate over cubical sizes to find fitting volume to mass
 	while (mass_iterations<m_maxMassIterations)

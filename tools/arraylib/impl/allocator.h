@@ -68,7 +68,7 @@ public:
 		else
 			// POSIX says alignment must be a power of 2.
 			// TODO: replace with std::bit_ceil(sizeof(T)) when upgrading to C++20.
-			alignment = 1 << (size_t) std::ceil(std::log2(sizeof(T)));
+			alignment = size_t(1) << (size_t) std::ceil(std::log2(sizeof(T)));
 
 		T* buf;
 #ifdef _WIN32

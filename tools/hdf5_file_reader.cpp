@@ -356,7 +356,7 @@ bool HDF5_File_Reader::ReadDataSet(std::string ds_name, hsize_t &nDim, hsize_t* 
 }
 
 template <typename T>
-bool HDF5_File_Reader::ReadDataSet(std::string ds_name, hsize_t &nDim, hsize_t* &dims, T* &data)
+bool HDF5_File_Reader::ReadDataSet(std::string, hsize_t &, hsize_t* &, T* &)
 {
 	return false;
 }
