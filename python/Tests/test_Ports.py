@@ -983,6 +983,22 @@ class Test_CalcPort_ShiftedPlane(unittest.TestCase):
             np.testing.assert_allclose(port.if_tot, i_f)
             np.testing.assert_allclose(port.uf_inc, 0.5*(uf + 50*i_f))
 
+    def test_the_waves_move_along_the_measured_line(self):
+        # its propagation constant is complex, the imaginary part is its loss
+        with tempfile.TemporaryDirectory() as sim_path:
+            csx = _make_csx_tl()
+            port = MSLPort(csx, 1, csx.AddMetal('m'), [0, -3, 2.5], [100, 3, 0], 'x', 'z', excite=1)
+            rng = np.random.RandomState(1)
+            for name in port.U_filenames + port.I_filenames:
+                np.savetxt(os.path.join(sim_path, name), np.column_stack([1e-12*np.arange(20), rng.rand(20)]))
+            port.CalcPort(sim_path, [1e9, 2e9])
+            self.assertTrue(np.all(np.imag(port.beta) != 0))
+            inc, ref = port.uf_inc, port.uf_ref
+            port.CalcPort(sim_path, [1e9, 2e9], ref_plane_shift=30)
+            phase = port.beta*(30 - port.measplane_shift)*1e-3
+            np.testing.assert_allclose(port.uf_inc, inc*np.exp(-1j*phase))
+            np.testing.assert_allclose(port.uf_ref, ref*np.exp(1j*phase))
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -134,7 +134,7 @@ ZL = sqrt(Et .* dEt ./ (Ht .* dHt));
 %     port.ZL = Z0/2/pi/ref_index*log(port.r_o/port.r_i);
 % end
 
-% reference plane shift (lossless)
+% reference plane shift along the measured line, its attenuation included
 if ~isnan(ref_shift)
     ref_shift = ref_shift * port.LengthScale;
     % shift to the beginning of MSL
@@ -142,7 +142,7 @@ if ~isnan(ref_shift)
     ref_shift = ref_shift * port.drawingunit;
 
     % store the shifted frequency domain waveforms
-    phase = real(beta)*ref_shift;
+    phase = beta*ref_shift;
     U.FD{1}.val = u_f .* cos(-phase) + 1i * i_f.*ZL .* sin(-phase);
     I.FD{1}.val = i_f .* cos(-phase) + 1i * u_f./ZL .* sin(-phase);
 

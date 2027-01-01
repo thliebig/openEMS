@@ -143,6 +143,9 @@ to what a user notices, in a few lines; the details belong in the commit.
 - Python: `CalcPort()` with both `ref_impedance` and `ref_plane_shift` moved the
   reference plane with the wrong line impedance, which gave wrong S-parameters,
   e.g. in the CRLH extraction tutorial.
+- Moving the reference plane (`ref_plane_shift`, Matlab `'RefPlaneShift'`) of a
+  transmission line port left out the attenuation of the line, which gave wrong
+  S-parameters of a lossy one.
 - An over sampling of 0, from Octave/Matlab, a model file or `AddDump()` and
   `AddProbe()` (`over_sampling=0`), crashed the setup. It sets nothing now.
 - Python: a numpy number as port resistance or reference impedance left the

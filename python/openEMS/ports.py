@@ -323,8 +323,8 @@ class Port(object):
         ref_plane_shift : float, optional
             Move the reference plane to this distance from the port's `start`, in
             drawing units. Transmission line and waveguide ports only; by default it is
-            the measurement plane. Moves the results over frequency, not the time
-            signals.
+            the measurement plane. The line is taken as measured, its attenuation
+            included. Moves the results over frequency, not the time signals.
         signal_type : {'pulse', 'periodic'}, optional
             'pulse' (default) for a signal that has decayed, 'periodic' for a steady
             state, e.g. a sine excitation.
@@ -354,7 +354,7 @@ class Port(object):
             if self.measplane_shift:
                 shift -= self.measplane_shift
             shift *= self.CSX.GetGrid().GetDeltaUnit()
-            phase = np.real(self.beta)*shift
+            phase = self.beta*shift    # complex on a measured line: its loss moves along
             uf_tot = self.uf_tot * np.cos(-phase) + 1j * self.if_tot * self.Z_ref * np.sin(-phase)
             if_tot = self.if_tot * np.cos(-phase) + 1j * self.uf_tot / self.Z_ref * np.sin(-phase)
             self.uf_tot = uf_tot
