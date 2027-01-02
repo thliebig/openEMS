@@ -1,0 +1,35 @@
+# The package openEMS-rocm-runtime: the HIP runtime of ROCm for the AMD GPU
+# plugin of the openEMS wheels, apart from them because of its size and because
+# it changes only with ROCm.
+#
+# The version is the ROCm version: it is the one the plugin is built with (the
+# openEMS wheel requires it, ../python/bootstrap/wheel_dependencies.py) and
+# whose libraries go in here. A release on PyPI cannot be replaced: to publish
+# changed contents of the same ROCm, append .post1, .post2, ...
+#
+# Needs the ROCm to take the libraries from:
+#   SKBUILD_CMAKE_DEFINE="ROCM_ROOT=<path>" pip wheel rocm-runtime/
+
+[build-system]
+requires = ["scikit-build-core >= 0.11, < 2"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "openEMS-rocm-runtime"
+version = "10.0.0"
+description = "AMD's HIP runtime (ROCm) for the GPU engine of openEMS"
+readme = "README.md"
+license = "MIT AND NCSA AND Apache-2.0 WITH LLVM-exception AND LGPL-2.1-only AND (LGPL-3.0-or-later OR GPL-2.0-or-later) AND Zlib AND BSD-3-Clause AND bzip2-1.0.6 AND 0BSD"
+requires-python = ">=3.10"
+authors = [
+    {name = "Thorsten Liebig", email = "Thorsten.Liebig@gmx.de"}
+]
+
+[project.urls]
+Homepage = "https://openems.de"
+Repository = "https://github.com/thliebig/openEMS.git"
+
+[tool.scikit-build]
+# no Python extension: one wheel for all Python versions
+wheel.py-api = "py3"
+wheel.packages = ["openEMS_rocm"]

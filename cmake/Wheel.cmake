@@ -14,11 +14,27 @@ else()
 endif()
 set(_csxcad "../CSXCAD/lib") # from the package directory
 set(_python ${CMAKE_CURRENT_SOURCE_DIR}/python)
+# libopenEMS and libCSXCAD are loaded when a plugin is; the RPATH finds the HIP
+# runtime of the package openEMS-rocm-runtime, and serves ldd and the repair tools
+set(_plugin_rpath
+  "${_origin}/../..;${_origin}/../../../../openEMS_rocm/lib;${_origin}/../../../${_csxcad}")
 
-# no versions in the file names: a wheel has no symbolic links, each would be a copy
+# no versions in the file names: a wheel has no symbolic links, each would be a
+# copy. Also in the build of the plugin only, which links libopenEMS by its name.
 foreach(_target openEMS nf2ff)
   set_property(TARGET ${_target} PROPERTY VERSION)
   set_property(TARGET ${_target} PROPERTY SOVERSION)
+endforeach()
+
+# The build of the AMD plugin only, within a wheel build (below): the library is
+# taken from the build tree
+if(OPENEMS_WHEEL_PLUGIN_ONLY)
+  set_target_properties(${HIP_TARGET} PROPERTIES
+    INSTALL_RPATH "${_plugin_rpath}" BUILD_WITH_INSTALL_RPATH ON)
+  return()
+endif()
+
+foreach(_target openEMS nf2ff)
   set_target_properties(${_target} PROPERTIES
     INSTALL_RPATH "${_origin};${_origin}/../${_csxcad}")
   if(APPLE)
@@ -33,11 +49,8 @@ foreach(_target openEMS_bin nf2ff_bin sar_bin)
   install(TARGETS ${_target} RUNTIME DESTINATION openEMS/bin COMPONENT openEMS_wheel)
 endforeach()
 
-# libopenEMS and libCSXCAD are loaded when a plugin is; the RPATH is for ldd
-# and the wheel repair tools
 if(TARGET openEMS_gpu_hip_amd OR TARGET openEMS_gpu_hip_nvidia)
-  set_target_properties(${HIP_TARGET} PROPERTIES
-    INSTALL_RPATH "${_origin}/../..;${_origin}/../../../${_csxcad}")
+  set_target_properties(${HIP_TARGET} PROPERTIES INSTALL_RPATH "${_plugin_rpath}")
   install(TARGETS ${HIP_TARGET} LIBRARY DESTINATION openEMS/lib/openEMS/plugins
           COMPONENT openEMS_wheel)
 endif()
@@ -81,3 +94,57 @@ install(DIRECTORY ${_python}/openEMS/ DESTINATION openEMS COMPONENT openEMS_whee
         # written by setup.py in the usual build
         PATTERN "__fallback_version__.py" EXCLUDE)
 install(DIRECTORY resources/ DESTINATION openEMS/resources COMPONENT openEMS_wheel)
+
+# AMD GPUs: the plugin is the one of this build, or, where that one is for NVIDIA
+# (HIP as CUDA) or has none, that of a second build with ROCm's clang. The HIP
+# runtime comes with the package openEMS-rocm-runtime (rocm-runtime/), which the
+# wheel then requires (python/bootstrap/wheel_dependencies.py): it reads the same
+# environment variable.
+set(OPENEMS_WHEEL_ROCM_ROOT "$ENV{OPENEMS_WHEEL_ROCM_ROOT}" CACHE PATH
+  "ROCm the AMD GPU plugin of the wheel is built with; empty: no second build")
+if(NOT OPENEMS_WHEEL_ROCM_ROOT)
+  return()
+endif()
+set(_rocm ${OPENEMS_WHEEL_ROCM_ROOT})
+
+if(NOT TARGET openEMS_gpu_hip_amd)
+  include(ExternalProject)
+  set(_clang ${_rocm}/lib/llvm/bin/clang++)
+  set(_args
+    -DOPENEMS_WHEEL=ON -DOPENEMS_WHEEL_PLUGIN_ONLY=ON
+    -DPython_EXECUTABLE=${Python_EXECUTABLE}
+    -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+    -DOPENEMS_GPU_BUILD_ID=${OPENEMS_GPU_BUILD_ID}
+    -DENABLE_HIP=ON -DOPENEMS_HIP_AS_CUDA=OFF -DENABLE_SYCL=OFF
+    -DROCM_PATH=${_rocm}
+    -DCMAKE_HIP_COMPILER=${_clang}
+    -DCMAKE_HIP_COMPILER_ROCM_ROOT=${_rocm})
+  # how the dependencies of this build were found
+  foreach(_var CMAKE_PREFIX_PATH HDF5_USE_STATIC_LIBRARIES ZLIB_USE_STATIC_LIBS
+          Boost_USE_STATIC_LIBS CMAKE_HIP_ARCHITECTURES)
+    if(DEFINED ${_var})
+      string(REPLACE ";" "|" _value "${${_var}}")
+      list(APPEND _args "-D${_var}=${_value}")
+    endif()
+  endforeach()
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # ROCm's clang takes the newest GCC it finds, which need not be the one with
+    # the C++ headers
+    execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-libgcc-file-name
+      OUTPUT_VARIABLE _libgcc OUTPUT_STRIP_TRAILING_WHITESPACE)
+    get_filename_component(_gcc_dir "${_libgcc}" DIRECTORY)
+    list(APPEND _args -DCMAKE_HIP_FLAGS=--gcc-install-dir=${_gcc_dir})
+  endif()
+  set(_plugin ${CMAKE_CURRENT_BINARY_DIR}/hip-amd/plugins/openEMS_gpu_hip_amd.so)
+  ExternalProject_Add(openEMS_wheel_hip_amd
+    SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}
+    BINARY_DIR ${CMAKE_CURRENT_BINARY_DIR}/hip-amd
+    LIST_SEPARATOR |
+    CMAKE_ARGS ${_args}
+    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target openEMS_gpu_hip_amd
+    BUILD_ALWAYS ON
+    BUILD_BYPRODUCTS ${_plugin}
+    INSTALL_COMMAND "")
+  install(PROGRAMS ${_plugin} DESTINATION openEMS/lib/openEMS/plugins
+          COMPONENT openEMS_wheel)
+endif()

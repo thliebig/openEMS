@@ -10,7 +10,7 @@ requires = [
     "cython >= 3.0",
     "setuptools-scm >= 8",
     # the headers and libraries to build against; the wheel requires the very
-    # version found here (python/bootstrap/csxcad_pin.py)
+    # version found here (python/bootstrap/wheel_dependencies.py)
     "CSXCAD",
 ]
 build-backend = "scikit_build_core.build"
@@ -73,11 +73,12 @@ sdist.exclude = [
     "python/build/",
     "python/openEMS.egg-info/",
     "python/openEMS/*.cpp",
+    "rocm-runtime/build/",
     "localConfig.cmake",
 ]
 
 metadata.version.provider = "scikit_build_core.metadata.setuptools_scm"
-metadata.dependencies.provider = "csxcad_pin"
+metadata.dependencies.provider = "wheel_dependencies"
 metadata.dependencies.provider-path = "python/bootstrap"
 
 [tool.scikit-build.cmake.define]
