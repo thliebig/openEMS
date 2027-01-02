@@ -121,8 +121,8 @@ bool Operator_Ext_Impedance_ABC::BuildExtension()
 		const double G = sheet->GetConductivity()*sheet->GetThickness();
 		if ((prim->GetDimension()!=2) || !(G>0))
 			return INFINITY;
-		// the part of the cell that it covers, on each side of the edge
-		const double lo = m_Op->GetDiscLine(u, p[u]-1, true), line = coord[u], hi = m_Op->GetDiscLine(u, p[u], true);
+		// the part of the cell that it covers, on each side of the edge. GetYeeCoords() may have moved the angle by 2 pi
+		const double lo = m_Op->GetDiscLine(u, p[u]-1, true), line = m_Op->GetDiscLine(u, p[u]), hi = m_Op->GetDiscLine(u, p[u], true);
 		double part = 0;
 		for (double side : {lo, hi})
 		{

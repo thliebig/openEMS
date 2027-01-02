@@ -819,6 +819,19 @@ class Test_ImpedanceBoundary(unittest.TestCase):
         self.assertGreater(np.abs(free).max(), 0)
         np.testing.assert_allclose(film, 2/3*free, atol=2e-2*np.abs(free).max())
 
+    def test_film_on_the_wall_of_a_closed_cylinder(self):
+        # nothing depends on the angle here, also not where the alpha mesh starts and ends
+        def build(csx):
+            csx.AddConductingSheet('film', conductivity=1/50/1e-6, thickness=1e-6).AddBox([5, 0, 0], [10, 2*np.pi, 0])
+            csx.AddExcitation('exc', exc_type=0, exc_val=[1, 0, 0]).AddBox([5, 0, 5], [10, 2*np.pi, 5])
+            for name, a in (('seam', 0), ('beside', np.pi/8), ('opposite', np.pi)):
+                csx.AddProbe(name, p_type=0).AddBox([5, a, 0], [10, a, 0])
+        u = self._run(['PEC']*4 + ['IMP', 'PEC'], [np.arange(5, 11.), np.arange(17)*np.pi/8, np.arange(11.)], build, CoordSystem=1, NrTS=500)
+        peak = np.abs(u['opposite']).max()
+        self.assertGreater(peak, 0)
+        for name in ('seam', 'beside'):
+            np.testing.assert_allclose(u[name], u['opposite'], atol=1e-4*peak, err_msg=name)
+
     def test_beside_a_magnetic_wall(self):
         # a plane wave has the same voltage next to it as in the middle
         for wall in (0, 30):
