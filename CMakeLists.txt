@@ -111,6 +111,13 @@ endif()
 # Set locations of extra CMake modules
 SET(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${openEMS_SOURCE_DIR}/cmake/Modules/")
 
+# The self-contained Python package (pyproject.toml in this directory, for
+# wheels), built against the CSXCAD wheel
+option(OPENEMS_WHEEL "Build the self-contained Python package" OFF)
+if(OPENEMS_WHEEL)
+  include(cmake/WheelDeps.cmake)
+endif()
+
 # fparser
 # $ cmake -D FPARSER_ROOT_DIR=~/opt/openEMS .
 # SET(FPARSER_ROOT_DIR ~/opt/openEMS)
@@ -691,6 +698,10 @@ INSTALL(FILES ${PUB_HEADERS} DESTINATION include/openEMS)
 INSTALL( DIRECTORY matlab DESTINATION share/openEMS )
 INSTALL( DIRECTORY python/Tutorials DESTINATION share/openEMS/python )
 INSTALL( DIRECTORY resources DESTINATION share/openEMS )
+
+if(OPENEMS_WHEEL)
+  include(cmake/Wheel.cmake)
+endif()
 
 # C++ unit tests. Off by default: they are of no use to somebody installing
 # openEMS, and building them needs nothing the library does not need anyway.

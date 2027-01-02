@@ -1,0 +1,87 @@
+# The self-contained Python package, for the wheels on PyPI: builds libopenEMS,
+# libnf2ff, the programs, the GPU plugins and the Python modules into the
+# package, against the CSXCAD wheel. To build the Python interface against an
+# installed openEMS (update_openEMS.sh, the source build), use
+# python/pyproject.toml instead. Keep [project] in sync with that one.
+
+[build-system]
+requires = [
+    "scikit-build-core >= 0.11, < 2",
+    "cython >= 3.0",
+    "setuptools-scm >= 8",
+    # the headers and libraries to build against; the wheel requires the very
+    # version found here (python/bootstrap/csxcad_pin.py)
+    "CSXCAD",
+]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "openEMS"
+dynamic = ["version", "dependencies"]
+description = "Python interface of the openEMS electromagnetic field solver (FDTD)"
+readme = "python/PYPI.md"
+license = "GPL-3.0-or-later"
+license-files = [
+    "COPYING",
+    # linked statically into the wheels
+    "third_party/licenses/hdf5-LICENSE.txt",
+    "third_party/licenses/zlib-LICENSE.txt",
+    "third_party/licenses/boost-LICENSE_1_0.txt",
+]
+requires-python = ">=3.10"
+authors = [
+    {name = "Thorsten Liebig", email = "Thorsten.Liebig@gmx.de"}
+]
+maintainers = [
+    {name = "Thorsten Liebig", email = "Thorsten.Liebig@gmx.de"}
+]
+classifiers = [
+    'Development Status :: 3 - Alpha',
+    'Intended Audience :: Developers',
+    'Intended Audience :: Information Technology',
+    'Intended Audience :: Science/Research',
+    'Programming Language :: Python',
+    'Topic :: Scientific/Engineering :: Physics',
+    'Topic :: Scientific/Engineering :: Electronic Design Automation (EDA)',
+    'Topic :: Software Development :: Libraries :: Python Modules',
+    'Operating System :: POSIX',
+    'Operating System :: MacOS',
+]
+
+[project.urls]
+Homepage = "https://openems.de"
+Documentation = "https://docs.openems.de"
+Repository = "https://github.com/thliebig/openEMS.git"
+"Bug Tracker" = "https://github.com/thliebig/openEMS/issues"
+Changelog = "https://github.com/thliebig/openEMS/blob/master/CHANGELOG.md"
+
+[project.scripts]
+openEMS = "openEMS._programs:openEMS"
+nf2ff = "openEMS._programs:nf2ff"
+
+[tool.scikit-build]
+minimum-version = "0.11"
+# for the provider of the dependencies in python/bootstrap
+experimental = true
+cmake.version = ">=3.18"
+cmake.build-type = "Release"
+# CMake installs the whole package (cmake/Wheel.cmake)
+wheel.packages = []
+install.components = ["openEMS_wheel"]
+sdist.exclude = [
+    "build/",
+    "python/build/",
+    "python/openEMS.egg-info/",
+    "python/openEMS/*.cpp",
+    "localConfig.cmake",
+]
+
+metadata.version.provider = "scikit_build_core.metadata.setuptools_scm"
+metadata.dependencies.provider = "csxcad_pin"
+metadata.dependencies.provider-path = "python/bootstrap"
+
+[tool.scikit-build.cmake.define]
+OPENEMS_WHEEL = "ON"
+
+[tool.setuptools_scm]
+version_scheme = "no-guess-dev"
