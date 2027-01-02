@@ -223,7 +223,6 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 
 	float w_stop = m_f_max*2*PI;
 	float Omega_max=0;
-	float G,L1,L2,R1,R2,Lmin;
 	float G0, w0;
 	float wtl; //width to length factor
 	float factor=1;
@@ -276,33 +275,36 @@ bool Operator_Ext_ConductingSheet::BuildExtension()
 				if (!isSheet(n, t_dir, tpos))
 					factor = 2;
 
-				L1 = l1[optParaPos]/G0/w0*factor;
-				L2 = l2[optParaPos]/G0/w0*factor;
-				R1 = r1[optParaPos]/G0*factor;
-				R2 = r2[optParaPos]/G0*factor;
-				G = G0*g[optParaPos]/factor;
+				const double scale = factor*wtl/G0;
+				const double L[2] = {l1[optParaPos]*scale/w0, l2[optParaPos]*scale/w0};
+				const double R[2] = {r1[optParaPos]*scale, r2[optParaPos]*scale};
+				double G = g[optParaPos]/scale;
 
-				L1*=wtl;
-				L2*=wtl;
-				R1*=wtl;
-				R2*=wtl;
-				G/=wtl;
-
-				Lmin = L1;
-				if (L2<L1)
-					Lmin = L2;
-				// not below what the edge needs without the sheet: its capacitance keeps the timestep stable
+				// a branch that is a resistor within the timestep (thin films) is a part of G. The other ones need their
+				// capacitance on top of that of the edge: their explicit update is stable with it
+				bool branch[2];
+				double sumInvL = 0;
+				for (int o=0; o<2; ++o)
+				{
+					branch[o] = (R[o]*dT <= 2*L[o]);
+					if (branch[o])
+						sumInvL += 1/L[o];
+					else
+						G += 1/R[o];
+				}
 				FDTD_FLOAT C_edge, G_edge;
 				m_Op->GetECPair(0, n, pos, C_edge, G_edge);
-				const double C_branches = dT*dT/4.0*(1/L1 + 1/L2);
-				const double ec[4] = {std::max<double>(dT*dT/4.0*16.0/Lmin, C_edge) + C_branches, G, 0, 0};
+				const double ec[4] = {C_edge + dT*dT/4.0*sumInvL, G, 0, 0};
 				m_Op->SetEC(n, pos, (1u<<Operator::EC_CAP) | (1u<<Operator::EC_CON), ec);
 				m_Op->Calc_ECVoltagePos(n,pos);
 
-				v_int_ADE[0][n][i]=(2.0*L1-dT*R1)/(2.0*L1+dT*R1);
-				v_ext_ADE[0][n][i]=dT/(L1+dT*R1/2.0)*m_Op->GetVI(n,pos[0],pos[1],pos[2]);
-				v_int_ADE[1][n][i]=(2.0*L2-dT*R2)/(2.0*L2+dT*R2);
-				v_ext_ADE[1][n][i]=dT/(L2+dT*R2/2.0)*m_Op->GetVI(n,pos[0],pos[1],pos[2]);
+				for (int o=0; o<2; ++o)
+				{
+					if (!branch[o])
+						continue;
+					v_int_ADE[o][n][i] = (2.0*L[o]-dT*R[o])/(2.0*L[o]+dT*R[o]);
+					v_ext_ADE[o][n][i] = dT/(L[o]+dT*R[o]/2.0)*m_Op->GetVI(n,pos[0],pos[1],pos[2]);
+				}
 			}
 		}
 	}
