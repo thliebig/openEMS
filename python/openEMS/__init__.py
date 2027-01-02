@@ -51,19 +51,30 @@ What commonly goes wrong:
 # Shortcut openEMS import
 from __future__ import absolute_import
 
+import os
+
 # try to import CSXCAD, e.g. make sure the (windows) dll path are set
 import CSXCAD
 
-# openEMS is built against an installed CSXCAD library. A self-contained
-# CSXCAD (a wheel from PyPI) carries a library of its own, and the CSXCAD
-# objects handed to openEMS would cross from one library to the other.
-if getattr(CSXCAD, '_BUNDLED', False):
+# openEMS must be built and installed the same way as CSXCAD: the CSXCAD objects
+# handed to openEMS must not cross from one libCSXCAD to another. A
+# self-contained package (a wheel from PyPI) carries its libraries in lib/;
+# openEMS' one links the libCSXCAD of the CSXCAD wheel.
+_lib_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib')
+_BUNDLED = os.path.isdir(_lib_dir)
+
+if getattr(CSXCAD, '_BUNDLED', False) and not _BUNDLED:
     raise ImportError(
         "CSXCAD %s is the self-contained package (e.g. from PyPI), but "
         "openEMS is built against an installed CSXCAD library. Install "
         "CSXCAD from source like openEMS, e.g. with update_openEMS.sh "
         "--python or 'CSXCAD_INSTALL_PATH=<prefix> pip install "
         "CSXCAD/python'." % CSXCAD.__version__)
+if _BUNDLED and not getattr(CSXCAD, '_BUNDLED', False):
+    raise ImportError(
+        "openEMS is the self-contained package (e.g. from PyPI), but CSXCAD "
+        "%s is built against an installed library. Install CSXCAD from PyPI, "
+        "too: 'pip install --force-reinstall CSXCAD'." % CSXCAD.__version__)
 
 try:
     from importlib.metadata import version
