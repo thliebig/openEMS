@@ -16,6 +16,10 @@ to what a user notices, in a few lines; the details belong in the commit.
 
 ### Added
 
+- **Python wheels** for Linux and macOS: `pip install openEMS` installs openEMS
+  with CSXCAD, without building anything. On Linux x86_64 they include the GPU
+  engine for NVIDIA and AMD; the drivers are enough, AMD's HIP runtime is
+  installed along (`openEMS-rocm-runtime`).
 - **A GPU engine**, `--engine=gpu` (`engine='gpu'` from Python), for AMD and
   NVIDIA GPUs (HIP/CUDA), Intel GPUs (SYCL) and on macOS (Metal), with
   Cartesian and cylindrical meshes and the usual extensions.

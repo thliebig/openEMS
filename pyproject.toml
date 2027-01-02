@@ -84,5 +84,71 @@ metadata.dependencies.provider-path = "python/bootstrap"
 [tool.scikit-build.cmake.define]
 OPENEMS_WHEEL = "ON"
 
+# The wheels (.github/workflows/wheels.yml). What openEMS links besides CSXCAD
+# is built static into a prefix first (.github/scripts/build_wheel_deps.py).
+[tool.cibuildwheel]
+build = "cp3*"
+# musllinux and Windows are not set up yet
+skip = ["cp3*t-*", "*-manylinux_i686", "*-musllinux_*"]
+# built, but h5py has no wheels for it yet to test with
+test-skip = "cp315-*"
+archs = ["native"]
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+build-verbosity = 1
+# optional for the tests
+before-test = "python -m pip install --only-binary=:all: scipy matplotlib || echo no scipy/matplotlib wheels"
+test-command = [
+    "python {project}/.github/scripts/check_install.py",
+    'python -m unittest discover -s {project}/python/Tests -p "test_*.py"',
+    "python {project}/python/Tests/run_testsuite.py NF2FF_Antennas Rect_WG_W_WG_Ports",
+]
+
+[tool.cibuildwheel.linux]
+before-all = "bash {project}/.github/scripts/wheel_before_all.sh /opt/openems-deps"
+before-build = "bash {project}/.github/scripts/wheel_csxcad.sh"
+environment-pass = ["OPENEMS_CSXCAD_REF", "SETUPTOOLS_SCM_OVERRIDES_FOR_OPENEMS", "SETUPTOOLS_SCM_OVERRIDES_FOR_CSXCAD"]
+# the CSXCAD libraries are in the CSXCAD wheel: a copy would be a second libCSXCAD
+# likewise the HIP runtime, which is the package openEMS-rocm-runtime
+repair-wheel-command = "auditwheel repair -w {dest_dir} --exclude libCSXCAD.so --exclude libcsxcad_fparser.so --exclude libcsxcad_tinyxml.so --exclude 'libamdhip64.so.*' {wheel}"
+
+[tool.cibuildwheel.linux.environment]
+CMAKE_PREFIX_PATH = "/opt/openems-deps"
+SKBUILD_CMAKE_DEFINE = "HDF5_USE_STATIC_LIBRARIES=ON;ZLIB_USE_STATIC_LIBS=ON;Boost_USE_STATIC_LIBS=ON"
+PIP_FIND_LINKS = "/tmp/csxcad-wheels"
+PIP_CONSTRAINT = "/tmp/csxcad-wheels/constraints.txt"
+PIP_BUILD_CONSTRAINT = "/tmp/csxcad-wheels/constraints.txt"
+
+# both GPU plugins: NVIDIA from the build itself (HIP as CUDA), AMD from a second
+# one with ROCm's clang. rocm-dist/ holds the wheel of openEMS-rocm-runtime, built
+# before (.github/scripts/wheel_rocm_runtime.sh), for the tests
+[[tool.cibuildwheel.overrides]]
+select = "*-manylinux_x86_64"
+inherit.environment = "append"
+
+[tool.cibuildwheel.overrides.environment]
+SKBUILD_CMAKE_DEFINE = "HDF5_USE_STATIC_LIBRARIES=ON;ZLIB_USE_STATIC_LIBS=ON;Boost_USE_STATIC_LIBS=ON;ENABLE_HIP=ON;OPENEMS_HIP_AS_CUDA=ON;HIP_INCLUDE_DIR=/opt/hip-nvidia/include"
+OPENEMS_WHEEL_ROCM_ROOT = "/opt/rocm"
+PIP_FIND_LINKS = "/tmp/csxcad-wheels /project/rocm-dist"
+CUDACXX = "/usr/local/cuda-12.9/bin/nvcc"
+CUDA_PATH = "/usr/local/cuda-12.9"
+HIP_PATH = "/opt/rocm"
+HIP_DEVICE_LIB_PATH = "/opt/rocm/lib/llvm/amdgcn/bitcode"
+
+[tool.cibuildwheel.macos]
+before-all = "bash {project}/.github/scripts/wheel_before_all.sh /tmp/openems-deps"
+before-build = "bash {project}/.github/scripts/wheel_csxcad.sh"
+# the CSXCAD libraries are not there to be found here, which delocate, unlike
+# auditwheel, only accepts for any library: the tests start what would miss one
+repair-wheel-command = "delocate-wheel --require-archs {delocate_archs} -w {dest_dir} --ignore-missing-dependencies -e libCSXCAD -e libcsxcad {wheel}"
+
+[tool.cibuildwheel.macos.environment]
+CMAKE_PREFIX_PATH = "/tmp/openems-deps"
+MACOSX_DEPLOYMENT_TARGET = "11.0"
+SKBUILD_CMAKE_DEFINE = "HDF5_USE_STATIC_LIBRARIES=ON;ZLIB_USE_STATIC_LIBS=ON;Boost_USE_STATIC_LIBS=ON"
+PIP_FIND_LINKS = "/tmp/csxcad-wheels"
+PIP_CONSTRAINT = "/tmp/csxcad-wheels/constraints.txt"
+PIP_BUILD_CONSTRAINT = "/tmp/csxcad-wheels/constraints.txt"
+
 [tool.setuptools_scm]
 version_scheme = "no-guess-dev"

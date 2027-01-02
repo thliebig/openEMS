@@ -1,0 +1,150 @@
+name: "Wheels"
+
+# Python wheels of the self-contained package (pyproject.toml in the
+# repository root, settings under [tool.cibuildwheel] there), and of
+# openEMS-rocm-runtime (rocm-runtime/), which openEMS requires on Linux x86_64.
+# PyPI keeps a version once: the runtime is uploaded only when its version is new.
+#
+# - a push to CI_testing or a manual run: all wheels, built against CSXCAD master
+# - a release tag (vX.Y.Z, vX.Y.Z-alphaN, -betaN, -rcN): all wheels, built
+#   against the newest CSXCAD on PyPI, attached to the GitHub release and, after
+#   approval in the "pypi" environment, uploaded to PyPI
+# - a manual run can upload to TestPyPI instead (dry run)
+#
+# No source package yet.
+
+on:
+  push:
+    branches:
+        - CI_testing
+    tags:
+        - 'v*'
+  workflow_dispatch:
+    inputs:
+      testpypi:
+        description: "Upload to TestPyPI (dry run of the release upload)"
+        type: boolean
+        default: false
+
+env:
+  # PyPI refuses local versions (+g<hash>); release tags have none anyway
+  SETUPTOOLS_SCM_OVERRIDES_FOR_OPENEMS: '{local_scheme = "no-local-version"}'
+  SETUPTOOLS_SCM_OVERRIDES_FOR_CSXCAD: '{local_scheme = "no-local-version"}'
+  # empty: CSXCAD from PyPI; on CI_testing its branch of that name
+  OPENEMS_CSXCAD_REF: ${{ !startsWith(github.ref, 'refs/tags/') && (github.ref_name == 'CI_testing' && 'CI_testing' || 'master') || '' }}
+
+jobs:
+  rocm-runtime:
+    name: "ROCm runtime wheel"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: bash .github/scripts/wheel_rocm_runtime.sh
+      - run: python3 .github/scripts/check_wheels.py rocm-dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rocm-runtime
+          path: rocm-dist/*.whl
+
+  wheels:
+    name: "Wheels ${{ matrix.os }}"
+    needs: [rocm-runtime]
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest     # manylinux x86_64, with the GPU plugins
+          - ubuntu-24.04-arm  # manylinux aarch64
+          - macos-latest      # arm64
+          - macos-15-intel    # x86_64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0  # the version comes from the tags
+      - uses: actions/download-artifact@v8
+        with:
+          name: rocm-runtime
+          path: rocm-dist
+      - uses: pypa/cibuildwheel@v4.3.5
+      - run: python3 .github/scripts/check_wheels.py wheelhouse
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+
+  release:
+    # all wheels on GitHub, too: old versions may be removed from PyPI to free space
+    name: "Attach to the GitHub release"
+    needs: [wheels]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          flags=(--draft --verify-tag --title "$TAG" --notes "")
+          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" "${flags[@]}"
+          gh release upload "$TAG" dist/*.whl --clobber
+
+  testpypi:
+    name: "Upload to TestPyPI"
+    needs: [wheels]
+    if: github.event_name == 'workflow_dispatch' && inputs.testpypi
+    runs-on: ubuntu-latest
+    environment: testpypi
+    permissions:
+      id-token: write  # trusted publishing
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rocm-runtime
+          path: runtime
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          packages-dir: runtime
+          skip-existing: true
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+  pypi:
+    name: "Upload to PyPI"
+    needs: [wheels]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: pypi  # waits for approval
+    permissions:
+      id-token: write  # trusted publishing
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rocm-runtime
+          path: runtime
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      # first: the openEMS wheels require it
+      - uses: pypa/gh-action-pypi-publish@v1.14.3
+        with:
+          packages-dir: runtime
+          skip-existing: true
+      - uses: pypa/gh-action-pypi-publish@v1.14.3

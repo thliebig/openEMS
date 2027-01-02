@@ -8,6 +8,9 @@ boundary conditions and ports, runs the simulation and evaluates it.
 
     pip install openEMS
 
+On Linux x86_64 the GPU engine (`engine='gpu'`) works with NVIDIA and AMD GPUs;
+the drivers are enough.
+
 `help(CSXCAD)` explains the geometry model and `help(openEMS)` how a simulation
 script is put together.
 
