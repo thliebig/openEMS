@@ -341,6 +341,8 @@ to what a user notices, in a few lines; the details belong in the commit.
 
 ### Build
 
+- Boost's `date_time`, `serialization` and `chrono` libraries are no longer
+  needed, only `thread` and `program_options`.
 - `ENABLE_HIP` and `ENABLE_METAL` CMake options for the GPU backends, on when
   their compiler is found; `OPENEMS_HIP_AS_CUDA` builds the HIP backend with
   a CUDA compiler for NVIDIA GPUs. A missing dependency switches a backend
